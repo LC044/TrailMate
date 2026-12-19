@@ -210,6 +210,7 @@ export interface PreflightReport {
 }
 
 interface QueuedAudioItem {
+  cosyStream: boolean
   buffer: ArrayBuffer
   decodedPromise?: Promise<AudioBuffer>
   turnId: string
@@ -454,6 +455,7 @@ export function useCopilotWs() {
   let currentSourceResolve: (() => void) | null = null
   let subtitleSyncTimer = 0
   let queueSessionId = 0
+  let releaseStartupBuffer: (() => void) | undefined
   const audioQueue: QueuedAudioItem[] = []
   const pendingSentences = new Map<string, PendingSentenceMeta>()
   const playedSentenceKeys = new Set<string>()
@@ -1014,6 +1016,7 @@ export function useCopilotWs() {
     peerHolds.clear()
     tired = false
     queueSessionId += 1
+    releaseStartupBuffer?.()
     clearSilentSubtitleTimer()
     clearSubtitleSyncTimer()
     // 通过 WebAudio 总线瞬时静音，严禁设置 aecAudioEl.muted = true（否则触发 Chromium 静音媒体节流积压缓冲导致后续音画错位）！
@@ -1083,6 +1086,7 @@ export function useCopilotWs() {
     nativeProsody: boolean,
     voiceStyle = 'xiaoyi',
     mossTakeover?: boolean,
+    cosyStream = false,
   ) {
     // 已被主驾开口打断的旧轮次，严禁任何在途残余分片重新入队发声！
     if (isTurnAborted(turnId)) return
@@ -1099,6 +1103,7 @@ export function useCopilotWs() {
     const decodedPromise = audioCtx ? audioCtx.decodeAudioData(rawBuf.slice(0)) : undefined
     decodedPromise?.catch(() => {})
     audioQueue.push({
+      cosyStream,
       buffer: rawBuf,
       decodedPromise,
       turnId,
@@ -1109,6 +1114,7 @@ export function useCopilotWs() {
       voiceStyle,
       mossTakeover,
     })
+    releaseStartupBuffer?.()
     if (!isPlayingQueue) {
       void drainAudioQueue()
     }
@@ -1149,6 +1155,24 @@ export function useCopilotWs() {
         if (session !== queueSessionId || isTurnAborted(item.turnId)) {
           if (session !== queueSessionId) return
           continue
+        }
+
+        // Give unusually short CosyVoice opening fragments a little headroom.
+        // A new packet or local interrupt releases the wait immediately.
+        if (item.cosyStream && !item.isSentenceTail && item.sentenceIndex === 0 &&
+            currentPlayingTurnId !== item.turnId && !audioQueue.length && audioBuffer.duration < 0.75) {
+          const waitMs = Math.min(180, (0.75 - audioBuffer.duration) * 1000)
+          await new Promise<void>((resolve) => {
+            const timer = window.setTimeout(release, waitMs)
+            function release() {
+              window.clearTimeout(timer)
+              releaseStartupBuffer = undefined
+              resolve()
+            }
+            releaseStartupBuffer = release
+          })
+          if (session !== queueSessionId) return
+          if (isTurnAborted(item.turnId)) continue
         }
 
         if (audioCtx.state === 'suspended') {
@@ -1526,6 +1550,7 @@ export function useCopilotWs() {
             msg.tts_provider === 'local_sherpa_onnx' || msg.tts_provider?.startsWith('edge_neural_'),
             msg.voice_style || voicePreset.value,
             typeof msg.moss_takeover === 'boolean' ? msg.moss_takeover : undefined,
+            msg.tts_provider === 'local_cosyvoice2_gpu',
           )
         }
         break

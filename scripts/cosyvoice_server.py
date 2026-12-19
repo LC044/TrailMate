@@ -308,7 +308,17 @@ class CosyVoice2Runtime:
         self.sample_rate = int(getattr(self.engine, "sample_rate", 24000))
         self._moss_reverb_ir = self._build_moss_550w_reverb_ir(self.sample_rate)
         self._register_builtin_and_custom_voices()
-        self._warmup()
+        self.flow_graph = False
+        if self.decode_mode == "cuda_graph" and os.getenv("COSY_FLOW_GRAPH", "1") != "0":
+            try:
+                from cosy_decode import accelerate_stream_start
+
+                self.flow_graph = accelerate_stream_start(self.engine.model.flow.decoder, self._warmup)
+                print(f"[CosyVoice2] Streaming flow graph: {self.flow_graph}")
+            except Exception as exc:
+                print(f"[CosyVoice2] Using native flow: {exc!r}")
+        else:
+            self._warmup()
         if self.fp16:
             torch.cuda.synchronize()  # Never advertise a failed CUDA context as ready.
         self.ready = True
@@ -846,6 +856,7 @@ def get_health() -> dict[str, Any]:
         "fp16": runtime_holder.fp16,
         "jit": runtime_holder.load_jit,
         "decode_mode": runtime_holder.decode_mode,
+        "flow_graph": runtime_holder.flow_graph,
         "sample_rate": runtime_holder.sample_rate,
         "vram_allocated_mb": vram_mb,
         "presets": list(runtime_holder.registered_presets.keys()),

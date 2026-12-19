@@ -39,10 +39,16 @@ from .persona import (
 
 # Skip short interjections and numeric thousands separators.
 FIRST_CLAUSE_END = re.compile(r"[，：]|,(?!\d)")
+OPENING_FILLER = re.compile(r"\s*(?:(?:嘿嘿?|嗨|嗯嗯?|哇|哈{2,}|好呀|好哒|哎呀)[。！!；;\n]+\s*)+")
 
 
 def split_speech_buffer(buf: str, first: bool) -> tuple[list[str], str]:
-    parts = SENTENCE_SPLIT_RE.split(buf)
+    # Keep a greeting with the following clause, without delaying short warnings.
+    # The final stream flush still speaks a standalone greeting.
+    greeting = OPENING_FILLER.match(buf) if first else None
+    parts = SENTENCE_SPLIT_RE.split(buf[greeting.end():] if greeting else buf)
+    if greeting:
+        parts[0] = greeting.group() + parts[0]
     ready, tail = parts[:-1], parts[-1]
     if first:
         start = ready[0] if ready else tail

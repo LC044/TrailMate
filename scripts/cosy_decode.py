@@ -1,6 +1,71 @@
-"""Single-request CUDA graph for CosyVoice2's Qwen2 speech decoder."""
+"""Single-request CUDA graphs for CosyVoice2 speech decoding and streaming flow."""
 
 import torch
+
+
+@torch.inference_mode()
+def accelerate_stream_start(decoder, warmup):
+    """Replay the first streaming flow estimator shape. Synthesis holds the model lock."""
+    from cosyvoice.flow import decoder as flow_module
+    from cosyvoice.utils.mask import subsequent_chunk_mask
+
+    def static_mask(x, mask, dynamic, dynamic_left, decoding, chunk, left):
+        # Avoid the upstream .item() device synchronization during capture.
+        if dynamic or dynamic_left or decoding or left != -1:
+            raise ValueError("Unsupported streaming attention mask")
+        if chunk > 0:
+            mask = mask & subsequent_chunk_mask(x.size(1), chunk, left, x.device)
+        return mask | ~mask.any(dim=-1, keepdim=True)
+
+    native = decoder.forward_estimator
+    inputs = []
+
+    def observe(*args):
+        if not inputs and len(args) == 7 and args[-1] is True:
+            inputs.extend(x.clone() for x in args[:-1])
+        return native(*args)
+
+    decoder.forward_estimator = observe
+    try:
+        warmup()
+    finally:
+        decoder.forward_estimator = native
+    if not inputs:
+        return False
+
+    # Capture only after the speech decoder thread has finished. Never record
+    # concurrent CUDA work or reuse pointers owned by a previous utterance.
+    torch.cuda.synchronize()
+    stream = torch.cuda.Stream()
+    with torch.cuda.stream(stream), torch.cuda.amp.autocast(cache_enabled=False):
+        expected = native(*inputs, True)
+        graph = torch.cuda.CUDAGraph()
+        # The service has not started accepting requests yet. Restore the
+        # upstream mask before any variable-length or non-streaming call.
+        original_mask = flow_module.add_optional_chunk_mask
+        flow_module.add_optional_chunk_mask = static_mask
+        try:
+            native(*inputs, True)
+            with torch.cuda.graph(graph, stream=stream):
+                output = native(*inputs, True)
+        finally:
+            flow_module.add_optional_chunk_mask = original_mask
+        graph.replay()
+        torch.testing.assert_close(output, expected, atol=0.01, rtol=0.001)
+    stream.synchronize()
+
+    def estimate(*args):
+        if (len(args) != 7 or args[-1] is not True or
+                any(x.shape != y.shape or x.dtype != y.dtype or x.device != y.device
+                    for x, y in zip(inputs, args))):
+            return native(*args)
+        for dst, src in zip(inputs, args):
+            dst.copy_(src)
+        graph.replay()
+        return output.clone()
+
+    decoder.forward_estimator = estimate
+    return True
 
 
 @torch.inference_mode()

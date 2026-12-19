@@ -26,6 +26,20 @@ def test_numbers_and_later_clauses_stay_intact():
     assert split_speech_buffer("路上有点冷了，带件外套。", False) == (["路上有点冷了，带件外套。"], "")
 
 
+@pytest.mark.parametrize("opening", ["嘿！", "嗯。", "好呀！", "哇！嘿！"])
+def test_short_greeting_waits_for_content_across_chunks(opening):
+    assert split_speech_buffer(opening, True) == ([], opening)
+    clause = opening + "前面就是新都桥，"
+    assert split_speech_buffer(clause, True) == ([clause], "")
+    assert split_speech_buffer(clause + "真漂亮！", True) == ([clause, "真漂亮！"], "")
+    assert split_speech_buffer(opening + "到了。", True) == ([opening + "到了。"], "")
+
+
+def test_short_warnings_do_not_wait():
+    assert split_speech_buffer("停车！", True) == (["停车！"], "")
+    assert split_speech_buffer("好呀！", False) == (["好呀！"], "")
+
+
 async def test_fast_voice_preserves_sentence_tail(monkeypatch):
     monkeypatch.setattr(TTSRouter, "_init_sherpa_tts", lambda self: None)
     tts = TTSRouter()

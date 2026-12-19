@@ -139,6 +139,34 @@ async function run() {
   await feed(24, 0)
   check(sent.length === before + 1 && submits === count, 'short echo does not interrupt or submit')
   await mic.toggleHandsFree()
+  const starts = []
+  const originalStart = AudioBufferSourceNode.prototype.start
+  AudioBufferSourceNode.prototype.start = function (...args) {
+    starts.push(performance.now())
+    return originalStart.apply(this, args)
+  }
+  try {
+    const short = utils.encodeWAV(new Float32Array(1600), 1, 16000, 1, 16)
+    const fragment = (id, tail) => socket.onmessage({ data: JSON.stringify({
+      type:'audio_chunk', turn_id:id, sentence_index:0, text:'测试',
+      tts_provider:'local_cosyvoice2_gpu', is_sentence_tail:tail,
+      audio_b64:utils.arrayBufferToBase64(short),
+    }) })
+    fragment('cancel-buffer', false)
+    await wait(45)
+    check(starts.length === 0, 'short opening fragment buffered')
+    audio.sendInterrupt()
+    fragment('cancel-buffer', true)
+    await wait(230)
+    check(starts.length === 0, 'interrupt cancels startup and late fragment')
+    fragment('resume-buffer', false)
+    await wait(40)
+    fragment('resume-buffer', true)
+    await wait(320)
+    check(starts.length === 2 && sent.at(-1) === 'sentence_ack', 'next turn plays both fragments and acknowledges tail')
+  } finally {
+    AudioBufferSourceNode.prototype.start = originalStart
+  }
   await ctx.close()
   log.textContent += 'DONE'
 }
