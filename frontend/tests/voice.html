@@ -1,0 +1,135 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Voice regression</title>
+<style>body { background:#090a0f;color:white }</style>
+<button>Run voice regression</button><pre></pre>
+<script src="/lib/vad_v2/bundle.min.js"></script>
+<script type="module">
+import { createApp, h } from 'vue'
+import { useHandsFreeVad } from '../src/composables/useHandsFreeVad'
+import { useCopilotWs } from '../src/composables/useCopilotWs'
+import { silenceWindow, speechRate } from '../src/composables/voiceTiming'
+const log = document.querySelector('pre')
+function check(ok, message) {
+  if (!ok) throw Error(message)
+  log.textContent += 'PASS ' + message + '\n'
+}
+const wait = ms => new Promise(r => setTimeout(r, ms))
+let processor, callbacks, mic, audio, socket, locked = true, ai = true
+let submits = 0, holds = 0, fail = false, preview = '我想想', delayed = false, aborted = false
+const sent = []
+window.WebSocket = class {
+  static OPEN = 1
+  readyState = 1
+  constructor() { socket = this }
+  send(value) { sent.push(JSON.parse(value).phase || JSON.parse(value).type) }
+}
+window.fetch = async (url, options) => {
+  if (url.endsWith('/preview')) return Response.json({ text: preview })
+  if (url.endsWith('/transcribe')) {
+    submits++
+    if (fail) throw Error('offline')
+    if (delayed) return new Promise((resolve, reject) => {
+      options.signal.addEventListener('abort', () => { aborted = true; reject(Error('obsolete')) })
+    })
+    return Response.json({ ok:false, rejected_reason:'voiceprint_mismatch' })
+  }
+  return Response.json({})
+}
+const { FrameProcessor, utils } = window.vad
+window.vad.MicVAD.new = async options => {
+  callbacks = options
+  processor = new FrameProcessor(async frame => ({ isSpeech: frame[0] ? 0.99 : 0 }), () => {}, options, 32)
+  processor.resume()
+  return { setOptions: update => processor.setOptions(update), destroy() {} }
+}
+async function feed(n, value = 0.05) {
+  for (let i = 0; i < n; i++) {
+    await processor.process(new Float32Array(512).fill(value), ev => {
+      switch(ev.msg) {
+        case 'FRAME_PROCESSED': callbacks.onFrameProcessed(ev.probs, ev.frame); break
+        case 'SPEECH_START': callbacks.onSpeechStart(); break
+        case 'SPEECH_REAL_START': callbacks.onSpeechRealStart(); break
+        case 'VAD_MISFIRE': callbacks.onVADMisfire(); break
+        case 'SPEECH_END': callbacks.onSpeechEnd(ev.audio); break
+      }
+    })
+  }
+}
+createApp({
+  setup() {
+    audio = useCopilotWs()
+    mic = useHandsFreeVad({
+      onSpeechOnset() {}, isAiSpeaking: () => ai, isVoiceprintLockActive: () => locked,
+      onSoftDuck: audio.setAudioDucked, onBargeIn: audio.sendInterrupt,
+      onHold(value) { if (value) holds++; audio.holdSpeech(value) },
+    })
+    return () => h('div')
+  }
+}).mount(document.body.appendChild(document.createElement('div')))
+async function run() {
+  const ctx = new AudioContext()
+  const dest = ctx.createMediaStreamDestination()
+  navigator.mediaDevices.getUserMedia = async () => dest.stream.clone()
+  audio.ensureAudioContext()
+  await mic.toggleHandsFree()
+  check(mic.handsFreeActive.value, 'handsfree active')
+  const wav = utils.encodeWAV(new Float32Array(8000), 1, 16000, 1, 16)
+  socket.onmessage({ data: JSON.stringify({ type:'audio_chunk', turn_id:'a', text:'模拟播报',
+    audio_b64: utils.arrayBufferToBase64(wav), is_sentence_tail:true }) })
+  await wait(120)
+  await feed(7)
+  check(!holds && !sent.length, '224ms does not interrupt')
+  await feed(1)
+  check(holds === 1 && sent.join() === 'hold', '256ms holds for identity')
+  await wait(560)
+  check(!sent.includes('sentence_ack'), 'paused audio has no ACK')
+  await feed(26, 0)
+  await wait(620)
+  check(sent.join() === 'hold,release,sentence_ack', 'rejected speaker resumes and ACKs once')
+  await feed(20)
+  await wait(20)
+  check(sent.at(-1) === 'interrupt', 'verified preview stops playback before endpoint')
+  ai = false
+  await feed(22, 0)
+  check(mic.partial.value && submits === 1, 'hesitation stays open for 704ms')
+  preview = '去哪里？'
+  await feed(26)
+  await wait(20)
+  await feed(20, 0)
+  check(submits === 2, 'two fragments submitted once')
+  await mic.toggleManualRecording()
+  check(mic.manualRecording.value && !mic.handsFreeActive.value, 'manual takes microphone')
+  await wait(600)
+  fail = true
+  await mic.toggleManualRecording()
+  await wait(60)
+  check(mic.handsFreeActive.value && !mic.manualRecording.value, 'manual restores handsfree')
+  check(!mic.isTranscribing.value && mic.micStatusNote.value.includes('中断'), 'network error clears busy state')
+  check(silenceWindow('帮我', 600, 240) > silenceWindow('到了吗？', 600, 240), 'semantic endpoint')
+  check(speechRate('care',false,5) < 1 && speechRate('excited',false,5) > 1, 'expressive rate')
+  fail = false
+  delayed = true
+  await feed(12)
+  await feed(26, 0)
+  delayed = false
+  await feed(12)
+  await feed(26, 0)
+  await wait(30)
+  check(aborted && !mic.isTranscribing.value, 'new submission cancels slow one')
+  ai = true
+  locked = false
+  const before = sent.length
+  await feed(8)
+  check(sent.length === before + 1 && sent.at(-1) === 'interrupt', 'unlocked barge on eighth frame')
+  await feed(26, 0)
+  const count = submits
+  await feed(5)
+  await feed(24, 0)
+  check(sent.length === before + 1 && submits === count, 'short echo does not interrupt or submit')
+  await mic.toggleHandsFree()
+  await ctx.close()
+  log.textContent += 'DONE'
+}
+document.querySelector('button').onclick = () => run().catch(err => { log.textContent += 'FAIL ' + err.stack })
+</script>

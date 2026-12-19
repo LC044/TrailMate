@@ -692,6 +692,28 @@ class LocalASRVADService:
 
     def transcribe_samples(self, samples_f32: np.ndarray, sample_rate: int = 16000) -> tuple[str, str]:
         self._last_pcm16_wav = self.encode_f32_to_wav_bytes(samples_f32, sample_rate)
+        return self._decode(samples_f32, sample_rate)
+
+    def preview(self, pcm: bytes, browser_text: str = "") -> dict[str, Any]:
+        """Bounded 16 kHz mono PCM window. Never update wake state, postcards or dialogue."""
+        if not self.sherpa_ready or not 16000 <= len(pcm) <= 192000 or len(pcm) % 2:
+            return {}
+        if self.wakeword.enabled and not self.wakeword.is_awake:
+            return {}
+        samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768
+        emb = self.extract_speaker_embedding(samples)
+        if self.voiceprint_enabled and emb is None:
+            return {}
+        passed, sim, _, _ = self.identify_cabin_speaker(samples, emb)
+        if not passed:
+            return {"rejected": True}
+        tts_sim = self.compute_tts_self_similarity(emb)
+        text = browser_text or self._decode(samples, 16000)[0]
+        if not text or self.is_tts_self_echo(text, tts_sim, sim if self.voiceprint_enabled else 0):
+            return {}
+        return {"text": text}
+
+    def _decode(self, samples_f32: np.ndarray, sample_rate: int) -> tuple[str, str]:
         if not self.sherpa_ready or self._recognizer is None:
             return ("", "neutral")
 
@@ -761,6 +783,7 @@ class LocalASRVADService:
         arr16: np.ndarray,
         bypass_wakeword: bool = False,
         apply_gtcrn: bool = False,
+        browser_result: tuple[str, str] | None = None,
     ) -> dict[str, Any]:
         """
         统一五阶车规语音识别与唤醒流水线：
@@ -776,6 +799,8 @@ class LocalASRVADService:
 
         # 3) 提取 3D-Speaker 512 维声纹：核验舱内同行白名单（主驾/副驾），再计算与 AI 自身 TTS 声纹相似度
         emb = self.extract_speaker_embedding(clean16)
+        if self.voiceprint_enabled and emb is None:
+            return {"ok": False, "rejected_reason": "voiceprint_unavailable"}
         passed_vp, sim, spk_role, spk_label = self.identify_cabin_speaker(clean16, precomputed_emb=emb)
         if not passed_vp:
             return {
@@ -813,7 +838,11 @@ class LocalASRVADService:
                     }
 
         # 5) SenseVoice 离线转写 + 播报文本双模态自回声终审
-        txt, emo = self.transcribe_samples(clean16, 16000)
+        if browser_result:
+            txt, emo = browser_result
+            self._last_pcm16_wav = self.encode_f32_to_wav_bytes(clean16)
+        else:
+            txt, emo = self.transcribe_samples(clean16, 16000)
         stripped = re.sub(r"[\s\.,!?;:。，！？；：、~～…\-—]+", "", txt)
         if not stripped and not acoustic_hit:
             return {"ok": False, "text": "", "emotion": "neutral", "rejected_reason": "empty_transcript"}
@@ -943,11 +972,11 @@ class LocalASRVADService:
         wav_bytes: bytes,
         bypass_wakeword: bool = False,
         apply_gtcrn: bool = False,
+        browser_result: tuple[str, str] | None = None,
     ) -> dict[str, Any]:
         """完整五阶车规识别链（浏览器上传默认 apply_gtcrn=False 避免双重降噪吃字）。"""
-        self._last_pcm16_wav = wav_bytes
         if not self.sherpa_ready:
-            self.init_models()
+            await asyncio.to_thread(self.init_models)
         if not self.sherpa_ready:
             return {"ok": False, "text": "", "emotion": "neutral", "rejected_reason": "asr_not_ready"}
 
@@ -967,6 +996,7 @@ class LocalASRVADService:
                 arr16,
                 bypass_wakeword=bypass_wakeword,
                 apply_gtcrn=apply_gtcrn,
+                browser_result=browser_result,
             )
 
         return await asyncio.to_thread(_pipeline)

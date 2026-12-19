@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onUnmounted, ref, watch } from 'vue'
 import HudIcon, { stripEmoji } from './HudIcon.vue'
 import Live2dAvatarCanvas, {
   AVATAR_PRESETS,
@@ -9,12 +9,16 @@ import Live2dAvatarCanvas, {
 } from './Live2dAvatarCanvas.vue'
 import MossCoreStage from './MossCoreStage.vue'
 import type { MouthVowels, PersonalityId, RecallBadgeItem } from '../composables/useCopilotWs'
+import { voiceTiming } from '../composables/voiceTiming'
 import { useHandsFreeVad, type VoiceprintInfo, type WakewordInfo } from '../composables/useHandsFreeVad'
 
 type VoicePresetId = VoiceChoiceId
 
 const props = defineProps<{
   parkingPose?: string
+  expressionId: string
+  expressionLabel: string
+  expressionActive: boolean
   avatarModelId: string
   personalityPreset: PersonalityId
   emotion: 'happy' | 'excited' | 'care' | 'warn' | 'thinking' | 'calm'
@@ -40,6 +44,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'send', text: string, capturePhoto?: boolean, cameraSlots?: string[]): void
   (e: 'interrupt'): void
+  (e: 'holdSpeech', held: boolean): void
+  (e: 'quietListener', enabled: boolean): void
   (e: 'speechOnset'): void
   (e: 'softDuck', ducked: boolean): void
   (e: 'openVocab'): void
@@ -56,7 +62,7 @@ const activeAvatarId = ref<AvatarModelId>(
 
 // 统一收敛为清爽三标签「角色·声线·收音」抽屉 + 可选「快捷指令」微菜单
 const activePopover = ref<'none' | 'studio' | 'prompts'>('none')
-const studioTab = ref<'avatar' | 'voice' | 'audio'>('avatar')
+const studioTab = ref<'avatar' | 'voice' | 'audio' | 'expression'>('avatar')
 const drawerFilter = ref<'all' | 'male' | 'female' | 'special'>('all')
 
 const filteredPresets = computed(() => {
@@ -133,6 +139,12 @@ watch(
 )
 
 const {
+  asrMode,
+  asrState,
+  retryAsr,
+  conversationMode,
+  partial,
+  nod,
   handsFreeActive,
   manualRecording,
   isUserSpeaking,
@@ -150,17 +162,19 @@ const {
 } = useHandsFreeVad({
   onSpeechOnset: () => emit('speechOnset'),
   onBargeIn: () => emit('interrupt'),
+  onHold: held => emit('holdSpeech', held),
   onSoftDuck: (ducked) => emit('softDuck', ducked),
   isAiSpeaking: () => Boolean(props.aiSpeakingOrTail || props.status === 'speaking'),
   isAiThinking: () => props.status === 'thinking',
   isVoiceprintLockActive: () => Boolean(props.voiceprint?.enrolled && props.voiceprint?.enabled),
+  isWakewordEnabled: () => Boolean(props.wakeword?.enabled),
   isWakewordStandby: () => Boolean(props.wakeword?.enabled && !props.wakeword?.is_awake),
   getAssistantName: () => props.assistantName || '小豆',
-  onFallbackDemo: () => {
-    emit('speechOnset')
-    emit('send', '拍一下左边雪山，记一句：今天折多山这日照金山太绝了！', true, ['left'])
-  },
 })
+watch([conversationMode, handsFreeActive, manualRecording], ([mode, handsFree, manual]) => {
+  emit('quietListener', mode === 'quiet' && (handsFree || manual))
+})
+onBeforeUnmount(() => emit('quietListener', false))
 
 async function toggleVoiceprintLock() {
   if (!props.voiceprint?.enrolled) return
@@ -518,7 +532,7 @@ const statusLabel = computed(() => {
       }
       return `喊「${props.wakeword.primary_keyword || (props.assistantName ? `${props.assistantName}${props.assistantName}` : '小豆小豆')}」`
     }
-    return '开口即聊'
+    return conversationMode.value === 'solo' ? '开口即聊' : '先喊「' + (props.assistantName || '小豆') + '」'
   }
   switch (props.status) {
     case 'listening':
@@ -545,6 +559,48 @@ async function setBackendVoice(
       body: JSON.stringify({ preset, preview, ...extra }),
     })
   } catch {}
+}
+
+interface ExpressionChoice {
+  id: string
+  label: string
+  avatar: string
+  voice: string
+  personality: string
+}
+const expressions = ref<ExpressionChoice[]>([])
+const expressionNote = ref('')
+const changingExpression = ref(false)
+
+async function loadExpressions() {
+  expressionNote.value = ''
+  try {
+    const response = await fetch('/api/tts/expressions', { signal: AbortSignal.timeout(5000) })
+    const data = await response.json()
+    if (!response.ok || !Array.isArray(data)) throw Error()
+    expressions.value = data
+  } catch {
+    expressionNote.value = '状态列表暂不可用'
+  }
+}
+
+watch([activePopover, studioTab], ([pop, tab]) => {
+  if (pop === 'studio' && tab === 'expression' && !expressions.value.length) void loadExpressions()
+})
+
+async function selectExpression(id: string) {
+  if (changingExpression.value) return
+  changingExpression.value = true
+  expressionNote.value = ''
+  try {
+    const res = await fetch('/api/tts/expressions/' + id, { method: 'POST', signal: AbortSignal.timeout(6000) })
+    if (!res.ok || !(await res.json()).ok) throw Error()
+    activePopover.value = 'none'
+  } catch {
+    expressionNote.value = '暂未确认切换，请重试'
+  } finally {
+    changingExpression.value = false
+  }
 }
 
 async function selectAvatarModel(preset: AvatarPreset) {
@@ -627,7 +683,7 @@ function runQuickPrompt(text: string, withPhoto = false, slots?: string[]) {
           :class="{ live: handsFreeActive || effectiveStatus === 'speaking' }"
           :style="{ background: auraColor, boxShadow: `0 0 10px ${auraColor}` }"
         ></span>
-        <span class="persona-name">{{ currentPreset.name.split(' ')[0] }}</span>
+        <span class="persona-name">{{ currentPreset.name.split(' ')[0] }}{{ expressionLabel ? ' · ' + expressionLabel : '' }}</span>
         <span class="status-pill">{{ stripEmoji(statusLabel) }}</span>
       </div>
 
@@ -655,6 +711,12 @@ function runQuickPrompt(text: string, withPhoto = false, slots?: string[]) {
             <HudIcon name="user" :size="14" />
             <span>副驾形象</span>
           </button>
+          <button
+            type="button"
+            class="st-tab"
+            :class="{ active: studioTab === 'expression' }"
+            @click="studioTab = 'expression'"
+          >表情状态</button>
           <button
             type="button"
             class="st-tab"
@@ -708,6 +770,29 @@ function runQuickPrompt(text: string, withPhoto = false, slots?: string[]) {
           </div>
         </div>
 
+        <div v-else-if="studioTab === 'expression'" class="studio-body">
+          <div class="vp-box">
+            <div class="sec-head">
+              <span class="sec-label">{{ expressionLabel || '自动表情' }}</span>
+              <button class="opt-pill" :disabled="changingExpression || expressionId === 'auto'"
+                @click="selectExpression('auto')">恢复自动表情</button>
+            </div>
+            <span class="vp-desc">试说“表情状态，调皮”或“切换到温柔模式”。形象、声线和性格会一起切换。</span>
+            <div class="two-col-pills">
+              <button v-for="item in expressions" :key="item.id" class="opt-pill expression-choice"
+                :class="{ active: expressionId === item.id }" :aria-pressed="expressionId === item.id"
+                :disabled="changingExpression" @click="selectExpression(item.id)">
+                <strong>{{ item.label }} · {{ item.avatar }}</strong>
+                <small>{{ VOICE_ORDER.find(v => v.id === item.voice)?.short }} · {{ item.personality }}</small>
+              </button>
+            </div>
+            <span v-if="expressionNote" class="vp-desc" role="status">{{ expressionNote }}
+              <button v-if="!expressions.length" class="ftab" @click="loadExpressions">重试</button>
+            </span>
+            <span class="vp-desc">恢复自动会还原之前的搭配。单独更换形象、声音或性格会退出联动。</span>
+          </div>
+        </div>
+
         <!-- 分页 2: 声线与性格 -->
         <div v-else-if="studioTab === 'voice'" class="studio-body">
           <div class="vp-box">
@@ -758,6 +843,47 @@ function runQuickPrompt(text: string, withPhoto = false, slots?: string[]) {
 
         <!-- 分页 3: 麦克风、声纹锁与离线唤醒词 -->
         <div v-else class="studio-body">
+          <div class="vp-box">
+            <label class="sec-label" for="asr-mode">语音识别位置</label>
+            <select id="asr-mode" v-model="asrMode" class="mic-select">
+              <option value="host">主机端 · SenseVoice</option>
+              <option value="browser">浏览器端 · SenseVoice</option>
+            </select>
+            <span v-if="asrMode === 'host'" class="vp-desc">录音发送到主机识别，适合局域网和低功耗平板。</span>
+            <template v-else>
+              <span class="vp-desc">
+                {{ asrState === 'ready' ? '浏览器模型已就绪。' : asrState === 'failed' ?
+                  '浏览器模型不可用，已回退主机。' : '正在加载约 239 MB 本地模型，暂由主机识别。' }}
+                {{ voiceprint?.enabled || wakeword?.enabled ? '声纹或唤醒已开启，仍发送录音核验。' :
+                  '识别成功时只发文字和情绪，无法保存本句原声。' }}
+                超时、识别为空或超过 30 秒时回退主机并发送录音。
+              </span>
+              <button v-if="asrState === 'failed'" class="opt-pill" @click="retryAsr">重新加载模型</button>
+            </template>
+          </div>
+          <div class="vp-box">
+            <label class="sec-label" for="conversation-mode">免提对话对象</label>
+            <select id="conversation-mode" v-model="conversationMode" class="mic-select">
+              <option value="solo">独驾 · 开口即聊</option>
+              <option value="group">多人 · 点名或回答提问</option>
+              <option value="quiet">安静驾驶 · 每次点名</option>
+            </select>
+            <span class="vp-desc">
+              {{ conversationMode === 'solo' ? '开启唤醒词后需先唤醒。' :
+                '先喊“' + (assistantName || '小豆') + '”再说指令，也可点说。' }}
+              {{ conversationMode === 'group' ? '提问后 12 秒内可直接简答。' : '' }}
+              {{ conversationMode === 'quiet' ? '免提期间暂停主动闲聊，保留紧急提醒与停车闹钟。' : '' }}
+            </span>
+            <span v-if="voiceTiming.played && voiceTiming.accepted && voiceTiming.id" class="vp-desc">
+              最近一次停顿 {{ Math.round(voiceTiming.sent - voiceTiming.end) }} ms ·
+              识别与传输 {{ Math.round(voiceTiming.accepted - voiceTiming.sent) }} ms ·
+              回复到起播 {{ Math.round(voiceTiming.played - voiceTiming.accepted) }} ms ·
+              合计 {{ Math.round(voiceTiming.played - voiceTiming.end) }} ms
+            </span>
+            <span v-if="voiceTiming.bargeMs >= 0" class="vp-desc">
+              人声满 250 ms 到本地暂停约 {{ voiceTiming.bargeMs.toFixed(1) }} ms（按帧估算）
+            </span>
+          </div>
           <div class="vp-box">
             <div class="sec-head">
               <span class="sec-label">收音麦克风设备</span>
@@ -1085,7 +1211,9 @@ function runQuickPrompt(text: string, withPhoto = false, slots?: string[]) {
       <Live2dAvatarCanvas
         v-else
         ref="live2dStageRef"
+        :nod="nod && personaStance !== 'focused_buddy'"
         :avatar-id="activeAvatarId"
+        :expression-id="expressionActive ? expressionId : undefined"
         :parking-pose="parkingPose"
         :emotion="emotion"
         :status="effectiveStatus"
@@ -1097,7 +1225,13 @@ function runQuickPrompt(text: string, withPhoto = false, slots?: string[]) {
 
       <!-- 大字高对比行车字幕层（轻触可折叠为微标，有新消息自动展开） -->
       <div
-        v-if="subtitle && !subtitleCollapsed"
+        v-if="partial && personaStance !== 'focused_buddy'"
+        class="subtitle-box"
+      >
+        <div class="user-line">正在听 · {{ partial.slice(-42) }}</div>
+      </div>
+      <div
+        v-else-if="subtitle && !subtitleCollapsed"
         class="subtitle-box"
         :class="{ 'moss-border': isMossVisualOrVoice }"
         title="轻触收起当前字幕"
@@ -1205,7 +1339,7 @@ function runQuickPrompt(text: string, withPhoto = false, slots?: string[]) {
         :title="
           wakeword?.enabled
             ? `唤醒词已开启（喊：${(wakeword?.active_keywords || []).slice(0, 3).join(' / ')}）· 点击切回免唤醒`
-            : '当前开口即聊 · 点击开启唤醒词防插嘴'
+            : '点击开启离线唤醒词'
         "
         @click="toggleWakewordModeQuick"
       >
@@ -1216,7 +1350,7 @@ function runQuickPrompt(text: string, withPhoto = false, slots?: string[]) {
               ? wakeword.is_awake
                 ? `已唤醒 ${Math.max(1, Math.ceil(wakeword.awake_remaining_sec))}s`
                 : '待唤醒'
-              : '免唤醒'
+              : conversationMode === 'solo' ? '免唤醒' : '需点名'
           }}
         </span>
       </button>
@@ -1379,9 +1513,20 @@ function runQuickPrompt(text: string, withPhoto = false, slots?: string[]) {
   overflow: hidden;
 }
 
-.studio-tabs {
+.expression-choice.opt-pill {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  height: auto;
+  gap: 5px;
+  padding: 12px 8px;
+  white-space: normal;
+  text-align: left;
+}
+.expression-choice strong { font-size: 15px; }
+.expression-choice small { font-size: 12px; opacity: .86; }
+.studio-tabs {
+  container-type: inline-size;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 5px;
   background: #070a10;
   border: 1px solid rgba(148, 163, 184, 0.18);
@@ -1404,6 +1549,11 @@ function runQuickPrompt(text: string, withPhoto = false, slots?: string[]) {
   font-weight: 700;
   cursor: pointer;
   transition: all 0.15s ease;
+}
+
+@container (max-width: 410px) {
+  .st-tab { padding: 0; font-size: 12px; }
+  .st-tab :deep(svg) { display: none; }
 }
 
 .st-tab.active {

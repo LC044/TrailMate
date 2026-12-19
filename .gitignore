@@ -83,3 +83,4 @@ Thumbs.db
 .idea/
 *.log
 data/
+/frontend/public/asr/

@@ -1,15 +1,7 @@
-/**
- * 基于成熟开源 @ricky0123/vad-web (Open-LLM-VTuber 官方同款浏览器端 Silero-VAD v5 ONNX + WASM) 的全离线语音管线：
- * 1. 彻底废弃手写 RMS 音量阈值，100% 由本地打包的 Silero-VAD v5 神经网络输出声带概率 (0~1)，零公网 CDN 请求；
- * 2. 原生支持「平板自带远场麦克风」与「USB/蓝牙无线领夹麦」热插拔自动发现与一键无感切换 (监听 devicechange)；
- * 3. 两段式防误触打断 (Two-Stage Barge-in)：
- *    - onSpeechStart: 先将 AI 播放音量软压低至 16% (Soft Ducking) 并锁帧；
- *    - onVADMisfire: 短促颠簸/咳嗽/喇叭自动平滑恢复 100% 音量，不丢字；
- *    - onSpeechRealStart / onSpeechEnd: 未开声纹锁时 >250ms 秒打断；开启声纹锁时经后端 3D-Speaker 核验确认是主驾本人再打断（导航播报与放歌人声自动忽略并恢复音量）！
- * 4. 内置 4.5 秒主驾声纹一键采集上传 (跨平板麦/无线麦自适应质心融合)。
- */
+import { useBrowserAsr } from './useBrowserAsr'
 import type { MicVAD as MicVADType } from '@ricky0123/vad-web'
-import { onMounted, onUnmounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { learnRhythm, silenceWindow, voiceTiming, type ConversationMode } from './voiceTiming'
 
 function getGlobalVad(): { MicVAD: typeof MicVADType; utils: any } {
   const g = (window as any).vad
@@ -60,15 +52,16 @@ export interface WakewordInfo {
 export interface HandsFreeVadOptions {
   onSpeechOnset: () => void
   onBargeIn: () => void
+  onHold: (held: boolean) => void
   onSoftDuck?: (ducked: boolean) => void
   isAiSpeaking?: () => boolean
   isAiThinking?: () => boolean
   isVoiceprintLockActive?: () => boolean
+  isWakewordEnabled?: () => boolean
   isWakewordStandby?: () => boolean
   getAssistantName?: () => string
   onVoiceprintUpdated?: (vp: VoiceprintInfo) => void
   onWakewordUpdated?: (ww: WakewordInfo) => void
-  onFallbackDemo?: () => void
 }
 
 const EXTERNAL_MIC_RE = /(wireless|saramonic|枫笛|dji|rode|boya|hollyland|猛玛|lavalier|usb|headset|bluetooth|蓝牙|无线|领夹|外接)/i
@@ -117,7 +110,7 @@ export function useHandsFreeVad(opts: HandsFreeVadOptions) {
   // 声学增益调制回声判别器状态 (Acoustic Gain-Modulation Echo Discriminator)：
   // 当平板最大音量外放有非线性残响漏过浏览器 WebRTC AEC3 时，通过 -26dB 瞬态扬声器压音探测麦克风能量是否随扬声器同步坍缩：
   // - 纯扬声器自回声：随扬声器 -26dB 同步衰减 >62%，判定为自回声并自适应记忆回声包络上限，零误打断、零循环泵音、零错误上传；
-  // - 真实外部人声：独立于扬声器增益，压音期间能量与声带概率依然稳定保持 -> ~220ms 立即确认真人打断！
+  // - 真实外部人声：独立于扬声器增益，压音期间能量与声带概率依然稳定保持 -> 约 256ms 立即确认真人打断！
   const recentFrameRms: number[] = []
   let probeState: 'idle' | 'settling' | 'measuring' = 'idle'
   let probeFrameCount = 0
@@ -227,56 +220,196 @@ export function useHandsFreeVad(opts: HandsFreeVadOptions) {
     }
   }
 
-  async function uploadFloat32Utterance(samples16k: Float32Array, source: 'handsfree' | 'manual' = 'handsfree') {
-    if (samples16k.length < 3600) {
-      opts.onSoftDuck?.(false)
-      return
-    }
-    const normalized = normalizeFarFieldFloat32(samples16k)
-    const { utils: vadUtils } = getGlobalVad()
-    const wavAb = vadUtils.encodeWAV(normalized, 1, 16000, 1, 16)
-    const wavBlob = new Blob([wavAb], { type: 'audio/wav' })
-    const fd = new FormData()
-    fd.append('file', wavBlob, 'utterance.wav')
-    fd.append('source', source)
+  const browserAsr = useBrowserAsr()
+  const conversationMode = ref<ConversationMode>('solo')
+  try {
+    const mode = localStorage.getItem('conversation-mode')
+    if (mode === 'group' || mode === 'quiet') conversationMode.value = mode
+  } catch {}
+  watch(conversationMode, mode => {
+    try { localStorage.setItem('conversation-mode', mode) } catch {}
+  })
+  const partial = ref('')
+  const nod = ref(false)
+  const client = Date.now().toString(36) + Math.random().toString(36).slice(2)
+  let seq = 0
+  let finalRequest: AbortController | undefined
+  let previewRequest: AbortController | undefined
+  let speaking = false
+  let waitingForIdentity = false
+  let resumeHandsFree = false
+  let disposed = false
+  let silentMs = 0
+  let longestPause = 0
+  let nextPreview = 0
+  let firstCandidate = 0
+  let lastSpeech = 0
+  let nextNod = 0
+  const frames: Float32Array[] = []
 
-    const standbySilentCheck = source === 'handsfree' && Boolean(opts.isWakewordStandby?.())
-    isTranscribing.value = !standbySilentCheck
-    if (!standbySilentCheck) {
-      micStatusNote.value = '识别语音中...'
+  function resetPreview() {
+    previewRequest?.abort()
+    previewRequest = undefined
+    partial.value = ''
+    speaking = false
+    frames.length = 0
+    nod.value = false
+  }
+
+  function release() {
+    waitingForIdentity = false
+    opts.onHold(false)
+    opts.onSoftDuck?.(false)
+  }
+
+  function barge() {
+    if (opts.isWakewordStandby?.()) return
+    const start = firstCandidate || vadSegmentStartMs
+    if (opts.isVoiceprintLockActive?.() || conversationMode.value !== 'solo') {
+      waitingForIdentity = true
+      opts.onHold(true)
+    } else {
+      opts.onBargeIn()
     }
+    voiceTiming.bargeMs = Math.max(0, performance.now() - start + 32 - 250)
+  }
+
+  async function preview() {
+    if (previewRequest || !speaking || opts.isWakewordStandby?.()) return
+    const ctrl = previewRequest = new AbortController()
+    const timer = window.setTimeout(() => ctrl.abort(), 1400)
     try {
-      const res = await fetch('/api/audio/transcribe', { method: 'POST', body: fd })
-      const data = await res.json()
-      if (data.wakeword) {
-        opts.onWakewordUpdated?.(data.wakeword)
+      const samples = normalizeFarFieldFloat32(mergeChunks(frames))
+      let data
+      if (browserAsr.state.value === 'ready') {
+        data = await browserAsr.infer(samples, ctrl.signal, true)
+        if (!data?.text || ctrl.signal.aborted) return
       }
-      if (data.ok) {
-        micStatusNote.value = ''
-      } else {
-        // 若被后端 3D-Speaker 声纹锁、待唤醒词门控或 TTS 自回声过滤，平滑恢复 AI 原播报音量！
-        opts.onSoftDuck?.(false)
-        if (data.rejected_reason === 'voiceprint_mismatch') {
-          showGentleNote('🛡️ 声纹锁已过滤非主驾人声(导航/音乐)', 2200)
-        } else if (data.rejected_reason === 'wakeword_not_detected' || data.rejected_reason === 'tts_self_echo') {
-          micStatusNote.value = ''
-        } else if (!handsFreeActive.value) {
-          showGentleNote('未捕捉到有效话语，可再说一次', 2200)
-        } else {
-          micStatusNote.value = ''
-        }
+      // With a voice lock only send a short verification sample when interrupting.
+      if (!data || (waitingForIdentity && opts.isVoiceprintLockActive?.())) {
+        const pcm = Int16Array.from(samples, n => Math.round(Math.max(-1, Math.min(1, n)) * 32767))
+        const fd = new FormData()
+        fd.append('file', new Blob([pcm]), 'preview.pcm')
+        if (data) fd.append('browser_text', data.text)
+        const res = await fetch('/api/audio/preview', { method: 'POST', body: fd, signal: ctrl.signal })
+        data = await res.json()
+      }
+      if (ctrl.signal.aborted || ctrl !== previewRequest || !speaking) return
+      if (data.rejected && waitingForIdentity && voicedMs > 1050) release()
+      if (!data.text) return
+      if (conversationMode.value !== 'solo') {
+        if (waitingForIdentity && voicedMs >= 1000 && !data.text.includes(opts.getAssistantName?.())) release()
+        return
+      }
+      partial.value = data.text
+      if (waitingForIdentity && !opts.isWakewordStandby?.()) {
+        // Only the local verified preview can convert a reversible hold into a hard stop.
+        opts.onBargeIn()
+        waitingForIdentity = false
       }
     } catch {
-      opts.onSoftDuck?.(false)
-      micStatusNote.value = ''
+      // The complete utterance still goes through normal ASR.
     } finally {
-      isTranscribing.value = false
+      clearTimeout(timer)
+      if (previewRequest === ctrl) previewRequest = undefined
+    }
+  }
+
+  function observeFrame(frame: Float32Array, prob: number) {
+    frames.push(frame.slice())
+    if (frames.length > (speaking ? 187 : 6)) frames.shift()
+    if (!speaking) return
+    if (prob >= 0.50) {
+      voicedMs += 32
+      longestPause = Math.max(longestPause, silentMs)
+      silentMs = 0
+      lastSpeech = performance.now()
+    } else if (prob < 0.34) silentMs += 32
+    if (!segmentConfirmedHuman || opts.isWakewordStandby?.()) return
+    const target = silenceWindow(partial.value, voicedMs, voiceTiming.pause)
+    if (target !== endSilenceMs) {
+      micVad?.setOptions({ redemptionMs: target })
+      endSilenceMs = target
+    }
+    const checkPause = silentMs === 128 && voicedMs >= 416 && nextPreview - voicedMs < 480
+    if ((conversationMode.value === 'solo' || waitingForIdentity) && (voicedMs >= nextPreview || checkPause)) {
+      nextPreview = voicedMs + 800
+      void preview()
+    }
+    if (voicedMs >= nextNod && partial.value && conversationMode.value === 'solo') {
+      nextNod = voicedMs + 3840
+      nod.value = true
+    } else if (voicedMs > nextNod - 3328 || silentMs >= 128) nod.value = false
+  }
+
+  async function uploadFloat32Utterance(samples16k: Float32Array, source: 'handsfree' | 'manual' = 'handsfree') {
+    if (samples16k.length < 3600) {
+      release()
+      return
+    }
+    finalRequest?.abort()
+    const ctrl = finalRequest = new AbortController()
+    const timer = window.setTimeout(() => ctrl.abort(), 10000)
+    const id = ++seq
+    const manual = source === 'manual'
+    const standby = !manual && Boolean(opts.isWakewordStandby?.())
+    const duration = voicedMs
+    const pause = longestPause
+    const sent = performance.now()
+    Object.assign(voiceTiming, { id: client + ':' + id, sent, end: manual ? sent : lastSpeech, accepted: 0, played: 0 })
+    isTranscribing.value = !standby
+    if (!standby) micStatusNote.value = '识别语音中…'
+    try {
+      const normalized = normalizeFarFieldFloat32(samples16k)
+      const local = await browserAsr.infer(normalized, ctrl.signal)
+      if (ctrl.signal.aborted || finalRequest !== ctrl) return
+      const fd = new FormData()
+      if (local?.text) {
+        fd.append('browser_text', local.text)
+        fd.append('browser_emotion', local.emotion)
+      } else if (browserAsr.mode.value === 'browser' && !standby) {
+        showGentleNote('本次使用主机识别')
+      }
+      if (!local?.text || opts.isVoiceprintLockActive?.() || opts.isWakewordEnabled?.()) {
+        const wav = getGlobalVad().utils.encodeWAV(normalized, 1, 16000, 1, 16)
+        fd.append('file', new Blob([wav], { type: 'audio/wav' }), 'utterance.wav')
+      }
+      fd.append('source', source)
+      fd.append('client', client)
+      fd.append('seq', String(id))
+      fd.append('mode', conversationMode.value)
+      const res = await fetch('/api/audio/transcribe', { method: 'POST', body: fd, signal: ctrl.signal })
+      if (!res.ok) throw new Error()
+      const data = await res.json()
+      if (finalRequest !== ctrl || ctrl.signal.aborted) return
+      if (data.wakeword) opts.onWakewordUpdated?.(data.wakeword)
+      if (data.ok) {
+        if (data.text && !manual) learnRhythm(data.text, duration, pause)
+      } else if (data.rejected_reason === 'audio_required') {
+        showGentleNote('声纹或唤醒设置已变更，请重说')
+      } else if (data.rejected_reason === 'voiceprint_unavailable') {
+        showGentleNote('声纹暂不可用，可使用文字输入')
+      } else if (data.rejected_reason === 'asr_not_ready') {
+        showGentleNote('本地语音模型暂不可用')
+      } else if (manual) {
+        showGentleNote(data.rejected_reason === 'voiceprint_mismatch' ? '声纹未匹配' : '没听清，请再说一次')
+      }
+    } catch {
+      if (finalRequest === ctrl) showGentleNote(ctrl.signal.aborted ? '语音识别超时，请重说' : '语音连接中断，可重试')
+    } finally {
+      clearTimeout(timer)
+      if (finalRequest === ctrl) {
+        finalRequest = undefined
+        isTranscribing.value = false
+        if (micStatusNote.value === '识别语音中…') micStatusNote.value = ''
+        if (!speaking) release()
+      }
     }
   }
 
   async function startSileroMicVad(): Promise<boolean> {
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
-      opts.onFallbackDemo?.()
+      showGentleNote('当前浏览器无法使用麦克风，可改用文字输入')
       return false
     }
 
@@ -297,7 +430,7 @@ export function useHandsFreeVad(opts: HandsFreeVadOptions) {
         // Silero-VAD v5 神经网络声带概率参数 (防吞首字清辅音 + 防句中换气被截断为半句话)
         positiveSpeechThreshold: 0.50,
         negativeSpeechThreshold: 0.34,
-        minSpeechMs: 250, // AGENTS.md 红线：持续人声 >250ms 确认有效语音
+        minSpeechMs: 256, // AGENTS.md 红线：持续人声 >250ms 确认有效语音
         preSpeechPadMs: 480, // 预留 480ms 充足首字前导缓冲，彻底杜绝吞起音辅音
         redemptionMs: 480,
         submitUserSpeechOnPause: false,
@@ -312,15 +445,7 @@ export function useHandsFreeVad(opts: HandsFreeVadOptions) {
         resumeStream: () => openConfiguredMicStream(),
         onFrameProcessed: (probs, frame) => {
           speechProbability.value = probs.isSpeech
-          // Silero v5 uses 32 ms frames. Leave more breathing room for long utterances.
-          if (probs.isSpeech >= 0.50) {
-            voicedMs += (frame.length * 1000) / 16000
-            const target = voicedMs >= 4000 ? 864 : voicedMs >= 1800 ? 576 : 480
-            if (target !== endSilenceMs) {
-              micVad?.setOptions({ redemptionMs: target })
-              endSilenceMs = target
-            }
-          }
+          observeFrame(frame, probs.isSpeech)
           let sumSq = 0
           for (let i = 0; i < frame.length; i += 2) {
             sumSq += frame[i] * frame[i]
@@ -353,8 +478,9 @@ export function useHandsFreeVad(opts: HandsFreeVadOptions) {
               if (!segmentConfirmedHuman && performance.now() >= echoProbeCooldownUntilMs) {
                 const echoFloor = Math.max(0.012, learnedEchoCeilingRms)
                 if (probs.isSpeech >= 0.72 && rms > echoFloor) {
+                  if (!probeConsecTriggerFrames) firstCandidate = performance.now()
                   probeConsecTriggerFrames += 1
-                  if (probeConsecTriggerFrames >= 5) {
+                  if (probeConsecTriggerFrames >= 2) {
                     probePreDuckRms =
                       recentFrameRms.reduce((acc, v) => acc + v, 0) / Math.max(1, recentFrameRms.length)
                     probeState = 'settling'
@@ -365,7 +491,7 @@ export function useHandsFreeVad(opts: HandsFreeVadOptions) {
                     opts.onSoftDuck?.(true)
                   }
                 } else {
-                  probeConsecTriggerFrames = Math.max(0, probeConsecTriggerFrames - 1)
+                  probeConsecTriggerFrames = 0
                 }
               }
             } else if (probeState === 'settling') {
@@ -379,26 +505,21 @@ export function useHandsFreeVad(opts: HandsFreeVadOptions) {
               probeMeasureRmsSum += rms
               probeMeasureProbSum += probs.isSpeech
               probeFrameCount += 1
-              if (probeFrameCount >= 4) {
-                const postRms = probeMeasureRmsSum / 4
-                const postProb = probeMeasureProbSum / 4
+              if (probeFrameCount >= 3) {
+                const postRms = probeMeasureRmsSum / 3
+                const postProb = probeMeasureProbSum / 3
                 probeState = 'idle'
                 opts.onSoftDuck?.(false)
 
                 const persistedEnergy = postRms >= Math.max(0.0042, probePreDuckRms * 0.38)
                 const persistedVoice = postProb >= 0.52
-                if (persistedEnergy && persistedVoice) {
+                if (persistedEnergy && persistedVoice && voicedMs >= 256) {
                   // 真人声源在扬声器压低 -26dB 后依然保持稳定能量与声带概率 -> 立即确认真人打断！
                   segmentConfirmedHuman = true
                   humanConfirmedAtMs = performance.now() - 260
                   isUserSpeaking.value = true
                   opts.onSpeechOnset()
-                  const deferBargeIn = Boolean(opts.isVoiceprintLockActive?.() || opts.isWakewordStandby?.())
-                  if (!deferBargeIn) {
-                    opts.onBargeIn()
-                  } else {
-                    opts.onSoftDuck?.(true)
-                  }
+                  barge()
                 } else {
                   // 能量随扬声器压音同步坍缩 -> 确认为自身扬声器外放回声！大幅放宽上限(0.35)并加 2.6s 冷却窗，杜绝高动态 CosyVoice2 人声反复压音卡顿
                   learnedEchoCeilingRms = Math.min(
@@ -436,12 +557,18 @@ export function useHandsFreeVad(opts: HandsFreeVadOptions) {
           }
         },
         onSpeechStart: () => {
+          speaking = true
+          if (!opts.isAiSpeaking?.()) firstCandidate = 0
+          nextPreview = 640
+          nextNod = 2400
+          silentMs = longestPause = 0
+          lastSpeech = performance.now()
           voicedMs = 32
           endSilenceMs = 480
           micVad?.setOptions({ redemptionMs: endSilenceMs })
           vadSegmentStartMs = performance.now()
           if (opts.isAiSpeaking?.()) {
-            // AI 外放期间暂不盲目置 listening 或打断，交由声学增益调制探针在 ~220ms 内鉴别真假人声
+            // 外放时先用压音探针核验声源。
             segmentStartedDuringAi = true
             segmentConfirmedHuman = false
             postAiContinuedVoicedFrames = 0
@@ -455,21 +582,17 @@ export function useHandsFreeVad(opts: HandsFreeVadOptions) {
         },
         onSpeechRealStart: () => {
           // 若 AI 尚在思考生成阶段（尚未外放发声）且用户持续说话 >=250ms，无回声风险，已唤醒或免唤醒态直接取消旧生成
-          const deferBargeIn = Boolean(opts.isVoiceprintLockActive?.() || opts.isWakewordStandby?.())
-          if (!deferBargeIn && !opts.isAiSpeaking?.() && opts.isAiThinking?.()) {
-            opts.onBargeIn()
-          }
+          if (!segmentStartedDuringAi && !opts.isAiSpeaking?.() && opts.isAiThinking?.()) barge()
         },
         onVADMisfire: () => {
+          resetPreview()
+          resetEchoProbeState()
+          if (!finalRequest) release()
           // 短于 250ms 的喇叭/颠簸/轻咳：自动恢复 AI 100% 播放音量，零打断零丢字！
           isUserSpeaking.value = false
-          if (probeState === 'idle') {
-            opts.onSoftDuck?.(false)
-          }
-          segmentStartedDuringAi = false
-          segmentConfirmedHuman = false
         },
         onSpeechEnd: (audio16k) => {
+          resetPreview()
           isUserSpeaking.value = false
           if (probeState !== 'idle') {
             probeState = 'idle'
@@ -479,7 +602,7 @@ export function useHandsFreeVad(opts: HandsFreeVadOptions) {
           // 若该语音段发生在 AI 外放期间（或 680ms 尾音保护窗内）且从未通过真人判别，100% 为扬声器残响，直接本地丢弃绝不上传 ASR！
           if ((segmentStartedDuringAi || opts.isAiSpeaking?.()) && !segmentConfirmedHuman) {
             segmentStartedDuringAi = false
-            opts.onSoftDuck?.(false)
+            if (!finalRequest) release()
             return
           }
 
@@ -497,6 +620,10 @@ export function useHandsFreeVad(opts: HandsFreeVadOptions) {
           void uploadFloat32Utterance(cleanClip)
         },
       })
+      if (disposed) {
+        await destroySileroMicVad()
+        return false
+      }
       return true
     } catch (err: any) {
       await destroySileroMicVad()
@@ -514,6 +641,8 @@ export function useHandsFreeVad(opts: HandsFreeVadOptions) {
   }
 
   async function destroySileroMicVad() {
+    resetPreview()
+    release()
     isUserSpeaking.value = false
     micVolume.value = 0
     speechProbability.value = 0
@@ -689,9 +818,11 @@ export function useHandsFreeVad(opts: HandsFreeVadOptions) {
     const merged = mergeChunks(manualChunks)
     manualChunks = []
     await teardownManualRecorder()
-    if (upload && merged.length > 3200) {
-      await uploadFloat32Utterance(merged, 'manual')
-    }
+    const restore = resumeHandsFree && upload
+    resumeHandsFree = false
+    if (upload && merged.length >= 3600) void uploadFloat32Utterance(merged, 'manual')
+    else if (upload) showGentleNote('录音太短，请再说一次')
+    if (restore && !disposed) handsFreeActive.value = await startSileroMicVad()
   }
 
   async function toggleManualRecording() {
@@ -699,6 +830,7 @@ export function useHandsFreeVad(opts: HandsFreeVadOptions) {
       await stopManualRecording(true)
       return
     }
+    resumeHandsFree = handsFreeActive.value
     if (handsFreeActive.value) {
       handsFreeActive.value = false
       await destroySileroMicVad()
@@ -711,6 +843,9 @@ export function useHandsFreeVad(opts: HandsFreeVadOptions) {
     if (ok) {
       manualRecording.value = true
       showGentleNote('录音中 · 说完再点一次发送', 6000)
+    } else if (resumeHandsFree && !disposed) {
+      resumeHandsFree = false
+      handsFreeActive.value = await startSileroMicVad()
     }
   }
 
@@ -774,7 +909,10 @@ export function useHandsFreeVad(opts: HandsFreeVadOptions) {
     }
   })
 
-  onUnmounted(() => {
+  onBeforeUnmount(() => {
+    disposed = true
+    finalRequest?.abort()
+    finalRequest = undefined
     if (typeof navigator !== 'undefined' && navigator.mediaDevices?.removeEventListener) {
       navigator.mediaDevices.removeEventListener('devicechange', handleDeviceChange)
     }
@@ -785,6 +923,12 @@ export function useHandsFreeVad(opts: HandsFreeVadOptions) {
   })
 
   return {
+    asrMode: browserAsr.mode,
+    asrState: browserAsr.state,
+    retryAsr: browserAsr.start,
+    conversationMode,
+    partial,
+    nod,
     handsFreeActive,
     manualRecording,
     isUserSpeaking,

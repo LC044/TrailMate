@@ -205,6 +205,8 @@ const props = defineProps<{
   mouthOpen: number
   mouthVowels: MouthVowels
   micVolume?: number
+  nod?: boolean
+  expressionId?: string
 }>()
 
 const emit = defineEmits<{
@@ -396,6 +398,9 @@ function bindLive2dRealtimeHooks(model: any) {
   internal.on('beforeModelUpdate', () => {
     const speaking = props.status === 'speaking' || props.mouthOpen > 0.03
     const openVal = Math.min(1, props.mouthOpen * 1.32)
+    const mood = props.expressionId
+    const smile = mood === 'sad' ? -0.45 : mood === 'serious' || mood === 'cool' ? 0 :
+      mood === 'shy' ? 0.32 : mood === 'joy' || mood === 'playful' ? 0.95 : 0.72
 
     if (hasProVowels) {
       if (speaking) {
@@ -412,7 +417,7 @@ function bindLive2dRealtimeHooks(model: any) {
         core.setParameterValueById('ParamO', 0)
       }
       if (mouthUpParam && props.emotion !== 'warn') {
-        core.setParameterValueById(mouthUpParam, 0.65)
+        core.setParameterValueById(mouthUpParam, Math.max(0, smile * .9))
       }
     }
 
@@ -421,14 +426,14 @@ function bindLive2dRealtimeHooks(model: any) {
       if (mouthFormParam) {
         const spreadVsRound =
           props.mouthVowels.ee + props.mouthVowels.ih - (props.mouthVowels.ou + props.mouthVowels.oh) * 0.9
-        const baseSmile = props.emotion === 'warn' ? -0.1 : 0.72
+        const baseSmile = props.emotion === 'warn' ? -0.1 : smile
         const form = speaking ? Math.max(-0.45, Math.min(1, baseSmile * 0.65 + spreadVsRound * 0.6)) : baseSmile
         core.setParameterValueById(mouthFormParam, form)
       }
     }
 
     if (cheekParam) {
-      const cheekTarget = props.emotion === 'excited' || props.emotion === 'happy' ? 0.65 : 0.35
+      const cheekTarget = mood === 'shy' ? 1 : props.emotion === 'excited' || props.emotion === 'happy' ? 0.65 : 0.35
       core.setParameterValueById(cheekParam, cheekTarget)
     }
     if (hasEyeSmile && props.avatarId === 'hiyori') {
@@ -441,7 +446,7 @@ function bindLive2dRealtimeHooks(model: any) {
     let targetY = 0
     if (props.status === 'listening') {
       targetZ = 8 + (props.micVolume || 0) * 5
-      targetY = 4
+      targetY = props.nod ? -5 : 4
     } else if (props.status === 'thinking' || props.emotion === 'thinking') {
       targetZ = -11
       targetY = 6
@@ -449,6 +454,13 @@ function bindLive2dRealtimeHooks(model: any) {
       const t = performance.now() * 0.008
       targetY = Math.sin(t * 1.2) * openVal * 7
       targetZ = Math.cos(t * 0.75) * openVal * 5
+    }
+
+    if (props.status === 'idle' || speaking) {
+      if (mood === 'shy') { targetZ += 9; targetY -= 7 }
+      if (mood === 'sad') targetY -= 9
+      if (mood === 'cool') targetY += 6
+      if (mood === 'playful' || mood === 'sweet') targetZ -= 7
     }
 
     if (props.parkingPose !== 'welcome') welcomeStart = 0

@@ -25,6 +25,7 @@ class ActiveAssistantTurn:
     was_interrupted: bool = False
     finalized: bool = False
     require_ack: bool = False
+    generated: bool = False
 
     def planned_full_text(self) -> str:
         return "".join(self.planned_sentences).strip()
@@ -121,12 +122,31 @@ class WorkingMemory:
             return idx
         return 0
 
+    def finish_generation(self) -> None:
+        turn = self._active_turn
+        if not turn:
+            return
+        turn.generated = True
+        if not turn.require_ack or len(turn.acked_indices) == len(turn.planned_sentences):
+            self.finalize_active_turn()
+
+    def unplayed(self) -> list[str]:
+        turn = self._active_turn
+        if not turn:
+            return []
+        return [line for i, line in enumerate(turn.planned_sentences) if i not in turn.acked_indices]
+
     def ack_sentence(self, turn_uid: str, sentence_index: int, spoken_text: str = "") -> bool:
-        """接收前端 WebAudio 播完单句的回执。即使在回合刚落库后迟到几百毫秒也能精确修正。"""
+        """只接受当前轮次内已规划句子的首次播放回执。"""
         if self._active_turn and self._active_turn.turn_uid == turn_uid:
-            self._active_turn.acked_indices.add(int(sentence_index))
+            turn = self._active_turn
+            if not 0 <= sentence_index < len(turn.planned_sentences) or sentence_index in turn.acked_indices:
+                return False
+            turn.acked_indices.add(sentence_index)
             if spoken_text:
                 self._active_turn.acked_texts[int(sentence_index)] = spoken_text
+            if turn.generated and len(turn.acked_indices) == len(turn.planned_sentences):
+                self.finalize_active_turn()
             return True
 
         # 若该 turn 已被写入 DB 且未被打断，无需改动

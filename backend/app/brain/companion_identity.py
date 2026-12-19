@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from .cockpit_tools import AVATAR_CATALOG, PERSONALITY_CATALOG
+from .expression import STATES
 
 DEFAULT_ASSISTANT_NAME = "小豆"
 DEFAULT_MOSS_NAME = "MOSS"
@@ -190,6 +191,8 @@ class CompanionProfileStore:
             "driver_address": "",
             "driver_address_mode": "rare",
             "assistant_self_ref": "auto",
+            "expression": "auto",
+            "voice_preset": "",
             "avatar_id": DEFAULT_AVATAR_ID,
             "personality": DEFAULT_PERSONALITY,
             "auto_moss_hazard": False,
@@ -221,6 +224,8 @@ class CompanionProfileStore:
             "driver_address": addr,
             "driver_address_mode": mode if mode in VALID_DRIVER_ADDRESS_MODES else "rare",
             "assistant_self_ref": self_ref if self_ref in VALID_SELF_REF_MODES else "auto",
+            "expression": str(raw.get("expression")) if str(raw.get("expression")) in STATES else "auto",
+            "voice_preset": str(raw.get("voice_preset") or ""),
             "avatar_id": aid if aid in AVATAR_CATALOG else DEFAULT_AVATAR_ID,
             "personality": pers if pers in PERSONALITY_CATALOG else DEFAULT_PERSONALITY,
             "auto_moss_hazard": bool(raw.get("auto_moss_hazard", False)),
@@ -270,6 +275,10 @@ class CompanionProfileStore:
             if self_ref not in VALID_SELF_REF_MODES:
                 errors.append("自称方式仅支持 auto / first_person / name / third_person")
             updates["assistant_self_ref"] = self_ref
+        if "expression" in patch and (patch["expression"] == "auto" or patch["expression"] in STATES):
+            updates["expression"] = patch["expression"]
+        if "voice_preset" in patch:
+            updates["voice_preset"] = str(patch["voice_preset"])
         if "avatar_id" in patch and patch["avatar_id"] is not None:
             aid = str(patch["avatar_id"]).strip()
             if aid not in AVATAR_CATALOG:

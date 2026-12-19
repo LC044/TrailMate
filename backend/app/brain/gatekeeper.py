@@ -72,6 +72,7 @@ class AttentionGatekeeper:
 
         self.last_fatigue_alert_min: float = 0.0
         self.quiet_until_mono: float = 0.0
+        self.quiet_listeners: set[str] = set()
         self._crossed_altitudes: set[int] = set()
         self._triggered_milestones: set[int] = set()
         self._departed_days: set[tuple[str, int]] = set()
@@ -127,7 +128,7 @@ class AttentionGatekeeper:
             return False
         if priority == "P2" and self.parking and self.parking.suppress_chat:
             return False
-        if mono < self.quiet_until_mono and kind != "parking_alarm":
+        if (self.quiet_listeners or mono < self.quiet_until_mono) and kind != "parking_alarm":
             return False
 
         eff_user = self._effective_last_user_mono(mono)
@@ -352,7 +353,7 @@ class AttentionGatekeeper:
 
     async def evaluate_once(self, now_mono: float | None = None, now_epoch: float | None = None) -> ProactiveCandidate | None:
         mono = now_mono if now_mono is not None else time.monotonic()
-        is_quiet = mono < self.quiet_until_mono
+        is_quiet = bool(self.quiet_listeners) or mono < self.quiet_until_mono
         load = self.blackboard.cognitive_load
 
         # 检查上一次 P2 主动搭话是否满 45 秒未获车主回应 -> 计入退避连击

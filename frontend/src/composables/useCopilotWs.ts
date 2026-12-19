@@ -1,3 +1,4 @@
+import { speechRate, voiceTiming } from './voiceTiming'
 import { onMounted, onUnmounted, reactive, ref } from 'vue'
 
 export interface MilestoneItem {
@@ -209,6 +210,7 @@ interface QueuedAudioItem {
   sentenceIndex: number
   text: string
   isSentenceTail: boolean
+  nativeProsody: boolean
   voiceStyle: string
   mossTakeover?: boolean
 }
@@ -240,6 +242,9 @@ export function useCopilotWs() {
   const mossTakeoverActive = ref(false)
   // 伴侣身份视图（后端 resolve_identity 统一下发，热更新）
   const companionIdentity = reactive({
+    expression: 'auto',
+    expression_label: '',
+    expression_emotion: '' as '' | 'excited' | 'happy' | 'care' | 'calm',
     assistant_name: '小豆',
     custom_assistant_name: '',
     driver_address: '',
@@ -961,18 +966,43 @@ export function useCopilotWs() {
     rafId = requestAnimationFrame(tick)
   }
 
+  let held = false
+  let localHold = false
+  const peerHolds = new Set<string>()
+  let currentRate = 1
+  let tired = false
+
+  // Freeze the source cursor as well as the output. A false alarm must not ACK skipped speech.
+  function holdSpeech(value: boolean) {
+    if (localHold === value) return
+    localHold = value
+    applyHolds()
+    if (activeTurnId && ws?.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'interrupt', phase: value ? 'hold' : 'release', turn_id: activeTurnId }))
+    }
+  }
+
+  function applyHolds() {
+    held = localHold || peerHolds.size > 0
+    if (currentSource) currentSource.playbackRate.value = held ? 0 : currentRate
+    setAudioDucked(false)
+  }
+
   function setAudioDucked(ducked: boolean) {
     if (!audioCtx || !masterGain) return
     try {
       // -26dB (0.05) 极速增益调制：纯扬声器回声在 60ms 内等比衰减 95%，而真实主驾人声保持不变
-      const target = ducked ? 0.05 : 1.0
-      const tc = ducked ? 0.012 : 0.022
+      const target = held ? 0 : ducked ? 0.05 : 1.0
+      const tc = held ? 0.002 : ducked ? 0.012 : 0.022
       masterGain.gain.cancelScheduledValues(audioCtx.currentTime)
       masterGain.gain.setTargetAtTime(target, audioCtx.currentTime, tc)
     } catch {}
   }
 
   function stopAudioImmediately() {
+    held = localHold = false
+    peerHolds.clear()
+    tired = false
     queueSessionId += 1
     clearSilentSubtitleTimer()
     clearSubtitleSyncTimer()
@@ -1040,6 +1070,7 @@ export function useCopilotWs() {
     sentenceIndex: number,
     text: string,
     isSentenceTail: boolean,
+    nativeProsody: boolean,
     voiceStyle = 'xiaoyi',
     mossTakeover?: boolean,
   ) {
@@ -1064,6 +1095,7 @@ export function useCopilotWs() {
       sentenceIndex,
       text,
       isSentenceTail,
+      nativeProsody,
       voiceStyle,
       mossTakeover,
     })
@@ -1080,7 +1112,7 @@ export function useCopilotWs() {
     if (masterGain) {
       try {
         masterGain.gain.cancelScheduledValues(audioCtx.currentTime)
-        masterGain.gain.setValueAtTime(1.0, audioCtx.currentTime)
+        masterGain.gain.setValueAtTime(held ? 0 : 1, audioCtx.currentTime)
       } catch {}
     }
     if (aecAudioEl && aecPcRx) {
@@ -1169,6 +1201,10 @@ export function useCopilotWs() {
             if (!audioCtx || !analyser || session !== queueSessionId) return resolve()
             const src = audioCtx.createBufferSource()
             src.buffer = audioBuffer
+            currentRate = item.voiceStyle === 'moss' || blackboard.cognitive_load === 'high'
+              ? 1 : speechRate(item.nativeProsody ? 'neutral' : avatarEmotion.value,
+                !item.nativeProsody && tired, voiceTiming.pace)
+            src.playbackRate.value = held ? 0 : currentRate
             const destNode = item.voiceStyle === 'moss' && mossInputNode ? mossInputNode : analyser
             src.connect(destNode)
             currentSource = src
@@ -1184,6 +1220,9 @@ export function useCopilotWs() {
               resolve()
             }
             src.start(0)
+            if (!held && voiceTiming.accepted && !voiceTiming.played) {
+              voiceTiming.played = performance.now()
+            }
           })
           if (session !== queueSessionId) return
         }
@@ -1237,6 +1276,12 @@ export function useCopilotWs() {
     } catch {}
   }
 
+  let quietListener = false
+  function setQuietListener(enabled: boolean) {
+    quietListener = enabled
+    if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'quiet_listener', enabled }))
+  }
+
   function connect() {
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
     const wsUrl = `${proto}//${location.host}/ws/hud`
@@ -1244,6 +1289,7 @@ export function useCopilotWs() {
 
     ws.onopen = () => {
       connected.value = true
+      if (quietListener) setQuietListener(true)
     }
 
     ws.onmessage = (ev) => {
@@ -1255,6 +1301,8 @@ export function useCopilotWs() {
 
     ws.onclose = (ev) => {
       connected.value = false
+      peerHolds.clear()
+      applyHolds()
       if (ev.code === 4401) {
         // 服务端开启了访问密码闸门且当前未登录/会话过期：停止自动重连，通知界面弹出密码登录
         window.dispatchEvent(new Event('tc-auth-required'))
@@ -1380,6 +1428,12 @@ export function useCopilotWs() {
         }
         break
       }
+      case 'playback_hold': {
+        if (msg.held && msg.turn_id === activeTurnId) peerHolds.add(msg.owner)
+        else peerHolds.delete(msg.owner)
+        applyHolds()
+        break
+      }
       case 'interrupt': {
         stopAudioImmediately()
         copilotStatus.value = 'listening'
@@ -1396,6 +1450,9 @@ export function useCopilotWs() {
       }
       case 'user_transcript': {
         userTranscript.value = msg.text || ''
+        tired = msg.voice_emotion === 'tired'
+        if (msg.voice_id && msg.voice_id === voiceTiming.id) voiceTiming.accepted = performance.now()
+        else voiceTiming.id = ''
         break
       }
       case 'avatar_emotion': {
@@ -1449,6 +1506,7 @@ export function useCopilotWs() {
             msg.sentence_index ?? 0,
             msg.text || '',
             Boolean(msg.is_sentence_tail),
+            msg.tts_provider === 'local_sherpa_onnx' || msg.tts_provider?.startsWith('edge_neural_'),
             msg.voice_style || voicePreset.value,
             typeof msg.moss_takeover === 'boolean' ? msg.moss_takeover : undefined,
           )
@@ -1606,6 +1664,8 @@ export function useCopilotWs() {
     scoutReport,
     ensureAudioContext,
     setAudioDucked,
+    holdSpeech,
+    setQuietListener,
     notifySpeechOnset,
     sendUserText,
     sendInterrupt,

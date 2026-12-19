@@ -84,6 +84,11 @@ VOICE_PRESET_MAP: dict[str, dict[str, Any]] = {
 }
 
 
+def prosody(tone: str) -> tuple[float, int]:
+    """Relative duration control and Edge pitch adjustment (Hz)."""
+    return {"care": (0.95, -3), "excited": (1.035, 4), "happy": (1.015, 2)}.get(tone, (1.0, 0))
+
+
 class TTSRouter:
     def __init__(
         self,
@@ -449,6 +454,7 @@ class TTSRouter:
         text: str,
         network_tier: str = "L1",
         voice_override: str | None = None,
+        tone: str = "",
     ) -> AsyncIterator[tuple[bytes, str, str]]:
         """
         合成单句语音并以流式块产出 (audio_bytes, mime_type, provider_name)。
@@ -462,6 +468,9 @@ class TTSRouter:
         spoken_text = self.lexicon.apply(clean)
         active_preset = voice_override if (voice_override in VOICE_PRESET_MAP) else self.voice_preset
         pref = self.preferred_engine
+        if active_preset == "moss":
+            tone = ""
+        options = {"tone": tone} if tone else {}
 
         # Keep one voice throughout a turn. Explicit remote and character voices
         # retain their routing. Only the final packet acknowledges the sentence.
@@ -469,7 +478,7 @@ class TTSRouter:
             phrases = self._speech_phrases(spoken_text)
             for idx, phrase in enumerate(phrases):
                 try:
-                    wav = await asyncio.to_thread(self._run_sherpa_tts, phrase, active_preset)
+                    wav = await asyncio.to_thread(self._run_sherpa_tts, phrase, active_preset, **options)
                 except Exception:
                     wav = b""
                 if not wav:
@@ -483,7 +492,7 @@ class TTSRouter:
 
         # 若用户在设置中显式锁定「纯本地离线直出 (local_offline)」，跳过一切远端/云端等待 0ms 直达本地 Kokoro
         if pref == "local_offline":
-            wav_bytes, provider = await self._synthesize_local_offline(spoken_text, preset=active_preset)
+            wav_bytes, provider = await self._synthesize_local_offline(spoken_text, preset=active_preset, **options)
             if wav_bytes:
                 yield (wav_bytes, "audio/wav", provider)
             return
@@ -518,7 +527,7 @@ class TTSRouter:
             if pref in ("auto", "edge_neural") and time.monotonic() >= self._edge_cooldown_until:
                 try:
                     mp3_bytes = await asyncio.wait_for(
-                        self._synthesize_edge_neural(spoken_text, preset=active_preset),
+                        self._synthesize_edge_neural(spoken_text, preset=active_preset, **options),
                         timeout=max(0.5, self.edge_timeout_sec),
                     )
                     if mp3_bytes:
@@ -528,7 +537,7 @@ class TTSRouter:
                     self._edge_cooldown_until = time.monotonic() + 300.0
 
         # L2 / L3 或云端降级 -> 本地 Kokoro / Sherpa 离线合成
-        wav_bytes, provider = await self._synthesize_local_offline(spoken_text, preset=active_preset)
+        wav_bytes, provider = await self._synthesize_local_offline(spoken_text, preset=active_preset, **options)
         if wav_bytes:
             yield (wav_bytes, "audio/wav", provider)
 
@@ -626,18 +635,21 @@ class TTSRouter:
             self._edge_loop = loop
         return self._edge_connector
 
-    async def _synthesize_edge_neural(self, text: str, preset: str | None = None) -> bytes:
+    async def _synthesize_edge_neural(self, text: str, preset: str | None = None, *, tone: str = "") -> bytes:
         import edge_tts
 
         use_key = preset if (preset in VOICE_PRESET_MAP) else self.voice_preset
         meta = VOICE_PRESET_MAP.get(use_key, VOICE_PRESET_MAP["xiaoyi"])
         connector = await self._get_edge_connector()
         proxy = os.environ.get("HTTPS_PROXY") or os.environ.get("HTTP_PROXY") or None
+        speed, pitch = prosody(tone)
+        rate_pct = int(meta["edge_rate"].rstrip("%")) + round(100 * (speed - 1))
+        pitch_hz = int(meta["edge_pitch"].removesuffix("Hz")) + pitch
         comm = edge_tts.Communicate(
             text=text,
             voice=meta["edge_voice"],
-            rate=meta["edge_rate"],
-            pitch=meta["edge_pitch"],
+            rate=f"{rate_pct:+d}%",
+            pitch=f"{pitch_hz:+d}Hz",
             connector=connector,
             proxy=proxy,
         )
@@ -714,20 +726,20 @@ class TTSRouter:
                 else:
                     break
 
-    async def _synthesize_local_offline(self, text: str, preset: str | None = None) -> tuple[bytes, str]:
+    async def _synthesize_local_offline(self, text: str, preset: str | None = None, *, tone: str = "") -> tuple[bytes, str]:
         if self.sherpa_tts_ready and self._offline_tts is not None:
-            wav = await asyncio.to_thread(self._run_sherpa_tts, text, preset)
+            wav = await asyncio.to_thread(self._run_sherpa_tts, text, preset, tone=tone)
             if wav:
                 return (wav, "local_sherpa_onnx")
 
         wav = await asyncio.to_thread(self._run_windows_sapi_offline, text)
         return (wav, "local_windows_offline_tts")
 
-    def _run_sherpa_tts(self, text: str, preset: str | None = None) -> bytes:
+    def _run_sherpa_tts(self, text: str, preset: str | None = None, *, tone: str = "") -> bytes:
         use_key = preset if (preset in VOICE_PRESET_MAP) else self.voice_preset
         meta = VOICE_PRESET_MAP.get(use_key, VOICE_PRESET_MAP["xiaoyi"])
         sid = int(meta["kokoro_sid"]) if self._is_kokoro else 0
-        spd = float(meta.get("kokoro_speed", 1.04))
+        spd = float(meta.get("kokoro_speed", 1.04)) * prosody(tone)[0]
         with self._tts_lock:
             audio = self._offline_tts.generate(text, sid=sid, speed=spd)
         samples = (np.clip(np.array(audio.samples, dtype=np.float32), -1.0, 1.0) * 32767.0).astype(np.int16)

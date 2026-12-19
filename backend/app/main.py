@@ -14,6 +14,7 @@ import base64
 import json
 import mimetypes
 import time
+import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -31,6 +32,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from .audio import LocalASRVADService
+from .audio.dialogue import VoiceRequests, addressed, repair, resume_requested
 from .auth import AccessGateMiddleware, access_password_enabled, is_ws_authorized
 from .auth import router as auth_router
 from .blackboard import WorldStateBlackboard
@@ -48,6 +50,7 @@ from .brain import (
     resolve_identity,
 )
 from .brain.companion import TripCompanion
+from .brain.expression import STATES, custom_command, expression_command
 from .brain.playback import Playback
 from .brain.parking import ParkingStateManager
 from .brain.cockpit_tools import AVATAR_CATALOG, PERSONALITY_CATALOG
@@ -373,18 +376,30 @@ class CopilotOrchestrator:
         _cprof = self.companion_store.get()
         self.active_avatar_id: str = str(_cprof.get("avatar_id") or "hiyori")
         self.companion_personality: str = str(_cprof.get("personality") or "lively_cute")
+        self.expression_until = 0.0
+        self.expression = _cprof["expression"]
         self.auto_moss_hazard: bool = bool(_cprof.get("auto_moss_hazard", False))
         self._explicit_voice_set_in_turn: bool = False
         self._active_http_port: int = 8000
         self._startup_check_announced: bool = False
         self.latest_snapshot: dict[str, Any] | None = None
         self.latest_recall_badge: dict[str, Any] | None = None
+        self.voice_requests = VoiceRequests()
+        self.follow_up_until = 0.0
+        self.resume_until = 0.0
+        self.resume_lines: list[str] = []
         self._speak_task: asyncio.Task[None] | None = None
         self._telemetry_task: asyncio.Task[None] | None = None
         self._started: bool = False
         self._log_counter = 0
 
         self._load_persisted_engine_settings()
+        self.tts.set_voice_preset(_cprof["voice_preset"])
+        if self.expression in STATES:
+            preset = STATES[self.expression]
+            self.active_avatar_id = preset.avatar
+            self.companion_personality = preset.personality
+            self.tts.set_voice_preset(preset.voice)
         self._sync_companion_runtime()
         self._sync_blackboard()
 
@@ -398,7 +413,7 @@ class CopilotOrchestrator:
 
     def get_companion_identity(self, force_moss: bool = False) -> dict[str, Any]:
         """全系统唯一的伴侣身份视图（助手名 / 对主驾称呼 / 自称方式 / 唤醒词 / MOSS 状态）。"""
-        return resolve_identity(
+        identity = resolve_identity(
             self.companion_store.get(),
             avatar_id=self.active_avatar_id,
             personality=self.companion_personality,
@@ -406,10 +421,79 @@ class CopilotOrchestrator:
             force_moss=force_moss,
         )
 
+        identity["expression"] = self.expression
+        preset = STATES.get(self.expression)
+        identity["expression_label"] = preset.label if preset else ""
+        identity["expression_emotion"] = preset.emotion if preset else ""
+        return identity
+
+    async def switch_expression(self, key: str) -> str:
+        if key != "auto" and key not in STATES:
+            return ""
+        self.expression_until = 0.0
+        if key == self.expression:
+            return "已经是当前表情了。"
+        if self.expression == "auto":
+            self._persist_companion_state()
+        state = STATES.get(key)
+        base = self.companion_store.get()
+        self.active_avatar_id = state.avatar if state else base["avatar_id"]
+        self.companion_personality = state.personality if state else base["personality"]
+        self.tts.set_voice_preset(state.voice if state else base["voice_preset"])
+        self.expression = key
+        self.companion_store.update({"expression": key})
+        await self._broadcast_appearance()
+        return state.line if state else "已恢复自动表情。"
+
+    async def _broadcast_appearance(self) -> None:
+        identity = self._sync_companion_runtime()
+        await self.broadcast({
+            "type": "cockpit_control", "avatar_id": self.active_avatar_id,
+            "avatar_label": AVATAR_CATALOG[self.active_avatar_id]["name"],
+            "voice_preset": self.tts.voice_preset, "personality": self.companion_personality,
+            "companion_identity": identity, "wakeword": self.asr_vad.wakeword.get_status(),
+        })
+
+    async def _appearance_command(self, text: str) -> str | None:
+        name = self.get_companion_identity().get("assistant_name", "")
+        key = expression_command(text, name, choosing=time.monotonic() < self.expression_until)
+        self.expression_until = 0.0
+        if key == "choose":
+            if self.blackboard.cognitive_load == "high":
+                return "等路况轻松些再选吧。"
+            self.expression_until = time.monotonic() + 20
+            return "有" + "、".join(item.label for item in STATES.values()) + "，选哪一个？"
+        if key:
+            return await self.switch_expression(key)
+        selected = custom_command(text, name, AVATAR_CATALOG, PERSONALITY_CATALOG)
+        if not selected:
+            return None
+        avatar = selected.get("avatar", self.active_avatar_id)
+        if avatar == "moss_core" and "avatar" not in selected:
+            avatar = "hiyori"
+        meta = AVATAR_CATALOG[avatar]
+        voice = selected.get("voice", self.tts.voice_preset)
+        personality = selected.get("personality", self.companion_personality)
+        if "voice" not in selected and ("avatar" in selected or voice == "moss"):
+            voice = meta["recommended_voice"]
+        if "personality" not in selected and personality == "moss_scifi":
+            personality = "calm_veteran" if meta["gender"] == "male" else "lively_cute"
+        if avatar == "moss_core" or personality == "moss_scifi":
+            voice, personality = "moss", "moss_scifi"
+        self.active_avatar_id = avatar
+        self.tts.set_voice_preset(voice)
+        self.companion_personality = personality
+        self._persist_companion_state()
+        await self._broadcast_appearance()
+        return "好，已经换好了。"
+
     def _persist_companion_state(self) -> None:
         """把当前形象 / 性格 / 险段自动 MOSS 状态回写 companion_profile.json。"""
+        self.expression = "auto"
         self.companion_store.update(
             {
+                "expression": "auto",
+                "voice_preset": self.tts.voice_preset,
                 "avatar_id": self.active_avatar_id,
                 "personality": self.companion_personality,
                 "auto_moss_hazard": bool(self.auto_moss_hazard),
@@ -607,6 +691,8 @@ class CopilotOrchestrator:
             self._speak_task.cancel()
         self._playback = None
         self.working_memory.interrupt_active_turn()
+        self.resume_lines = []
+        self.expression_until = self.follow_up_until = self.resume_until = 0.0
         self.gatekeeper.reset_session()
         self.vision_scout.reset_session_state()
         self.gps.mock_parked = False
@@ -679,11 +765,13 @@ class CopilotOrchestrator:
         )
         return route_ctx
 
-    async def broadcast(self, payload: dict[str, Any]) -> None:
+    async def broadcast(self, payload: dict[str, Any], *, exclude: WebSocket | None = None) -> None:
         if not self.clients:
             return
         stale: list[WebSocket] = []
         for ws in list(self.clients):
+            if ws is exclude:
+                continue
             try:
                 await ws.send_json(payload)
             except Exception:
@@ -911,6 +999,11 @@ class CopilotOrchestrator:
         """毫秒级本地打断 (Barge-in)：终止当前生成协程、按 sentence_ack 截断记忆并通知平板静音。"""
         if self._speak_task and not self._speak_task.done():
             self._speak_task.cancel()
+        if not self._playback and self.blackboard.cognitive_load != "high":
+            remaining = self.working_memory.unplayed()
+            if remaining:
+                self.resume_lines = remaining
+                self.resume_until = time.monotonic() + 120
         self.asr_vad.clear_tts_playing_window()
         self._playback = None
         trunc_info = self.working_memory.interrupt_active_turn()
@@ -1030,7 +1123,8 @@ class CopilotOrchestrator:
             return False
         if parking and p.kind == "parking_alarm" and (not parking.state.visit or parking.last_speed >= 2):
             return False
-        if self.blackboard.cognitive_load == "high" or (p.kind != "parking_alarm" and time.monotonic() < self.gatekeeper.quiet_until_mono):
+        quiet = self.gatekeeper.quiet_listeners or time.monotonic() < self.gatekeeper.quiet_until_mono
+        if self.blackboard.cognitive_load == "high" or (p.kind != "parking_alarm" and quiet):
             return False
         return p.priority == "P1" or (
             self.gatekeeper.proactivity_level != "quiet_guard" and self.gatekeeper.load_allows(p.kind)
@@ -1054,7 +1148,8 @@ class CopilotOrchestrator:
             p.question_heard |= any(mark in spoken_text for mark in ("？", "?", "要不要", "还是", "好吗", "吗。"))
             if len(p.heard) == 1 and p.kind.startswith(("scout_", "maneuver_")):
                 self.gatekeeper.record_external_proactive(p.priority, track_unanswered=False)
-        self.working_memory.ack_sentence(turn_uid, sentence_index, spoken_text)
+        if self.working_memory.ack_sentence(turn_uid, sentence_index, spoken_text):
+            self.follow_up_until = time.monotonic() + 12 if spoken_text.endswith(("？", "?")) else 0.0
         self._finish_playback()
 
     async def _handle_proactive_dispatch(
@@ -1181,7 +1276,7 @@ class CopilotOrchestrator:
                     "text": sentence,
                 }
             )
-        if total_chunks == 0:
+        if total_chunks == 0 and not self.clients:
             self.working_memory.ack_sentence(turn_uid, sentence_index, sentence)
 
     async def _stream_sentence_to_hud(
@@ -1193,6 +1288,7 @@ class CopilotOrchestrator:
         voice_override: str | None = None,
         moss_takeover: bool = False,
         send_subtitle: bool = True,
+        tone: str = "",
     ) -> None:
         """单块前瞻实时流式音频推送：CosyVoice2 / 豆包流式首片到达即刻推给前端发声，无需等整句合成完！"""
         self.copilot_status = "speaking"
@@ -1226,6 +1322,9 @@ class CopilotOrchestrator:
             sentence,
             network_tier=self.fast_brain.network_tier,
             voice_override=voice_override,
+            tone="" if self.blackboard.cognitive_load == "high" else (
+                STATES[self.expression].emotion if self.expression in STATES and tone != "warn" else tone
+            ),
         ):
             is_part = ";part=1" in raw_mime
             if self._playback and self._playback.turn == turn_uid:
@@ -1258,7 +1357,7 @@ class CopilotOrchestrator:
             )
             sent_count += 1
 
-        if sent_count == 0 and not self._playback:
+        if sent_count == 0 and not self.clients and not self._playback:
             self.working_memory.ack_sentence(turn_uid, sentence_index, sentence)
 
     async def submit_dialogue(
@@ -1270,11 +1369,13 @@ class CopilotOrchestrator:
         proactive_kind: str = "",
         voice_emotion: str = "neutral",
         from_voice: bool = False,
+        voice_id: str = "",
     ) -> None:
         await self.interrupt_speaking()
         if not is_proactive:
             self.gatekeeper.mark_user_active()
-            await self.broadcast({"type": "user_transcript", "text": user_text})
+            await self.broadcast({"type": "user_transcript", "text": user_text, "voice_id": voice_id,
+                                  "voice_emotion": voice_emotion})
 
         self._speak_task = asyncio.create_task(
             self._run_dialogue_pipeline(
@@ -1673,7 +1774,7 @@ class CopilotOrchestrator:
             else:
                 self._finish_playback()
         else:
-            self.working_memory.finalize_active_turn()
+            self.working_memory.finish_generation()
             self.asr_vad.wakeword.mark_ai_turn_finished(is_proactive=proactive)
 
     async def _run_dialogue_pipeline(
@@ -1698,6 +1799,7 @@ class CopilotOrchestrator:
             prior_context = self.working_memory.get_context_messages(limit_messages=24)
             intent = classify_turn_intent(user_text, self.blackboard, force_photo=force_photo or bool(requested_slots))
 
+            expression_reply = None if is_proactive else await self._appearance_command(user_text)
             # 判断当轮是否启用《流浪地球》MOSS 550W 科幻领航协议：
             self._explicit_voice_set_in_turn = False
             lower_txt = user_text.lower()
@@ -1720,18 +1822,35 @@ class CopilotOrchestrator:
             if not is_proactive:
                 user_turn_uid = self.working_memory.append_user_turn(user_text, self.blackboard.trip_day)
 
-            turn_uid = self.working_memory.begin_assistant_turn(self.blackboard.trip_day, require_ack=is_proactive)
+            turn_uid = self.working_memory.begin_assistant_turn(self.blackboard.trip_day, require_ack=is_proactive or bool(self.clients))
             if is_proactive and self._playback:
                 self._playback.turn = turn_uid
-            local_reply = None
-            if not is_proactive:
-                local_reply = self.parking.listen(user_text, self.blackboard)
+            if (not is_proactive and resume_requested(user_text) and self.resume_lines
+                    and time.monotonic() < self.resume_until and self.blackboard.cognitive_load != "high"):
+                # Replaying speech must never re-run an earlier tool call.
+                lines, self.resume_lines = self.resume_lines, []
+                for line in lines:
+                    self.working_memory.add_planned_sentence(turn_uid, line)
+                for idx, line in enumerate(lines):
+                    await self._stream_sentence_to_hud(turn_uid, idx, line, "local_resume")
+                self._generation_finished(False)
+                self.copilot_status = "idle"
+                await self.broadcast({"type": "turn_complete", "turn_id": turn_uid})
+                return
+
+            local_reply = expression_reply
+            if not is_proactive and not expression_reply:
+                if (from_voice and self.blackboard.cognitive_load == "low"
+                        and user_text.strip("。！？?， ") in {"你在听吗", "你在听我说吗", "听我说", "我想想", "让我想想"}):
+                    local_reply = "嗯，我在听。" if "听" in user_text else "好，慢慢想。"
+                else:
+                    local_reply = self.parking.listen(user_text, self.blackboard)
                 if local_reply and self.parking.state.visit and self.parking.state.visit.sunset and not self._cached_trip_profile["timelapse_interval_sec"]:
                     self.parking.state.visit.sunset = False
                     local_reply = "延时摄影目前已关闭，可以在设置里开启。"
                 if not local_reply:
                     local_reply = self.companion.listen(user_text, self.blackboard, voice_emotion, time.monotonic())
-            elif proactive_kind in ("road_radio", "travel_story", "travel_wish", "parking_alarm", "parking_welcome"):
+            elif is_proactive and proactive_kind in ("road_radio", "travel_story", "travel_wish", "parking_alarm", "parking_welcome"):
                 local_reply = user_text
 
             # 1. 极速静默切换快筛拦截 (<5ms)
@@ -1753,7 +1872,8 @@ class CopilotOrchestrator:
                     }
                 )
                 s_idx = self.working_memory.add_planned_sentence(turn_uid, reply)
-                await self._stream_sentence_to_hud(turn_uid, s_idx, reply, "local_fast_intent")
+                await self._stream_sentence_to_hud(turn_uid, s_idx, reply, "local_fast_intent",
+                                                   tone="care" if voice_emotion == "tired" else "")
                 if not self.clients and not is_proactive:
                     self.working_memory.ack_sentence(turn_uid, s_idx, reply)
                 self._generation_finished(is_proactive)
@@ -1929,7 +2049,12 @@ class CopilotOrchestrator:
             await self.broadcast({"type": "memory_recall_badge", "badge": badge})
 
             # 5. 快脑流式生成与逐句语音推送
+            tone = "care" if voice_emotion == "tired" else ""
+
             async def _on_emotion(emotion: str, brain_provider: str) -> None:
+                nonlocal tone
+                if emotion == "warn" or voice_emotion != "tired":
+                    tone = emotion
                 await self.broadcast(
                     {
                         "type": "avatar_emotion",
@@ -2009,6 +2134,7 @@ class CopilotOrchestrator:
                         voice_override=live_override,
                         moss_takeover=live_takeover,
                         send_subtitle=(s_idx != 0),
+                        tone=tone,
                     )
                     if not self.clients and not is_proactive:
                         self.working_memory.ack_sentence(turn_uid, s_idx, sentence)
@@ -3350,6 +3476,19 @@ async def post_quiet(req: QuietModeRequest) -> dict[str, Any]:
     return {"ok": True, "quiet_remaining_min": orchestrator.gatekeeper.quiet_remaining_min}
 
 
+@app.get("/api/tts/expressions")
+async def expression_options():
+    return [{"id": key, "label": state.label, "avatar": AVATAR_CATALOG[state.avatar]["name"].split("(")[0],
+             "voice": state.voice, "personality": PERSONALITY_CATALOG[state.personality]["label"],
+             "emotion": state.emotion} for key, state in STATES.items()]
+
+
+@app.post("/api/tts/expressions/{key}")
+async def set_expression(key: str):
+    line = await orchestrator.switch_expression(key)
+    return {"ok": bool(line), "expression": orchestrator.expression}
+
+
 @app.post("/api/tts/voice")
 async def post_tts_voice(req: VoicePresetRequest) -> dict[str, Any]:
     state_changed = False
@@ -3365,9 +3504,11 @@ async def post_tts_voice(req: VoicePresetRequest) -> dict[str, Any]:
     info = orchestrator.tts.set_voice_preset(req.preset or orchestrator.tts.voice_preset)
     if req.preset:
         state_changed = True
-    if state_changed:
+    if req.avatar_id or req.personality or req.preset:
         orchestrator._persist_companion_state()
-        ident = orchestrator._sync_companion_runtime()
+    elif state_changed:
+        orchestrator.companion_store.update({"auto_moss_hazard": orchestrator.auto_moss_hazard})
+    ident = orchestrator._sync_companion_runtime()
     ww_status = orchestrator.asr_vad.wakeword.get_status()
     await orchestrator.broadcast({"type": "wakeword_sync", "wakeword": ww_status})
     await orchestrator.broadcast(
@@ -3481,14 +3622,66 @@ async def get_memories() -> dict[str, Any]:
     }
 
 
+_preview_slot = asyncio.Semaphore(1)
+
+
+@app.get("/api/audio/browser-model/{name}")
+async def browser_model(name: str) -> Response:
+    # Runtime fallback for Docker deployments with a mounted model volume.
+    if name in {"model.int8.onnx", "tokens.txt"}:
+        path = Path(settings.sherpa_asr_model_dir) / name
+        if path.is_file():
+            return FileResponse(path, headers={"Cache-Control": "private, max-age=86400"})
+    return Response(status_code=404)
+
+
+@app.post("/api/audio/preview")
+async def preview_speech(file: UploadFile = File(...), browser_text: str = Form("", max_length=2048)) -> dict[str, Any]:
+    pcm = await file.read(192001)
+    if _preview_slot.locked():
+        return {}
+    async with _preview_slot:
+        return await asyncio.to_thread(orchestrator.asr_vad.preview, pcm, browser_text)
+
+
 @app.post("/api/audio/transcribe")
 async def post_transcribe_wav(
-    file: UploadFile = File(...),
+    request: Request,
+    client: str = Form(""),
+    seq: int = Form(0),
+    mode: str = Form("solo"),
+    file: UploadFile | None = File(None),
     source: str = Form("handsfree"),
+    browser_text: str = Form("", max_length=2048),
+    browser_emotion: str = Form("neutral", max_length=24),
 ) -> dict[str, Any]:
-    wav_bytes = await file.read()
-    bypass_wake = str(source or "").strip().lower() == "manual"
-    res = await orchestrator.asr_vad.transcribe_wav_bytes_detailed(wav_bytes, bypass_wakeword=bypass_wake)
+    requests = orchestrator.voice_requests
+    stale = {"ok": False, "rejected_reason": "superseded"}
+    trip = orchestrator.active_trip_id
+    if not requests.accept(client, seq):
+        return stale
+    asr = orchestrator.asr_vad
+    browser_result = None
+    if isinstance(browser_text, str) and browser_text.strip():
+        emotion = browser_emotion if browser_emotion in ("happy", "tired") else "neutral"
+        browser_result = (asr.vocab.apply(browser_text.strip()), emotion)
+    if file is not None:
+        res = await asr.transcribe_wav_bytes_detailed(
+            await file.read(), bypass_wakeword=source == "manual", browser_result=browser_result
+        )
+    elif browser_result:
+        if asr.voiceprint_enabled or asr.wakeword.enabled:
+            return {"ok": False, "rejected_reason": "audio_required"}
+        text, emotion = browser_result
+        if asr.is_tts_self_echo(text, 0.0):
+            return {"ok": False, "rejected_reason": "tts_self_echo"}
+        res = {"ok": True, "text": text, "emotion": emotion}
+    else:
+        return {"ok": False, "rejected_reason": "empty_transcript"}
+    bypass_wake = source == "manual"
+    if (await request.is_disconnected() or trip != orchestrator.active_trip_id
+            or (client and requests.latest.get(client) != seq)):
+        return stale
     if res.get("ok"):
         if res.get("wake_only") or res.get("sleep_dismiss"):
             await orchestrator._handle_wake_event(res)
@@ -3498,7 +3691,20 @@ async def post_transcribe_wav(
     text = str(res.get("text") or "").strip()
     emo = str(res.get("emotion") or "neutral")
     if res.get("ok") and text:
-        await orchestrator.submit_dialogue(text, is_proactive=False, voice_emotion=emo, from_voice=True)
+        names = orchestrator.asr_vad.wakeword.get_status()["active_keywords"]
+        names = [*names, str(orchestrator.get_companion_identity().get("assistant_name") or "")]
+        choosing = mode == "group" and time.monotonic() < orchestrator.expression_until
+        selected = choosing and expression_command(text, "", choosing=True) in STATES
+        if not addressed(text, names, mode, explicit=bypass_wake or selected or bool(res.get("woke_this_turn")),
+                         follow_up=time.monotonic() < orchestrator.follow_up_until):
+            return {"ok": False, "rejected_reason": "not_addressed"}
+        orchestrator.follow_up_until = 0
+        if file is None:
+            # A text-only journal entry must never attach the previous recording.
+            asr._last_pcm16_wav = None
+        text = res["text"] = repair(text)
+        await orchestrator.submit_dialogue(text, is_proactive=False, voice_emotion=emo, from_voice=True,
+                                           voice_id=f"{client}:{seq}" if client else "")
     return res
 
 
@@ -3605,6 +3811,8 @@ async def ws_hud_endpoint(ws: WebSocket) -> None:
     if ws.url.port:
         orchestrator._active_http_port = int(ws.url.port)
     orchestrator.clients.add(ws)
+    pending_hold = ""
+    owner = uuid.uuid4().hex
     try:
         await ws.send_json(orchestrator.build_hud_state())
         await ws.send_json({"type": "memory_sync", "overview": orchestrator.build_memory_overview()})
@@ -3629,8 +3837,21 @@ async def ws_hud_endpoint(ws: WebSocket) -> None:
             mtype = msg.get("type")
             if mtype == "speech_onset":
                 await orchestrator.handle_speech_onset()
+            elif mtype == "quiet_listener":
+                if msg.get("enabled") is True:
+                    orchestrator.gatekeeper.quiet_listeners.add(owner)
+                else:
+                    orchestrator.gatekeeper.quiet_listeners.discard(owner)
             elif mtype == "interrupt":
-                await orchestrator.interrupt_speaking()
+                # Reversible while 3D-Speaker verifies. Never truncate memory on a tentative hold.
+                phase = msg.get("phase")
+                if phase in ("hold", "release"):
+                    pending_hold = str(msg.get("turn_id", "")) if phase == "hold" else ""
+                    await orchestrator.broadcast({"type": "playback_hold", "turn_id": msg.get("turn_id"),
+                                                  "owner": owner, "held": phase == "hold"}, exclude=ws)
+                else:
+                    pending_hold = ""
+                    await orchestrator.interrupt_speaking()
             elif mtype == "sentence_ack":
                 orchestrator.on_sentence_ack(
                     turn_uid=str(msg.get("turn_id", "")),
@@ -3649,9 +3870,13 @@ async def ws_hud_endpoint(ws: WebSocket) -> None:
             elif mtype == "ping":
                 await ws.send_json({"type": "pong"})
     except WebSocketDisconnect:
+        pass
+    finally:
         orchestrator.clients.discard(ws)
-    except Exception:
-        orchestrator.clients.discard(ws)
+        orchestrator.gatekeeper.quiet_listeners.discard(owner)
+        if pending_hold:
+            await orchestrator.broadcast({"type": "playback_hold", "turn_id": pending_hold,
+                                          "owner": owner, "held": False})
 
 
 FRONTEND_DIST = ROOT_DIR / "frontend" / "dist"

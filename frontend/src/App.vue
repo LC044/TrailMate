@@ -52,6 +52,8 @@ const {
   rangeStatus,
   ensureAudioContext,
   setAudioDucked,
+  holdSpeech,
+  setQuietListener,
   notifySpeechOnset,
   sendUserText,
   sendInterrupt,
@@ -178,7 +180,11 @@ async function toggleQuiet() {
       :parking-pose="parking.pose"
       :avatar-model-id="avatarModelId"
       :personality-preset="personalityPreset"
-      :emotion="avatarEmotion"
+      :expression-id="companionIdentity.expression"
+      :expression-label="companionIdentity.expression_label"
+      :expression-active="avatarEmotion !== 'warn' && blackboard.cognitive_load !== 'high' && !mossTakeoverActive"
+      :emotion="avatarEmotion === 'warn' || blackboard.cognitive_load === 'high' || mossTakeoverActive
+        ? avatarEmotion : companionIdentity.expression_emotion || avatarEmotion"
       :status="copilotStatus"
       :ai-speaking-or-tail="aiSpeakingOrTail"
       :persona-stance="blackboard.persona_stance"
@@ -198,6 +204,8 @@ async function toggleQuiet() {
       :assistant-name="companionIdentity.assistant_name"
       @speech-onset="notifySpeechOnset"
       @soft-duck="setAudioDucked"
+      @hold-speech="holdSpeech"
+      @quiet-listener="setQuietListener"
       @send="(txt, photo, slots) => sendUserText(txt, photo, slots)"
       @interrupt="sendInterrupt"
       @open-vocab="openSettingsDrawer('vocab')"
