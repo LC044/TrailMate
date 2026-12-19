@@ -99,6 +99,30 @@ export function useHandsFreeVad(opts: HandsFreeVadOptions) {
 
   let micVad: MicVADType | null = null
   let activeStream: MediaStream | null = null
+  const micState = ref<'off' | 'live' | 'muted' | 'lost' | 'error'>('off')
+
+  function monitorMic(stream: MediaStream) {
+    activeStream = stream
+    const track = stream.getAudioTracks()[0]
+    const update = () => {
+      if (stream !== activeStream) return
+      micState.value = !track || track.readyState === 'ended' ? 'lost' : track.muted ? 'muted' : 'live'
+    }
+    track?.addEventListener('mute', update)
+    track?.addEventListener('unmute', update)
+    track?.addEventListener('ended', update)
+    update()
+    void refreshAudioDevices()
+    return stream
+  }
+
+  function stopMicStream(stream: MediaStream) {
+    if (stream === activeStream) {
+      activeStream = null
+      micState.value = 'off'
+    }
+    stream.getTracks().forEach(track => track.stop())
+  }
   let manualRecorderCtx: AudioContext | null = null
   let manualSource: MediaStreamAudioSourceNode | null = null
   let manualProc: ScriptProcessorNode | null = null
@@ -205,18 +229,14 @@ export function useHandsFreeVad(opts: HandsFreeVadOptions) {
 
     try {
       const s = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints })
-      activeStream = s
-      void refreshAudioDevices()
-      return s
+      return monitorMic(s)
     } catch {
       // 若指定 deviceId 失效，静默降级为系统默认麦克风（严守零弹窗红线）
       selectedMicDeviceId.value = ''
       const s = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
       })
-      activeStream = s
-      void refreshAudioDevices()
-      return s
+      return monitorMic(s)
     }
   }
 
@@ -409,6 +429,7 @@ export function useHandsFreeVad(opts: HandsFreeVadOptions) {
 
   async function startSileroMicVad(): Promise<boolean> {
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      micState.value = 'error'
       showGentleNote('当前浏览器无法使用麦克风，可改用文字输入')
       return false
     }
@@ -440,7 +461,7 @@ export function useHandsFreeVad(opts: HandsFreeVadOptions) {
         },
         getStream: () => openConfiguredMicStream(),
         pauseStream: async (s) => {
-          s.getTracks().forEach((t) => t.stop())
+          stopMicStream(s)
         },
         resumeStream: () => openConfiguredMicStream(),
         onFrameProcessed: (probs, frame) => {
@@ -627,6 +648,7 @@ export function useHandsFreeVad(opts: HandsFreeVadOptions) {
       return true
     } catch (err: any) {
       await destroySileroMicVad()
+      micState.value = 'error'
       const errName = String(err?.name || '')
       const errMsg = String(err?.message || err || '')
       if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError' || /permission|denied/i.test(errMsg)) {
@@ -654,8 +676,7 @@ export function useHandsFreeVad(opts: HandsFreeVadOptions) {
       micVad = null
     }
     if (activeStream) {
-      activeStream.getTracks().forEach((t) => t.stop())
-      activeStream = null
+      stopMicStream(activeStream)
     }
   }
 
@@ -720,8 +741,7 @@ export function useHandsFreeVad(opts: HandsFreeVadOptions) {
       manualSink = null
     }
     if (!handsFreeActive.value && activeStream) {
-      activeStream.getTracks().forEach((t) => t.stop())
-      activeStream = null
+      stopMicStream(activeStream)
     }
     if (manualRecorderCtx) {
       try {
@@ -796,6 +816,7 @@ export function useHandsFreeVad(opts: HandsFreeVadOptions) {
       return true
     } catch {
       await teardownManualRecorder()
+      micState.value = 'error'
       showGentleNote('无法访问麦克风，请检查浏览器权限', 3000)
       return false
     }
@@ -936,6 +957,7 @@ export function useHandsFreeVad(opts: HandsFreeVadOptions) {
     isEnrollingVoiceprint,
     micVolume,
     speechProbability,
+    micState,
     micStatusNote,
     audioInputs,
     selectedMicDeviceId,

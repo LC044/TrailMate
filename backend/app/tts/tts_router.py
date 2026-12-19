@@ -32,6 +32,7 @@ from typing import Any
 import httpx
 import numpy as np
 
+from ..model_process import stop_process
 from .pronunciation_lexicon import TTSPronunciationLexicon
 
 VOICE_PRESET_MAP: dict[str, dict[str, Any]] = {
@@ -589,12 +590,9 @@ class TTSRouter:
         return False
 
     def stop_managed_cosyvoice(self) -> None:
-        if self._cosy_proc is not None and self._cosy_proc.poll() is None:
-            try:
-                self._cosy_proc.terminate()
-            except Exception:
-                pass
-            self._cosy_proc = None
+        stop_process(self._cosy_proc)
+        self._cosy_proc = None
+        self.cosyvoice_ready = False
 
     async def probe_edge_availability(self) -> bool:
         """开机后台无感预探测本地 CosyVoice2-0.5B GPU 引擎与微软 Edge-TTS 链路状态。"""

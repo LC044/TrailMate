@@ -190,6 +190,9 @@ class GPSService:
         self._last_phone_push_mono: float = 0.0
         self.mock_parked = False
         self._serial_fix_mono = 0.0
+        self._gga_mono = 0.0
+        self._gsv: dict[tuple[str, int], tuple[float, int]] = {}
+        self._accuracy_m: float | None = None
         self._speed_multiplier: float = 8.0
         self._sim_progress: float = 0.0
         self._hairpin_phase: int = 0
@@ -338,6 +341,7 @@ class GPSService:
         device_id: str = "mobile",
         fallback_altitude_m: float | None = None,
         now_mono: float | None = None,
+        accuracy_m: float | None = None,
     ) -> dict[str, Any]:
         """
         接收车内手机/平板 (如开源 GPSLogger / Traccar / 网页直推) 离线北斗/GPS 遥测包：
@@ -384,6 +388,8 @@ class GPSService:
         elif self.state.simulated:
             self.state.satellites = 16
 
+        self._accuracy_m = accuracy_m if accuracy_m and 0 < accuracy_m < math.inf else None
+        self._gsv.clear()
         self._last_phone_push_mono = now
         self.phone_packets_received += 1
         self.state.simulated = False
@@ -419,6 +425,47 @@ class GPSService:
         else:
             await self._sim_loop()
 
+    def _read_gsv(self, line: str) -> None:
+        """GSV 可分多帧发送。仅更新信号，不把它计作定位或轨迹点。"""
+        body, _, checksum = line.strip().partition("*")
+        if not body.startswith("$") or len(checksum) != 2:
+            return
+        xor = 0
+        for char in body[1:]:
+            xor ^= ord(char)
+        parts = body[1:].split(",")
+        tag = parts[0]
+        if checksum.upper() != f"{xor:02X}" or len(tag) != 5 or not tag.endswith("GSV"):
+            return
+        now = time.monotonic()
+        # 每组为卫星号、仰角、方位角、信噪比。末尾可另有信号 ID。
+        for i in range(4, len(parts) - 3, 4):
+            try:
+                satellite = int(parts[i])
+                snr = int(parts[i + 3] or 0)
+            except ValueError:
+                continue
+            key = (tag, satellite)
+            if 0 < snr <= 99:
+                self._gsv[key] = (now, snr)
+            else:
+                self._gsv.pop(key, None)
+
+    def hud_telemetry(self) -> dict[str, Any]:
+        tel = self.state.to_dict()
+        tel.update(gps_snr_db=None, gps_accuracy_m=None, gps_fix_fresh=self.fix_fresh)
+        if self.state.gps_source == "usb_serial" and self.serial_connected:
+            now = time.monotonic()
+            tel["gps_fix_fresh"] |= self._gga_mono > 0 and now - self._gga_mono < 10
+            cutoff = now - 12
+            self._gsv = {k: v for k, v in self._gsv.items() if v[0] >= cutoff}
+            strongest = sorted((snr for _, snr in self._gsv.values()), reverse=True)[:4]
+            if strongest:
+                tel["gps_snr_db"] = round(sum(strongest) / len(strongest), 1)
+        elif self.state.gps_source == "phone_push" and self.fix_fresh:
+            tel["gps_accuracy_m"] = self._accuracy_m
+        return tel
+
     async def _serial_loop(self) -> None:
         try:
             import serial  # type: ignore
@@ -437,7 +484,12 @@ class GPSService:
                     continue
                 raw = await asyncio.to_thread(ser.readline)
                 line = raw.decode("ascii", errors="ignore")
+                if "GSV," in line:
+                    self._read_gsv(line)
+                    continue
                 if parse_nmea_sentence(line, self.state):
+                    if "GGA," in line:
+                        self._gga_mono = time.monotonic()
                     if "RMC," in line:
                         self._serial_fix_mono = time.monotonic()
                     self.state.gps_source = "usb_serial"

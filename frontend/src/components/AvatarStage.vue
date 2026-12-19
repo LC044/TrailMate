@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onUnmounted, ref, watch } from 'vue'
+import CameraPreview from './CameraPreview.vue'
+import CameraIndicators from './CameraIndicators.vue'
 import HudIcon, { stripEmoji } from './HudIcon.vue'
 import Live2dAvatarCanvas, {
   AVATAR_PRESETS,
@@ -8,13 +10,15 @@ import Live2dAvatarCanvas, {
   type VoiceChoiceId,
 } from './Live2dAvatarCanvas.vue'
 import MossCoreStage from './MossCoreStage.vue'
-import type { MouthVowels, PersonalityId, RecallBadgeItem } from '../composables/useCopilotWs'
+import type { CameraStatus, MouthVowels, PersonalityId, RecallBadgeItem } from '../composables/useCopilotWs'
 import { voiceTiming } from '../composables/voiceTiming'
 import { useHandsFreeVad, type VoiceprintInfo, type WakewordInfo } from '../composables/useHandsFreeVad'
 
 type VoicePresetId = VoiceChoiceId
 
 const props = defineProps<{
+  cameraStatus: CameraStatus | null
+  availableSlots: string[]
   parkingPose?: string
   expressionId: string
   expressionLabel: string
@@ -61,7 +65,7 @@ const activeAvatarId = ref<AvatarModelId>(
 )
 
 // 统一收敛为清爽三标签「角色·声线·收音」抽屉 + 可选「快捷指令」微菜单
-const activePopover = ref<'none' | 'studio' | 'prompts'>('none')
+const activePopover = ref<'none' | 'studio' | 'prompts' | 'devices'>('none')
 const studioTab = ref<'avatar' | 'voice' | 'audio' | 'expression'>('avatar')
 const drawerFilter = ref<'all' | 'male' | 'female' | 'special'>('all')
 
@@ -151,6 +155,7 @@ const {
   isTranscribing,
   isEnrollingVoiceprint,
   micVolume,
+  micState,
   micStatusNote,
   audioInputs,
   selectedMicDeviceId,
@@ -224,47 +229,6 @@ const cameraLoading = ref(false)
 const cameraSwitching = ref(false)
 const cameraNote = ref('')
 let cameraNoteTimer = 0
-const cameraPreviewTick = ref(0)
-const cameraPreviewError = ref(false)
-const cameraPreviewReady = ref(false)
-let cameraPreviewTimer = 0
-
-const cameraPreviewSrc = computed(() => {
-  const slot = cameraSlotEditing.value
-  return `/api/camera/preview?slot=${encodeURIComponent(slot)}&t=${cameraPreviewTick.value}`
-})
-
-const cameraPreviewActive = computed(
-  () => activePopover.value === 'studio' && studioTab.value === 'audio',
-)
-
-function stopCameraPreviewLoop() {
-  if (cameraPreviewTimer) {
-    clearInterval(cameraPreviewTimer)
-    cameraPreviewTimer = 0
-  }
-}
-
-function startCameraPreviewLoop() {
-  stopCameraPreviewLoop()
-  cameraPreviewError.value = false
-  cameraPreviewReady.value = false
-  cameraPreviewTick.value += 1
-  cameraPreviewTimer = window.setInterval(() => {
-    cameraPreviewTick.value += 1
-  }, 1200)
-}
-
-function onCameraPreviewLoad() {
-  cameraPreviewError.value = false
-  cameraPreviewReady.value = true
-}
-
-function onCameraPreviewError() {
-  cameraPreviewError.value = true
-  cameraPreviewReady.value = false
-}
-
 function showCameraNote(msg: string, autoClearMs = 3600) {
   cameraNote.value = msg
   if (cameraNoteTimer) clearTimeout(cameraNoteTimer)
@@ -318,9 +282,6 @@ async function selectCameraSource(slot: string, source: string) {
       cameraDevices.value = data.devices || cameraDevices.value
       const label = source === 'mock' ? '仿真画面' : cameraDevices.value.find((d) => d.index === source)?.label || `摄像头 #${source}`
       showCameraNote(`${CAMERA_SLOT_LABELS[slot] || slot} 已切换为 ${label}`)
-      // 切换后立刻刷新预览帧
-      cameraPreviewError.value = false
-      cameraPreviewTick.value += 1
     } else if (data?.error === 'device_already_assigned') {
       showCameraNote('该摄像头已分配给其他机位，请先在该机位释放')
     } else if (data?.error === 'invalid_source') {
@@ -338,18 +299,10 @@ async function selectCameraSource(slot: string, source: string) {
 watch([activePopover, studioTab], ([pop, tab]) => {
   if (pop === 'studio' && tab === 'audio') {
     void refreshCameraDevices()
-    startCameraPreviewLoop()
-  } else {
-    stopCameraPreviewLoop()
   }
 })
 
-watch(cameraSlotEditing, () => {
-  if (cameraPreviewActive.value) startCameraPreviewLoop()
-})
-
 onUnmounted(() => {
-  stopCameraPreviewLoop()
   if (cameraNoteTimer) clearTimeout(cameraNoteTimer)
 })
 
@@ -515,6 +468,21 @@ const currentVoiceMeta = computed(
 const currentPersonalityMeta = computed(
   () => PERSONALITY_ORDER.find((p) => p.id === localPersonalityId.value) || PERSONALITY_ORDER[0],
 )
+
+const micBadge = computed(() => {
+  const state = micState.value
+  if (state === 'off') return { tone: 'idle', text: '未开启' }
+  if (state !== 'live') {
+    const faults = { muted: '音频输入暂停', lost: '设备已断开', error: '启动失败，请检查权限和设备' }
+    return { tone: 'warning', text: faults[state] }
+  }
+  if (isEnrollingVoiceprint.value) return { tone: 'recording', text: '声纹录制中' }
+  if (manualRecording.value) return { tone: 'recording', text: '录音中' }
+  if (isUserSpeaking.value) return { tone: 'recording', text: '正在收音' }
+  return { tone: 'live', text: handsFreeActive.value ? '免提监听中' : '已开启' }
+})
+
+const deviceLabel = computed(() => `麦克风${micBadge.value.text}`)
 
 const statusLabel = computed(() => {
   if (manualRecording.value) return '收音中…'
@@ -687,13 +655,30 @@ function runQuickPrompt(text: string, withPhoto = false, slots?: string[]) {
         <span class="status-pill">{{ stripEmoji(statusLabel) }}</span>
       </div>
 
+      <CameraIndicators
+        :status="cameraStatus"
+        :slots="availableSlots"
+        :blocked="activePopover !== 'none'"
+        @activate="activePopover = 'none'"
+      />
+      <button class="hud-action device-status" :title="deviceLabel" :aria-label="deviceLabel"
+        :aria-expanded="activePopover === 'devices'"
+        @click.stop="activePopover = activePopover === 'devices' ? 'none' : 'devices'"
+        @keydown.esc="activePopover = 'none'">
+        <span :class="micBadge.tone"><HudIcon name="mic" :size="19" /></span>
+      </button>
+      <div v-if="activePopover === 'devices'" class="device-info" @click="activePopover = 'none'">
+        <div><b>麦克风</b>{{ micBadge.text }}</div>
+      </div>
       <button
-        class="studio-trigger"
+        class="hud-action studio-trigger"
+        :aria-expanded="activePopover === 'studio'"
+        aria-label="角色·声音"
+        title="角色·声音"
         :class="{ active: activePopover === 'studio', moss: isMossVisualOrVoice }"
         @click.stop="activePopover = activePopover === 'studio' ? 'none' : 'studio'"
       >
-        <HudIcon :name="activePopover === 'studio' ? 'close' : 'sliders'" :size="14" />
-        <span>{{ activePopover === 'studio' ? '收起' : '角色·声音' }}</span>
+        <HudIcon :name="activePopover === 'studio' ? 'close' : 'sliders'" :size="20" />
       </button>
     </header>
 
@@ -926,19 +911,10 @@ function runQuickPrompt(text: string, withPhoto = false, slots?: string[]) {
               </button>
             </div>
             <div class="camera-preview-box">
-              <img
-                v-if="cameraPreviewTick > 0"
-                :src="cameraPreviewSrc"
-                class="camera-preview-img"
-                :class="{ hidden: !cameraPreviewReady }"
-                alt="摄像头实时预览"
-                @load="onCameraPreviewLoad"
-                @error="onCameraPreviewError"
+              <CameraPreview
+                :key="cameraSlotEditing + ':' + currentCameraSource(cameraSlotEditing)"
+                :camera="cameraSlotEditing"
               />
-              <div v-if="cameraPreviewError" class="camera-preview-mask">
-                暂无画面：摄像头未连接或正在重连…
-              </div>
-              <div v-else-if="!cameraPreviewReady" class="camera-preview-mask">预览加载中…</div>
               <div class="camera-preview-tag" :class="{ live: cameraSlots[cameraSlotEditing]?.live }">
                 {{ CAMERA_SLOT_LABELS[cameraSlotEditing] || cameraSlotEditing }} ·
                 {{
@@ -1402,18 +1378,54 @@ function runQuickPrompt(text: string, withPhoto = false, slots?: string[]) {
 }
 
 .avatar-header {
+  position: relative;
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  gap: 10px;
+  gap: 2px;
   flex-shrink: 0;
 }
 
+.device-status { width: 40px; }
+.device-status span { position: relative; display: flex; }
+.device-status .idle { color: #94a3b8; }
+.device-status .live, .device-status .recording { color: #5eead4; }
+.device-status .warning { color: #fbbf24; }
+
+.device-status .warning::after, .device-status .recording::after {
+  content: '';
+  position: absolute;
+  top: -2px;
+  right: -3px;
+  width: 6px;
+  height: 6px;
+  background: currentColor;
+  border-radius: 50%;
+}
+.device-status .recording::after { background: #fb7185; }
+
+.device-info {
+  position: absolute;
+  z-index: 30;
+  right: 0;
+  top: 100%;
+  max-width: 100%;
+  padding: 10px 14px;
+  background: var(--bg-panel-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  color: #e2e8f0;
+  font-size: 14px;
+  line-height: 1.8;
+}
+
+.device-info b { margin-right: 12px; color: #94a3b8; }
+
 .persona-info {
+  flex: 1 1 0;
+  min-width: min(24%, 110px);
   display: flex;
   align-items: center;
   gap: 9px;
-  min-width: 0;
 }
 
 .pulse-dot {
@@ -1438,6 +1450,10 @@ function runQuickPrompt(text: string, withPhoto = false, slots?: string[]) {
 }
 
 .persona-name {
+  flex-shrink: 0;
+  max-width: calc(100% - 19px);
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-weight: 800;
   font-size: 16px;
   color: #f8fafc;
@@ -1448,41 +1464,12 @@ function runQuickPrompt(text: string, withPhoto = false, slots?: string[]) {
   font-size: 12.5px;
   font-weight: 700;
   color: #cbd5e1;
-  background: rgba(20, 28, 43, 0.8);
-  border: 1px solid var(--border-subtle);
-  border-radius: 99px;
-  padding: 2px 10px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.studio-trigger {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-  background: rgba(20, 28, 43, 0.85);
-  color: #e2e8f0;
-  border: 1px solid rgba(148, 163, 184, 0.25);
-  border-radius: 99px;
-  height: 36px;
-  padding: 0 14px;
-  font-size: 13px;
-  font-weight: 700;
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-
-.studio-trigger.active,
-.studio-trigger:hover {
-  background: rgba(13, 148, 136, 0.28);
-  border-color: var(--accent-cyan);
-  color: #ffffff;
-}
-
 .studio-trigger.moss {
-  border-color: rgba(239, 68, 68, 0.48);
   color: #fecaca;
 }
 
@@ -1766,31 +1753,6 @@ function runQuickPrompt(text: string, withPhoto = false, slots?: string[]) {
   border: 1px solid rgba(148, 163, 184, 0.2);
   border-radius: 10px;
   overflow: hidden;
-}
-
-.camera-preview-img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-  transition: opacity 0.15s ease;
-}
-
-.camera-preview-img.hidden {
-  opacity: 0;
-}
-
-.camera-preview-mask {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0 12px;
-  text-align: center;
-  font-size: 12px;
-  color: #94a3b8;
-  background: rgba(5, 7, 12, 0.78);
 }
 
 .camera-preview-tag {

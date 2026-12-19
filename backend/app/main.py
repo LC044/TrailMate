@@ -27,10 +27,11 @@ mimetypes.add_type("application/wasm", ".wasm")
 
 from fastapi import FastAPI, File, Form, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from .power import CabinPower, StandbyGate
 from .audio import LocalASRVADService
 from .audio.dialogue import VoiceRequests, addressed, repair, resume_requested
 from .auth import AccessGateMiddleware, access_password_enabled, is_ws_authorized
@@ -391,6 +392,7 @@ class CopilotOrchestrator:
         self._speak_task: asyncio.Task[None] | None = None
         self._telemetry_task: asyncio.Task[None] | None = None
         self._started: bool = False
+        self._background: set[asyncio.Task] = set()
         self._log_counter = 0
 
         self._load_persisted_engine_settings()
@@ -608,41 +610,55 @@ class CopilotOrchestrator:
         self._save_persisted_engine_settings()
         return self.get_engines_public_dict()
 
+    def spawn(self, coroutine) -> asyncio.Task:
+        task = asyncio.create_task(coroutine)
+        self._background.add(task)
+        task.add_done_callback(self._background.discard)
+        return task
+
     async def startup(self) -> None:
         if self._started:
             return
         self._started = True
+        self._startup_check_announced = False
+        self.copilot_status = "idle"
         await self.gps.start()
         await self.camera_rig.start()
         await self.fast_brain.start_network_probe(self.gps.get_network_hint)
         await self.asr_vad.start_mic_listener()
         self._sync_wakeword_avatar_context()
-        asyncio.create_task(self.tts.ensure_local_cosyvoice_service(ROOT_DIR))
-        asyncio.create_task(self.tts.probe_edge_availability())
+        self.spawn(self.tts.ensure_local_cosyvoice_service(ROOT_DIR))
+        self.spawn(self.tts.probe_edge_availability())
         self._refresh_trip_profile_cache()
         self._sync_blackboard()
-        asyncio.create_task(self.trip_manager.compute_and_cache_driving_route(self.active_trip_id))
+        self.spawn(self.trip_manager.compute_and_cache_driving_route(self.active_trip_id))
         await self.maybe_auto_rollover_calendar_day()
         await self.slow_brain.start()
         await self.gatekeeper.start()
-        self._telemetry_task = asyncio.create_task(self._telemetry_broadcast_loop())
+        self._telemetry_task = self.spawn(self._telemetry_broadcast_loop())
 
     async def shutdown(self) -> None:
         if not self._started:
             return
         self._started = False
-        self.parking.save(True)
-        if self._telemetry_task:
-            self._telemetry_task.cancel()
-        if self._speak_task:
-            self._speak_task.cancel()
-        await self.gatekeeper.stop()
-        await self.slow_brain.stop()
-        await self.asr_vad.stop()
-        self.tts.stop_managed_cosyvoice()
-        await self.fast_brain.stop()
-        await self.camera_rig.stop()
-        await self.gps.stop()
+        errors = []
+        try:
+            self.parking.save(True)
+        except Exception as exc:
+            errors.append(exc)
+        tasks = list(self._background)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        results = await asyncio.gather(
+            self.gatekeeper.stop(), self.slow_brain.stop(), self.asr_vad.stop(),
+            self.camera_rig.stop(), self.gps.stop(), self.fast_brain.stop(),
+            asyncio.to_thread(self.tts.stop_managed_cosyvoice),
+            return_exceptions=True,
+        )
+        errors.extend(result for result in results if isinstance(result, Exception))
+        if errors:
+            raise ExceptionGroup("Cabin shutdown failed", errors)
 
     def _sync_gps_active_route(self, activate: bool = False) -> dict[str, Any]:
         """将当前激活旅程的里程碑与规划折线同步编译进桌面仿真器 `active_route` 剧本。"""
@@ -805,7 +821,7 @@ class CopilotOrchestrator:
     def build_hud_state(self, route_ctx=None) -> dict[str, Any]:
         if route_ctx is None:
             route_ctx = self._sync_blackboard()
-        tel = self.gps.state.to_dict()
+        tel = self.gps.hud_telemetry()
         prof = self._cached_trip_profile
         range_status = self.get_live_ledger_summary()["range_status"]
         return {
@@ -872,6 +888,7 @@ class CopilotOrchestrator:
                 "local_gtcrn_denoiser": self.asr_vad.gtcrn_ready,
                 "local_3dspeaker": self.asr_vad.speaker_verify_ready,
                 "local_sherpa_tts": self.tts.sherpa_tts_ready,
+                "camera_status": self.camera_rig.hud_camera_status(),
                 "live_uvc_cameras": self.camera_rig.live_uvc_slots,
             },
         }
@@ -962,7 +979,7 @@ class CopilotOrchestrator:
                 parking.degraded = True
             state_msg = self.build_hud_state(ctx)
             # 3. 车速动力学 + 任务 5 后台视觉观察哨联动检测
-            asyncio.create_task(
+            self.spawn(
                 self.vision_scout.on_telemetry_tick(
                     telemetry=tel_dict,
                     enable_vision_scout=bool(prof["enable_vision_scout"]) and parking.fresh and not v,
@@ -1076,7 +1093,7 @@ class CopilotOrchestrator:
             line, emo = self._build_sleep_ack_line()
             if res.get("raw_text"):
                 await self.broadcast({"type": "user_transcript", "text": str(res["raw_text"])})
-            asyncio.create_task(self.speak_preview_line(line, emotion=emo))
+            self.spawn(self.speak_preview_line(line, emotion=emo))
             return
 
         matched_kw = str(res.get("wake_word") or ww_status.get("last_woken_keyword") or "")
@@ -1094,7 +1111,7 @@ class CopilotOrchestrator:
             if matched_kw:
                 await self.broadcast({"type": "user_transcript", "text": matched_kw})
             line, emo = self._build_wake_ack_line()
-            asyncio.create_task(self.speak_preview_line(line, emotion=emo, refresh_wake_window=True))
+            self.spawn(self.speak_preview_line(line, emotion=emo, refresh_wake_window=True))
 
     async def _handle_mic_utterance(self, text: str, voice_emotion: str) -> None:
         if voice_emotion == "tired":
@@ -1377,7 +1394,7 @@ class CopilotOrchestrator:
             await self.broadcast({"type": "user_transcript", "text": user_text, "voice_id": voice_id,
                                   "voice_emotion": voice_emotion})
 
-        self._speak_task = asyncio.create_task(
+        self._speak_task = self.spawn(
             self._run_dialogue_pipeline(
                 user_text=user_text,
                 force_photo=force_photo,
@@ -1727,7 +1744,7 @@ class CopilotOrchestrator:
         self._startup_check_announced = True
         report = build_preflight_report(self, port=self._active_http_port)
         emo = "happy" if report["all_ready"] else ("calm" if self.tts.voice_preset == "moss" else "care")
-        asyncio.create_task(self.speak_preview_line(report["spoken_brief"], emotion=emo))
+        self.spawn(self.speak_preview_line(report["spoken_brief"], emotion=emo))
         return report
 
     async def speak_preview_line(
@@ -2119,7 +2136,7 @@ class CopilotOrchestrator:
                 finally:
                     await sentence_q.put(None)
 
-            producer_task = asyncio.create_task(_produce_sentences())
+            producer_task = self.spawn(_produce_sentences())
             try:
                 while True:
                     item = await sentence_q.get()
@@ -2270,15 +2287,19 @@ class CopilotOrchestrator:
 
 
 orchestrator = CopilotOrchestrator()
+power = CabinPower(orchestrator)
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     _install_asyncio_exception_filter()
     await orchestrator.startup()
+    power.state = "running"
     try:
         yield
     finally:
+        if power.task and not power.task.done():
+            await power.task
         await orchestrator.shutdown()
 
 
@@ -2318,8 +2339,13 @@ app.add_middleware(
     allow_headers=["*"],
 )
 # 公网访问密码闸门（ACCESS_PASSWORD 留空时不拦截，本地开发零影响）
+app.add_middleware(StandbyGate, power=power)
 app.add_middleware(AccessGateMiddleware)
 app.include_router(auth_router)
+
+
+app.get("/api/system/status")(power.status)
+app.post("/api/system/{action}")(power.control)
 
 
 @app.get("/api/health")
@@ -2706,6 +2732,7 @@ async def push_phone_gps(request: Request):
         speed_kmh=speed_kmh,
         heading_deg=hdg,
         satellites=sat,
+        accuracy_m=_to_opt_float(merged.get("accuracy", merged.get("accuracy_m"))),
         device_id=device_id,
         fallback_altitude_m=fallback_alt,
     )
@@ -2743,15 +2770,17 @@ async def get_camera_devices(refresh: bool = False) -> dict[str, Any]:
 
 
 @app.get("/api/camera/preview")
-async def get_camera_preview(slot: str = "front", width: int = 480) -> Response:
+async def get_camera_preview(slot: str = "front", width: int = 480, stream: bool = False) -> Response:
     """设置面板摄像头实时预览帧（不落盘、不广播、不触发手账胶囊）。"""
+    if slot not in orchestrator.camera_rig.available_slots:
+        return Response(status_code=404, headers={"Cache-Control": "no-store"})
     max_w = max(240, min(960, int(width or 480)))
     nearest_name = (
         orchestrator.blackboard.nearest_milestone["name"]
         if orchestrator.blackboard.nearest_milestone
         else "G318"
     )
-    data, is_live = await orchestrator.camera_rig.preview_jpeg(
+    params = dict(
         slot=slot,
         lat=orchestrator.blackboard.lat,
         lng=orchestrator.blackboard.lng,
@@ -2759,6 +2788,13 @@ async def get_camera_preview(slot: str = "front", width: int = 480) -> Response:
         milestone_name=nearest_name,
         max_width=max_w,
     )
+    if stream:
+        return StreamingResponse(
+            orchestrator.camera_rig.preview_stream(**params),
+            media_type="multipart/x-mixed-replace; boundary=frame",
+            headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+        )
+    data, is_live = await orchestrator.camera_rig.preview_jpeg(**params)
     if data is None:
         return Response(status_code=204, headers={"Cache-Control": "no-store", "X-Camera-Live": "0"})
     return Response(
@@ -3517,7 +3553,7 @@ async def post_tts_voice(req: VoicePresetRequest) -> dict[str, Any]:
     if req.preview:
         if req.auto_moss_hazard is True and req.preset is None:
             moss_name = str(ident.get("assistant_name") or "MOSS")
-            asyncio.create_task(
+            orchestrator.spawn(
                 orchestrator.speak_preview_line(
                     f"{moss_name}提示您：550W险段护航协议已激活，高危冰雪垭口与急弯路段将由{moss_name}自动接管。",
                     emotion="calm",
@@ -3537,7 +3573,7 @@ async def post_tts_voice(req: VoicePresetRequest) -> dict[str, Any]:
             emo = "calm" if info["preset"] == "moss" else "happy"
             if ident.get("custom_assistant_name"):
                 line = f"我是{ident['assistant_name']}。" + line
-            asyncio.create_task(orchestrator.speak_preview_line(line, emotion=emo))
+            orchestrator.spawn(orchestrator.speak_preview_line(line, emotion=emo))
     return {
         "ok": True,
         "auto_moss_hazard": orchestrator.auto_moss_hazard,
@@ -3604,7 +3640,7 @@ async def post_tts_pronunciation_lexicon(req: TTSLexiconRequest) -> dict[str, An
             sample = f"发音词库已更新，现在试读：{first_word}。"
         if sample:
             emo = "calm" if orchestrator.tts.voice_preset == "moss" else "happy"
-            asyncio.create_task(orchestrator.speak_preview_line(sample, emotion=emo))
+            orchestrator.spawn(orchestrator.speak_preview_line(sample, emotion=emo))
     return {"ok": True, **info}
 
 
@@ -3808,6 +3844,9 @@ async def ws_hud_endpoint(ws: WebSocket) -> None:
         await ws.close(code=4401, reason="access password required")
         return
     await ws.accept()
+    if power.state != "running":
+        await ws.close(code=4403)
+        return
     if ws.url.port:
         orchestrator._active_http_port = int(ws.url.port)
     orchestrator.clients.add(ws)
@@ -3817,7 +3856,7 @@ async def ws_hud_endpoint(ws: WebSocket) -> None:
         await ws.send_json(orchestrator.build_hud_state())
         await ws.send_json({"type": "memory_sync", "overview": orchestrator.build_memory_overview()})
         if not orchestrator._startup_check_announced:
-            asyncio.create_task(orchestrator.announce_startup_preflight_if_needed(force=False))
+            orchestrator.spawn(orchestrator.announce_startup_preflight_if_needed(force=False))
         if orchestrator.latest_snapshot:
             s = orchestrator.latest_snapshot
             await ws.send_json(
@@ -3834,6 +3873,8 @@ async def ws_hud_endpoint(ws: WebSocket) -> None:
             )
         while True:
             msg = await ws.receive_json()
+            if power.state != "running":
+                break
             mtype = msg.get("type")
             if mtype == "speech_onset":
                 await orchestrator.handle_speech_onset()

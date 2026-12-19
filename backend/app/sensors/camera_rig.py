@@ -1,6 +1,6 @@
 """
 多视角 UVC 相机阵列与「开口瞬间 0ms 锁帧」(CameraRigService & OnsetLatch)：
-- 支持 front (正前挡) / left (左侧窗) / right (右副驾窗) 多视角 1fps MJPG 低带宽环形缓冲；
+- 支持 front (正前挡) / left (左侧窗) / right (右副驾窗) 多视角 MJPG 按需提帧，后台低频采集；
 - 主驾开口瞬间 (Silero-VAD speech_start) 0ms 冻结此刻所有视角画面与精确 GPS 海拔坐标至 OnsetLatch，
   彻底解决车速 60km/h 下“等一整句话说完风景已被甩在车后 70 米”的漏拍痛点；
 - 支持语义自动选机位（“左边雪山” -> left，“右边江景” -> right，“前面堵车” -> front，“多视角全拍” -> 组图）；
@@ -19,6 +19,7 @@ import shutil
 import subprocess
 import sys
 import time
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -28,7 +29,18 @@ from PIL import Image, ImageDraw
 
 from .camera_service import build_gps_exif_bytes
 
+PREVIEW_FPS = 24
 VIDEO_EXTENSIONS = {".mp4", ".mov", ".avi", ".mkv", ".webm", ".m4v"}
+
+
+async def _read_in_thread(read: Callable[..., Image.Image | None], *args: Any) -> Image.Image | None:
+    # 任务切换时先等本次原生读取结束，避免 OpenCV 同时 read 和 release。
+    pending = asyncio.create_task(asyncio.to_thread(read, *args))
+    try:
+        return await asyncio.shield(pending)
+    except asyncio.CancelledError:
+        await pending
+        raise
 
 
 def _find_ffmpeg_bin() -> str | None:
@@ -97,6 +109,9 @@ class CameraRigService:
 
         self._latest_frames: dict[str, Image.Image] = {}
         self._live_uvc_slots: set[str] = set()
+        self._viewers: dict[str, int] = {}
+        self._wake_capture: dict[str, asyncio.Event] = {}
+        self._new_frame: dict[str, asyncio.Event] = {}
         self._uvc_tasks: dict[str, asyncio.Task[None]] = {}
         self._video_tasks: dict[str, asyncio.Task[None]] = {}
         self._video_status: dict[str, dict[str, Any]] = {}
@@ -121,13 +136,41 @@ class CameraRigService:
         p = Path(src)
         return p.suffix.lower() in VIDEO_EXTENSIONS and p.is_file()
 
+    def _publish_frame(self, slot: str, frame: Image.Image) -> None:
+        self._latest_frames[slot] = frame
+        event = self._new_frame.pop(slot, None)
+        if event:
+            event.set()
+
+    async def _pace_capture(self, slot: str, started: float) -> None:
+        if self._viewers.get(slot):
+            await asyncio.sleep(max(0, started + 1 / PREVIEW_FPS - time.monotonic()))
+            return
+        wake = self._wake_capture.setdefault(slot, asyncio.Event())
+        wake.clear()
+        try:
+            await asyncio.wait_for(wake.wait(), timeout=1.0)
+        except asyncio.TimeoutError:
+            pass
+
     def inject_external_frame(self, slot: str, img: Image.Image, mark_live: bool = True) -> None:
         """向指定机位直接注入真实行车帧（供离线实拍回放调参与测试 0ms 驱动）。"""
         if slot not in self.slot_mapping:
             self.slot_mapping[slot] = "injected"
-        self._latest_frames[slot] = img.convert("RGB")
+        self._publish_frame(slot, img.convert("RGB"))
         if mark_live:
             self._live_uvc_slots.add(slot)
+
+    def hud_camera_status(self) -> dict[str, list[str]]:
+        # 回放和实体摄像头共享实时帧缓存，不能直接用 live_uvc_slots 判断硬件在线。
+        replay = set(self._video_status)
+        live = self._live_uvc_slots - replay
+        expected = set(self._uvc_tasks) - replay
+        return {
+            "live": sorted(live),
+            "offline": sorted(expected - live),
+            "replay": sorted(k for k, v in self._video_status.items() if v.get("active")),
+        }
 
     def get_video_replay_status(self) -> dict[str, dict[str, Any]]:
         return {k: dict(v) for k, v in self._video_status.items()}
@@ -510,9 +553,42 @@ for idx in range(max_dev):
         ffmpeg_bin: str | None,
     ) -> None:
         anchor_mono = time.monotonic()
+        # 预览时顺序解码，不为每一帧启动 ffmpeg 进程。
+        reader = None
+        next_frame = 0
+
+        def read_video(t: float, preview: bool) -> Image.Image | None:
+            nonlocal reader, next_frame
+            if preview:
+                import cv2
+
+                if reader is None:
+                    reader = cv2.VideoCapture(str(video_path))
+                    next_frame = 0
+                if reader.isOpened():
+                    target = int(t * (reader.get(cv2.CAP_PROP_FPS) or 25))
+                    if target == next_frame - 1:
+                        return None
+                    if target < next_frame or target - next_frame > 10:
+                        reader.set(cv2.CAP_PROP_POS_FRAMES, target)
+                    else:
+                        for _ in range(target - next_frame):
+                            reader.grab()
+                    ok, bgr = reader.read()
+                    next_frame = target + 1
+                    if ok:
+                        h, w = bgr.shape[:2]
+                        if w > 1280:
+                            bgr = cv2.resize(bgr, (1280, int(h * 1280 / w)))
+                        return Image.fromarray(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
+            elif reader is not None:
+                reader.release()
+                reader = None
+            return self._decode_video_frame_at_sync(video_path, t, ffmpeg_bin)
+
         try:
             while True:
-                await asyncio.sleep(1.0)
+                started = time.monotonic()
                 elapsed = (time.monotonic() - anchor_mono) * speed_multiplier
                 cur_t = start_sec + elapsed
                 if duration_sec > 1.0 and cur_t >= (duration_sec - 0.4):
@@ -524,20 +600,24 @@ for idx in range(max_dev):
                         if slot in self._video_status:
                             self._video_status[slot]["active"] = False
                         break
-                frame = await asyncio.to_thread(self._decode_video_frame_at_sync, video_path, cur_t, ffmpeg_bin)
+                frame = await _read_in_thread(read_video, cur_t, bool(self._viewers.get(slot)))
                 if frame is not None:
-                    self._latest_frames[slot] = frame
+                    self._publish_frame(slot, frame)
                     self._live_uvc_slots.add(slot)
                     if slot in self._video_status:
                         self._video_status[slot]["current_sec"] = round(cur_t, 1)
+                await self._pace_capture(slot, started)
         except asyncio.CancelledError:
             raise
         except Exception:
             if slot in self._video_status:
                 self._video_status[slot]["active"] = False
+        finally:
+            if reader is not None:
+                await asyncio.to_thread(reader.release)
 
     async def _uvc_slot_loop(self, slot: str, device_index: int) -> None:
-        """单路 UVC 1fps MJPG 硬件压缩低功耗环形抽帧，支持颠簸掉线 5 秒自动热重连。"""
+        """单路 UVC 按预览需求切换采集频率，支持颠簸掉线 5 秒自动热重连。"""
         cap: Any = None
         try:
             import cv2  # type: ignore
@@ -551,6 +631,12 @@ for idx in range(max_dev):
                 c.set(cv2.CAP_PROP_FRAME_HEIGHT, 1080)
                 return c
 
+            def read_frame() -> Image.Image | None:
+                ok, bgr = cap.read()
+                if not ok or bgr is None:
+                    return None
+                return Image.fromarray(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
+
             fail_streak = 0
             while self._running:
                 if cap is None:
@@ -559,15 +645,15 @@ for idx in range(max_dev):
                         self._live_uvc_slots.discard(slot)
                         await asyncio.sleep(5.0)
                         continue
-                    self._live_uvc_slots.add(slot)
                     fail_streak = 0
 
-                ok, frame = await asyncio.to_thread(cap.read)
-                if ok and frame is not None:
+                started = time.monotonic()
+                frame = await _read_in_thread(read_frame)
+                if frame is not None:
                     fail_streak = 0
-                    rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-                    self._latest_frames[slot] = Image.fromarray(rgb)
-                    await asyncio.sleep(1.0)
+                    self._live_uvc_slots.add(slot)
+                    self._publish_frame(slot, frame)
+                    await self._pace_capture(slot, started)
                 else:
                     fail_streak += 1
                     if fail_streak >= 3:
@@ -752,6 +838,37 @@ for idx in range(max_dev):
             scene_variant,
         )
         return (img, False)
+
+    async def preview_stream(self, slot: str, **params: Any) -> AsyncIterator[bytes]:
+        """每个订阅者只取最新帧，慢连接跳过中间帧，不排队。"""
+        self._viewers[slot] = self._viewers.get(slot, 0) + 1
+        if slot in self._wake_capture:
+            self._wake_capture[slot].set()
+        try:
+            while slot in self.slot_mapping:
+                event = self._new_frame.setdefault(slot, asyncio.Event())
+                mock = self.slot_mapping[slot] == "mock" and slot not in self._video_status
+                if not mock and slot not in self._live_uvc_slots:
+                    return
+                if slot in self._video_status and not self._video_status[slot].get("active"):
+                    return
+                data, _ = await self.preview_jpeg(slot=slot, **params)
+                if not data:
+                    return
+                yield (b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
+                       + str(len(data)).encode() + b"\r\n\r\n" + data + b"\r\n")
+                if mock:
+                    # 仿真底图是静态插画，不重复编码相同的高频帧。
+                    await asyncio.sleep(1)
+                else:
+                    try:
+                        await asyncio.wait_for(event.wait(), timeout=3)
+                    except asyncio.TimeoutError:
+                        return
+        finally:
+            self._viewers[slot] -= 1
+            if not self._viewers[slot]:
+                del self._viewers[slot]
 
     async def preview_jpeg(
         self,

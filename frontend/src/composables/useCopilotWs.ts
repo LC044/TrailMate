@@ -1,6 +1,12 @@
 import { speechRate, voiceTiming } from './voiceTiming'
 import { onMounted, onUnmounted, reactive, ref } from 'vue'
 
+export interface CameraStatus {
+  live: string[]
+  offline: string[]
+  replay: string[]
+}
+
 export interface MilestoneItem {
   id: number
   route_order: number
@@ -282,6 +288,9 @@ export function useCopilotWs() {
     speed_kmh: 52,
     heading_deg: 275,
     satellites: 16,
+    gps_snr_db: null as number | null,
+    gps_accuracy_m: null as number | null,
+    gps_fix_fresh: undefined as boolean | undefined,
     continuous_driving_min: 0,
     trip_day: 1,
     simulated: true,
@@ -340,6 +349,7 @@ export function useCopilotWs() {
     local_sherpa_kws: false,
     local_silero_vad: false,
     local_sherpa_tts: false,
+    camera_status: null as CameraStatus | null,
     live_uvc_cameras: [] as string[],
   })
 
@@ -1303,6 +1313,10 @@ export function useCopilotWs() {
       connected.value = false
       peerHolds.clear()
       applyHolds()
+      if (ev.code === 4403) {
+        window.dispatchEvent(new Event('tc-shutdown'))
+        return
+      }
       if (ev.code === 4401) {
         // 服务端开启了访问密码闸门且当前未登录/会话过期：停止自动重连，通知界面弹出密码登录
         window.dispatchEvent(new Event('tc-auth-required'))
@@ -1314,6 +1328,9 @@ export function useCopilotWs() {
 
   function handleMessage(msg: any) {
     switch (msg.type) {
+      case 'system_shutdown':
+        window.dispatchEvent(new Event('tc-shutdown'))
+        break
       case 'telemetry_tick': {
         if (!isPlayingQueue) {
           copilotStatus.value = msg.copilot_status || 'idle'
@@ -1606,8 +1623,12 @@ export function useCopilotWs() {
     clearSilentSubtitleTimer()
     clearSubtitleSyncTimer()
     if (rafId) cancelAnimationFrame(rafId)
-    if (ws) ws.close()
+    if (ws) {
+      ws.onclose = null
+      ws.close()
+    }
     stopAudioImmediately()
+    void audioCtx?.close().catch(() => {})
     try {
       aecPcTx?.close()
       aecPcRx?.close()

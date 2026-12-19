@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ShutdownButton from './ShutdownButton.vue'
 /**
  * 车规级双栏「系统设置中心」模态面板 (PreflightDrawer)：
  * - 左侧清晰分为 5 大分类：旅程与路线 / 偏好与攻略 / 黑匣子存储 / 大模型路由 / 系统发车自检；
@@ -1611,6 +1612,7 @@ onUnmounted(() => {
                 <span class="nav-sub">{{ item.sub }}</span>
               </div>
             </button>
+            <ShutdownButton :key="activeSection" />
           </nav>
 
           <div class="sidebar-footer">

@@ -26,6 +26,7 @@ from openai import AsyncOpenAI
 from ..blackboard import WorldStateBlackboard
 from ..config import Settings
 from ..memory import MemoryRecallEngine
+from ..model_process import stop_process
 from ..roadbook import RoadbookRepository
 from .cockpit_tools import COCKPIT_TOOLS_SCHEMA
 from .llm_router import LLMRouterManager, _needs_system_proxy, _should_disable_reasoning
@@ -107,6 +108,8 @@ class FastBrain:
         self._probe_fail_streak: int = 0
         self._probe_task: asyncio.Task[None] | None = None
         self._running = False
+        self._ollama_proc: subprocess.Popen | None = None
+        self._warmup_task: asyncio.Task | None = None
         self._resolved_local_model: str | None = None
         self.installed_local_models: list[str] = []
         self.ollama_ready: bool = False
@@ -152,7 +155,9 @@ class FastBrain:
                         env["OLLAMA_MODELS"] = r"D:\ProgramData\ollama"
                     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
                     try:
-                        subprocess.Popen(
+                        if self._ollama_proc is not None and self._ollama_proc.poll() is None:
+                            continue
+                        self._ollama_proc = subprocess.Popen(
                             ["ollama", "serve"],
                             env=env,
                             stdout=subprocess.DEVNULL,
@@ -198,14 +203,19 @@ class FastBrain:
 
     async def start_network_probe(self, get_sim_hint: Callable[[], str | None]) -> None:
         await self.ensure_local_ollama()
-        asyncio.create_task(self._warmup_cloud_connection())
+        self._warmup_task = asyncio.create_task(self._warmup_cloud_connection())
         self._running = True
         self._probe_task = asyncio.create_task(self._probe_loop(get_sim_hint))
 
     async def stop(self) -> None:
         self._running = False
-        if self._probe_task:
-            self._probe_task.cancel()
+        for task in (self._probe_task, self._warmup_task):
+            if task:
+                task.cancel()
+        await asyncio.to_thread(stop_process, self._ollama_proc)
+        self._ollama_proc = None
+        self.ollama_ready = False
+        self._resolved_local_model = None
         for client_attr in ("_local_http", "_cloud_http_direct", "_cloud_http_proxy"):
             c = getattr(self, client_attr, None)
             if c is not None:

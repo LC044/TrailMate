@@ -70,7 +70,13 @@ createApp({
 async function run() {
   const ctx = new AudioContext()
   const dest = ctx.createMediaStreamDestination()
-  navigator.mediaDevices.getUserMedia = async () => dest.stream.clone()
+  let track
+  navigator.mediaDevices.getUserMedia = async () => {
+    const stream = dest.stream.clone()
+    track = stream.getAudioTracks()[0]
+    return stream
+  }
+  check(mic.micState.value === 'off', 'microphone starts off')
   audio.ensureAudioContext()
   await mic.toggleHandsFree()
   check(mic.handsFreeActive.value, 'handsfree active')
@@ -99,10 +105,15 @@ async function run() {
   await feed(20, 0)
   check(submits === 2, 'two fragments submitted once')
   await mic.toggleManualRecording()
+  check(mic.micState.value === 'live', 'manual audio track live')
   check(mic.manualRecording.value && !mic.handsFreeActive.value, 'manual takes microphone')
   await wait(600)
   fail = true
+  track.stop()
+  track.dispatchEvent(new Event('ended'))
+  check(mic.micState.value === 'lost', 'microphone disconnection detected')
   await mic.toggleManualRecording()
+  check(mic.micState.value === 'off', 'manual audio track released')
   await wait(60)
   check(mic.handsFreeActive.value && !mic.manualRecording.value, 'manual restores handsfree')
   check(!mic.isTranscribing.value && mic.micStatusNote.value.includes('中断'), 'network error clears busy state')

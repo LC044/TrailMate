@@ -273,15 +273,16 @@ function formatHHMM(ts: string): string {
 <template>
   <!-- 顶栏小按钮：点击呼出悬浮《旅途手账》面板，不再常驻占用右屏底部卡片空间 -->
   <button
-    class="journal-trigger"
+    class="hud-action journal-trigger"
+    :aria-label="`手账 ${capsules.length} 条，待触发提醒 ${customTriggers.length} 条`"
+    :aria-expanded="panelOpen"
     :class="{ active: panelOpen }"
     :title="triggerTitle"
     type="button"
     @click="togglePanel"
   >
-    <HudIcon name="book" :size="14" />
-    <span>手账</span>
-    <em v-if="capsules.length > 0" class="jt-count tabular-nums">{{ capsules.length }}</em>
+    <HudIcon name="book" :size="20" />
+    <em v-if="capsules.length > 0" class="hud-counter">{{ capsules.length > 99 ? '99+' : capsules.length }}</em>
     <i v-if="customTriggers.length > 0" class="jt-dot" :title="`${customTriggers.length} 条待触发提醒`"></i>
   </button>
 
@@ -587,57 +588,10 @@ function formatHHMM(ts: string): string {
 
 <style scoped>
 /* ==================== 顶栏手账小按钮（与顶栏胶囊按钮同高同语言） ==================== */
-.journal-trigger {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 36px;
-  padding: 0 12px;
-  border-radius: 99px;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-panel-elevated);
-  color: #cbd5e1;
-  font-weight: 700;
-  font-size: 13px;
-  cursor: pointer;
-  white-space: nowrap;
-  flex-shrink: 0;
-  transition: all 0.15s ease;
-}
-
-.journal-trigger:hover {
-  border-color: rgba(45, 212, 191, 0.45);
-  color: #f8fafc;
-}
-
-.journal-trigger.active {
-  background: rgba(45, 212, 191, 0.18);
-  border-color: rgba(45, 212, 191, 0.55);
-  color: #99f6e4;
-}
-
-.jt-count {
-  font-style: normal;
-  font-size: 11px;
-  font-weight: 800;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: 99px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(45, 212, 191, 0.16);
-  color: #5eead4;
-}
-
-.journal-trigger.active .jt-count {
-  background: rgba(45, 212, 191, 0.32);
-  color: #ccfbf1;
-}
-
 .jt-dot {
+  position: absolute;
+  bottom: 6px;
+  right: 6px;
   width: 6px;
   height: 6px;
   border-radius: 50%;

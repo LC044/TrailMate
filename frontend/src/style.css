@@ -55,3 +55,36 @@ body,
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
+
+
+/* 两侧顶栏共用触控尺寸，图标保持轻量 */
+.hud-action {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: #d5dfec;
+  cursor: pointer;
+}
+
+.hud-action:is(:hover, :focus-visible, .active) {
+  background: var(--bg-panel-elevated);
+  color: #99f6e4;
+}
+
+.hud-counter {
+  position: absolute;
+  top: 0;
+  right: 0;
+  padding: 0 4px;
+  border-radius: 9px;
+  background: #123238;
+  color: #99f6e4;
+  font: 700 11px/16px system-ui, sans-serif;
+}

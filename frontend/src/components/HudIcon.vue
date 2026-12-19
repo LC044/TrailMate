@@ -1,5 +1,9 @@
 <script lang="ts">
 export type HudIconName =
+  | 'signal'
+  | 'signal-weak'
+  | 'offline'
+  | 'parking'
   | 'dashboard'
   | 'volume'
   | 'volume-x'
@@ -92,6 +96,20 @@ withDefaults(
       <rect x="14" y="3" width="7" height="5" rx="1.5" />
       <rect x="14" y="12" width="7" height="9" rx="1.5" />
       <rect x="3" y="16" width="7" height="5" rx="1.5" />
+    </template>
+
+    <template v-else-if="name === 'signal' || name === 'signal-weak'">
+      <g stroke-width="3.2">
+        <path d="M3 20v-3" />
+        <path d="M9 20v-7m6 7V9m6 11V4" :opacity="name === 'signal' ? 1 : 0.25" />
+      </g>
+    </template>
+    <template v-else-if="name === 'offline'">
+      <path d="M3 20v-3m6 3v-7m6-1V9m6 7V4M3 3l18 18" stroke-width="2.6" />
+    </template>
+    <template v-else-if="name === 'parking'">
+      <circle cx="12" cy="12" r="9.5" />
+      <path d="M10 17V7h3a3 3 0 0 1 0 6h-3" />
     </template>
 
     <!-- 音量正常 -->

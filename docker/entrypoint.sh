@@ -45,35 +45,7 @@ if [ "${ENABLE_HTTPS}" = "true" ] && [ -f "${CERT_PEM}" ] && [ -f "${KEY_PEM}" ]
     echo "=== TibetCopilot V4 容器主控已启动 ==="
     echo "  - HTTP 桌面/局域网访问 : http://${DISPLAY_IP}:${PORT}"
     echo "  - HTTPS 副驾平板全功能  : https://${DISPLAY_IP}:${HTTPS_PORT}/?autogps=1"
-    exec /app/backend/.venv/bin/python -c "
-import asyncio, os, uvicorn
-from app.main import app
-
-port = int(os.environ.get('COPILOT_PORT', '8000'))
-https_port = int(os.environ.get('COPILOT_HTTPS_PORT', '8443'))
-cert_pem = '${CERT_PEM}'
-key_pem = '${KEY_PEM}'
-
-async def _serve_dual():
-    s1 = uvicorn.Server(uvicorn.Config(app, host='0.0.0.0', port=port, lifespan='on'))
-    s2 = uvicorn.Server(uvicorn.Config(app, host='0.0.0.0', port=https_port, ssl_certfile=cert_pem, ssl_keyfile=key_pem, lifespan='off'))
-    s2.install_signal_handlers = lambda: None
-
-    async def _sync_exit():
-        while not s1.should_exit and not s2.should_exit:
-            await asyncio.sleep(0.25)
-        s1.should_exit = True
-        s2.should_exit = True
-
-    watcher = asyncio.create_task(_sync_exit())
-    try:
-        await asyncio.gather(s1.serve(), s2.serve())
-    finally:
-        watcher.cancel()
-
-asyncio.run(_serve_dual())
-"
+    exec /app/backend/.venv/bin/python -m app.serve --port "$PORT" --https-port "$HTTPS_PORT" --cert "$CERT_PEM" --key "$KEY_PEM"
 else
-    echo "=== TibetCopilot V4 容器主控已启动 (HTTP :${PORT}) ==="
-    exec /app/backend/.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port "${PORT}"
+    exec /app/backend/.venv/bin/python -m app.serve --port "$PORT"
 fi

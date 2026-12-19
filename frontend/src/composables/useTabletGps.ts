@@ -133,6 +133,7 @@ export function useTabletGps() {
       lat: payload.lat,
       lng: payload.lng,
       alt: payload.alt,
+      accuracy: ts - lastPositionAt < 30000 ? payload.accuracy : undefined,
       // 静止保活心跳时车速归零
       spd: isKeepalive ? 0 : payload.spd,
       hdg: payload.hdg,

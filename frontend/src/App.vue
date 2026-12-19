@@ -14,6 +14,7 @@ import { useWakeLock } from './composables/useWakeLock'
 
 const {
   connected,
+  capabilities,
   copilotStatus,
   aiSpeakingOrTail,
   avatarEmotion,
@@ -92,7 +93,35 @@ function openSettingsDrawer(tab: 'trip' | 'vocab' | 'models' | 'preflight') {
   showPreflightDrawer.value = true
 }
 
-// 将网络档位与GPS状态合并为单个极简胶囊（详细精度放在悬停提示，拒绝顶栏换行）
+const isCruiseMode = computed(() => tripProfile.route_mode === 'cruise')
+const routeLabel = computed(() => isCruiseMode.value ? '自由巡航' :
+  `${tripProfile.origin_name} → ${tripProfile.destination_name}`)
+
+const parkingLabel = computed(() => {
+  if (parking.degraded) return '驻车同步暂缓'
+  const label = parking.reason || parking.label || '驻车'
+  if (parking.alarm_left) return `${label} · 还剩 ${Math.ceil(parking.alarm_left / 60)} 分钟`
+  return parking.duration >= 60 ? `${label} · ${Math.floor(parking.duration / 60)} 分钟` : label
+})
+
+const signalIcon = computed(() => networkTier.value === 'L1' ? 'signal' :
+  networkTier.value === 'L2' ? 'signal-weak' : 'offline')
+
+const gpsReading = computed(() => {
+  if (!connected.value) return null
+  const { gps_source, gps_snr_db: snr, gps_accuracy_m: accuracy } = telemetry
+  if (gps_source === 'phone_push' && accuracy && telemetry.gps_fix_fresh) {
+    const label = `±${Math.ceil(accuracy)}m`
+    return { label, detail: `水平定位精度 ${label}`, level: 0 }
+  }
+  if (gps_source === 'usb_serial' && !tabletGpsActive.value && snr != null) {
+    // 仅用于 HUD 的相对强弱分档，独立于网络和定位有效性。
+    const level = snr >= 40 ? 3 : snr >= 30 ? 2 : 1
+    return { label: '', detail: `最强至多四颗卫星平均信噪比 ${snr} dB`, level }
+  }
+  return null
+})
+
 const unifiedLinkBadge = computed(() => {
   if (!connected.value) {
     return { text: '重连中…', detail: '正在重连车载主机', cls: 'warn', icon: 'alert' as const }
@@ -102,19 +131,19 @@ const unifiedLinkBadge = computed(() => {
 
   if (tabletGpsActive.value) {
     const raw = tabletGpsNote.value || ''
-    const isLocked = raw.startsWith('真GPS')
+    const isLocked = raw.startsWith('真GPS') && telemetry.gps_source === 'phone_push' && telemetry.gps_fix_fresh
     return {
       text: isLocked ? `${netStr} · GPS` : `${netStr} · 搜星中`,
-      detail: raw || '本机北斗/GPS采集中',
-      cls: 'live',
+      detail: raw.startsWith('真GPS') ? (isLocked ? '平板定位在线' : '等待定位更新') : raw || '本机定位采集中',
+      cls: isLocked ? 'live' : 'warn',
       icon: 'satellite' as const,
     }
   }
   if (telemetry.gps_source === 'phone_push') {
-    const stale = telemetry.phone_push_age_sec > 60
+    const stale = telemetry.phone_push_age_sec > 60 || telemetry.gps_fix_fresh === false
     return {
       text: stale ? `${netStr} · GPS断流` : `${netStr} · GPS`,
-      detail: stale ? '外部GPS超过60秒未更新' : '手机/平板真GPS在线',
+      detail: stale ? '外部GPS未及时更新' : '手机/平板真GPS在线',
       cls: stale ? 'warn' : 'live',
       icon: stale ? ('alert' as const) : ('satellite' as const),
     }
@@ -122,8 +151,8 @@ const unifiedLinkBadge = computed(() => {
   if (telemetry.gps_source === 'usb_serial') {
     return {
       text: `${netStr} · 北斗`,
-      detail: 'USB串口北斗在线',
-      cls: 'live',
+      detail: telemetry.gps_fix_fresh ? 'USB 北斗/GPS 已定位' : 'USB 北斗/GPS 等待定位',
+      cls: telemetry.gps_fix_fresh ? 'live' : 'warn',
       icon: 'satellite' as const,
     }
   }
@@ -131,10 +160,14 @@ const unifiedLinkBadge = computed(() => {
   return {
     text: errHint ? `${netStr} · 提示` : `${netStr} · 仿真`,
     detail: tabletGpsNote.value || '当前为仿真定位，点击开启本机GPS',
-    cls: 'sim',
+    cls: errHint ? 'warn' : 'sim',
     icon: 'compass' as const,
   }
 })
+
+const linkTitle = computed(() =>
+  [unifiedLinkBadge.value.text, unifiedLinkBadge.value.detail, gpsReading.value?.detail].filter(Boolean).join(' · ')
+)
 
 const preflightBadge = computed(() => {
   const pf = preflight.value
@@ -152,8 +185,6 @@ const preflightBadge = computed(() => {
     cls: 'gaps',
   }
 })
-
-const isCruiseMode = computed(() => tripProfile.route_mode === 'cruise')
 
 async function toggleQuiet() {
   ensureAudioContext()
@@ -177,6 +208,8 @@ async function toggleQuiet() {
   <main v-else class="cockpit-grid" :class="{ resting: parking.pose === 'rest' }" @pointerdown="ensureAudioContext">
     <!-- 左屏 44%: 纯净数字人舞台 + 底部语音对讲坞 (支持独立滚动，绝不裁切) -->
     <AvatarStage
+      :camera-status="connected ? capabilities.camera_status : null"
+      :available-slots="blackboard.available_cameras"
       :parking-pose="parking.pose"
       :avatar-model-id="avatarModelId"
       :personality-preset="personalityPreset"
@@ -216,40 +249,49 @@ async function toggleQuiet() {
       <header class="top-bar">
         <div class="status-left">
           <button
-            class="day-pill clickable"
-            title="点击切换旅程档案、导入攻略或正式发车初始化"
+            class="day-pill"
+            :aria-label="`旅程 D${blackboard.trip_day} · ${routeLabel}`"
+            :title="`D${blackboard.trip_day} · ${routeLabel}，点击管理旅程`"
             @click="openSettingsDrawer('trip')"
           >
-            <HudIcon name="waypoint" :size="14" />
-            <span>
-              D{{ blackboard.trip_day }} ·
-              {{ isCruiseMode ? '自由巡航 · 无目的地' : `${tripProfile.origin_name} → ${tripProfile.destination_name}` }}
-            </span>
+            <HudIcon name="waypoint" :size="18" />
+            <strong>D{{ blackboard.trip_day }}</strong>
+            <span>{{ routeLabel }}</span>
           </button>
+          <span v-if="blackboard.cognitive_load === 'high'" class="hazard-pill">
+            <HudIcon name="alert" :size="16" />弯道静默
+          </span>
+          <span v-if="parking.degraded || parking.phase !== 'driving'" class="parking-pill"
+            :class="{ warn: parking.degraded }" role="img" :title="parkingLabel" :aria-label="parkingLabel">
+            <HudIcon :name="parking.degraded ? 'alert' : parking.alarm_left ? 'bell' : 'parking'" :size="18" />
+            <template v-if="parking.degraded">驻车同步暂缓</template>
+            <template v-else-if="parking.alarm_left">{{ Math.ceil(parking.alarm_left / 60) }}分</template>
+            <template v-else-if="parking.duration >= 60">{{ Math.floor(parking.duration / 60) }}分</template>
+          </span>
           <button
-            class="link-pill"
+            class="hud-action link-pill"
             :class="unifiedLinkBadge.cls"
-            :title="unifiedLinkBadge.detail"
+            :title="linkTitle"
+            :aria-label="`${linkTitle}，切换本机定位`"
             @click="toggleTabletGps"
           >
-            <HudIcon :name="unifiedLinkBadge.icon" :size="14" />
-            <span>{{ unifiedLinkBadge.text }}</span>
+            <HudIcon v-if="connected" :name="signalIcon" :size="18" :class="{ weak: networkTier !== 'L1' }" />
+            <HudIcon :name="unifiedLinkBadge.icon" :size="18" />
+            <svg v-if="gpsReading?.level" class="gps-waves" viewBox="0 0 16 20" aria-hidden="true"
+              fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+              :class="{ weak: gpsReading.level === 1 }">
+              <path d="M2 7q3 3 0 6" />
+              <path d="M6 5q5 5 0 10" :opacity="gpsReading.level >= 2 ? 1 : 0.25" />
+              <path d="M10 3q7 7 0 14" :opacity="gpsReading.level >= 3 ? 1 : 0.25" />
+            </svg>
+            <span v-else-if="gpsReading?.label" class="tabular-nums">{{ gpsReading.label }}</span>
+            <span v-if="!connected">重连中</span>
           </button>
-          <span v-if="parking.degraded || parking.phase !== 'driving'" class="parking-pill">
-            {{ parking.degraded ? '驻车同步暂缓' : parking.reason || parking.label }}
-            <template v-if="parking.alarm_left"> · 还剩 {{ Math.ceil(parking.alarm_left / 60) }} 分钟</template>
-            <template v-else-if="parking.duration >= 60"> · {{ Math.floor(parking.duration / 60) }} 分钟</template>
-          </span>
-          <span v-if="blackboard.cognitive_load === 'high'" class="hazard-pill">
-            <HudIcon name="alert" :size="13" />
-            <span>弯道静默</span>
-          </span>
         </div>
 
         <div class="status-right">
-          <button v-if="copilotStatus === 'speaking'" class="ctrl-btn danger" @click="sendInterrupt">
-            <HudIcon name="stop" :size="14" />
-            <span>打断</span>
+          <button v-if="copilotStatus === 'speaking'" class="hud-action danger" title="打断" aria-label="打断" @click="sendInterrupt">
+            <HudIcon name="stop" :size="21" />
           </button>
           <WindowSnap
             :snapshot="latestSnapshot"
@@ -266,30 +308,32 @@ async function toggleQuiet() {
             @refresh-memory="refreshMemoryOverview"
           />
           <button
-            class="ctrl-btn dash-btn"
+            class="hud-action" aria-label="看板"
             title="打开全屏旅途足迹、海拔剖面、事件检索与延时摄影看板"
             @click="showFullDashboard = true"
           >
-            <HudIcon name="dashboard" :size="14" />
-            <span>看板</span>
+            <HudIcon name="dashboard" :size="20" />
           </button>
           <button
-            class="ctrl-btn"
+            class="hud-action"
+            :aria-pressed="quietRemainingMin > 0"
+            :aria-label="quietRemainingMin > 0 ? `静音剩余 ${quietRemainingMin} 分钟` : '静音'"
             :class="{ active: quietRemainingMin > 0 }"
             title="开启或关闭30分钟免打扰静音"
             @click="toggleQuiet"
           >
-            <HudIcon :name="quietRemainingMin > 0 ? 'volume-x' : 'volume'" :size="14" />
-            <span>{{ quietRemainingMin > 0 ? `${quietRemainingMin}m` : '静音' }}</span>
+            <HudIcon :name="quietRemainingMin > 0 ? 'volume-x' : 'volume'" :size="20" />
+            <span v-if="quietRemainingMin > 0" class="hud-counter">{{ quietRemainingMin }}m</span>
           </button>
           <button
-            class="ctrl-btn"
+            class="hud-action"
+            :aria-label="`设置，${preflightBadge.title}`"
+            :aria-expanded="showPreflightDrawer"
             :class="preflightBadge.cls"
-            :title="preflightBadge.title"
+            :title="`设置 · ${preflightBadge.title}`"
             @click="showPreflightDrawer = !showPreflightDrawer"
           >
-            <HudIcon name="settings" :size="14" />
-            <span>设置</span>
+            <HudIcon name="settings" :size="20" />
             <i v-if="preflightBadge.hasGap" class="gap-dot"></i>
           </button>
         </div>
@@ -365,10 +409,6 @@ async function toggleQuiet() {
 <style scoped>
 .cockpit-grid.resting { filter: brightness(.32); }
 .cockpit-grid.resting:focus-within, .cockpit-grid.resting:hover { filter: brightness(.68); }
-.parking-pill {
-  background: #10262a; color: #95e8da; padding: 6px 10px; font-size: 14px;
-  font-weight: 600; border-radius: 999px; white-space: nowrap;
-}
 .cockpit-grid {
   display: grid;
   grid-template-columns: 44fr 56fr;
@@ -399,157 +439,86 @@ async function toggleQuiet() {
   min-height: 0;
 }
 
-.top-bar {
+.top-bar, .status-left, .status-right, .day-pill, .parking-pill, .hazard-pill {
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
-  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+
+.top-bar {
+  flex: none;
+  flex-wrap: wrap;
+  gap: 4px 10px;
 }
 
 .status-left {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+  flex: 1 1 190px;
   min-width: 0;
-  flex-wrap: nowrap;
-  overflow: hidden;
+  flex-wrap: wrap;
+  gap: 4px 10px;
 }
 
 .status-right {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-  flex-wrap: nowrap;
+  margin-left: auto;
+  border-left: 1px solid var(--border-subtle);
+  padding-left: 6px;
 }
 
 .day-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  font-weight: 800;
-  height: 36px;
-  padding: 0 13px;
-  border-radius: 99px;
-  background: rgba(251, 191, 36, 0.14);
+  flex: 1 0 60px;
+  min-width: 0;
+  gap: 7px;
+  height: 44px;
   color: #fde68a;
-  border: 1px solid rgba(251, 191, 36, 0.34);
-  white-space: nowrap;
+  background: transparent;
+  border: none;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.day-pill span {
   overflow: hidden;
   text-overflow: ellipsis;
+  color: #e2e8f0;
+  font-weight: 600;
 }
 
-.day-pill.clickable {
-  cursor: pointer;
-}
+.day-pill:hover span { color: #fde68a; }
 
-.day-pill.clickable:hover {
-  border-color: #fbbf24;
-  background: rgba(251, 191, 36, 0.25);
-}
-
-.link-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+.link-pill, .parking-pill, .hazard-pill {
+  width: auto;
+  gap: 4px;
   font-size: 13px;
   font-weight: 700;
-  height: 36px;
-  padding: 0 13px;
-  border-radius: 99px;
-  cursor: pointer;
-  white-space: nowrap;
-  flex-shrink: 0;
-  transition: all 0.15s ease;
-  background: var(--bg-panel);
-  color: #cbd5e1;
-  border: 1px solid var(--border-subtle);
 }
 
-.link-pill.live {
-  background: rgba(16, 185, 129, 0.15);
-  color: #6ee7b7;
-  border-color: rgba(52, 211, 153, 0.4);
-}
-
-.link-pill.warn {
+.link-pill { padding: 0 5px; }
+.gps-waves { width: 16px; height: 20px; margin-left: -6px; }
+.link-pill.live, .parking-pill { color: #5eead4; }
+.weak, .warn { color: #fcd34d; }
+.hazard-pill, .danger {
   background: rgba(248, 113, 113, 0.18);
   color: #fecaca;
-  border-color: rgba(248, 113, 113, 0.45);
 }
-
-.hazard-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 12px;
-  font-weight: 700;
-  height: 34px;
-  padding: 0 11px;
-  border-radius: 99px;
-  background: rgba(248, 113, 113, 0.2);
-  color: #fecaca;
-  border: 1px solid rgba(248, 113, 113, 0.45);
-}
-
-.ctrl-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 36px;
-  padding: 0 13px;
-  border-radius: 99px;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-panel-elevated);
-  color: #cbd5e1;
-  font-weight: 700;
-  font-size: 13px;
-  cursor: pointer;
-  white-space: nowrap;
-}
+.hazard-pill { padding: 5px 8px; border-radius: 12px; }
 
 .gap-dot {
-  width: 6px;
-  height: 6px;
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   background: #fbbf24;
-  box-shadow: 0 0 6px rgba(251, 191, 36, 0.8);
 }
 
-.ctrl-btn.active {
-  background: rgba(56, 189, 248, 0.18);
-  border-color: var(--accent-blue);
-  color: #bae6fd;
-}
-
-.ctrl-btn.ready {
-  border-color: rgba(52, 211, 153, 0.4);
-  color: #6ee7b7;
-}
-
-.ctrl-btn.gaps {
-  border-color: rgba(251, 191, 36, 0.38);
-  color: #fde68a;
-}
-
-.ctrl-btn.dash-btn {
-  background: rgba(45, 212, 191, 0.16);
-  border-color: rgba(45, 212, 191, 0.48);
-  color: #99f6e4;
-}
-
-.ctrl-btn.dash-btn:hover {
-  background: rgba(45, 212, 191, 0.28);
-  color: #ffffff;
-}
-
-.ctrl-btn.danger {
-  background: rgba(248, 113, 113, 0.22);
-  border-color: #f87171;
-  color: #fecaca;
+@media (max-width: 460px) {
+  .top-bar, .status-left { gap: 4px; }
+  .status-left { flex-basis: 98px; }
+  .status-left:has(.parking-pill, .hazard-pill, .link-pill span) { flex-basis: 155px; }
+  .day-pill { flex-basis: 40px; }
+  .day-pill span { display: none; }
+  .status-right { padding-left: 0; }
 }
 
 @media (max-width: 860px) {
