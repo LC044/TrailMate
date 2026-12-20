@@ -372,7 +372,7 @@ def main() -> None:
     parser.add_argument(
         "--cache-dir",
         default=str(
-            Path(tempfile.gettempdir()) / "tibetcopilot_dji_eval_frames"
+            Path(tempfile.gettempdir()) / "trailmate_dji_eval_frames"
         ),
         help="ffmpeg 抽帧缓存目录",
     )

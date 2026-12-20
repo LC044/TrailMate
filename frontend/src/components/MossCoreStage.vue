@@ -6,7 +6,7 @@
  * - 严格契合 OLED #090A0F 暗黑防眩光座舱美学。
  */
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import type { MouthVowels } from '../composables/useCopilotWs'
+import type { MouthVowels } from '../composables/useTrailMateWs'
 
 const props = defineProps<{
   parkingPose?: string
@@ -218,7 +218,7 @@ const coreStateText = computed(() => {
         font-family="monospace"
         letter-spacing="1.6"
       >
-        550W QUANTUM CO-DRIVER · G318 TIBET
+        550W QUANTUM CO-DRIVER · TrailMate
       </text>
     </svg>
   </div>

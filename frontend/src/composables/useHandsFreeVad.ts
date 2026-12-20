@@ -94,7 +94,7 @@ export function useHandsFreeVad(opts: HandsFreeVadOptions) {
 
   const audioInputs = ref<AudioInputItem[]>([])
   const selectedMicDeviceId = ref<string>(
-    (typeof localStorage !== 'undefined' && localStorage.getItem('tibet_copilot_mic_id')) || '',
+    (typeof localStorage !== 'undefined' && (localStorage.getItem('trailmate_mic_id') ?? localStorage.getItem('tibet_copilot_mic_id'))) || '',
   )
 
   let micVad: MicVADType | null = null
@@ -711,7 +711,7 @@ export function useHandsFreeVad(opts: HandsFreeVadOptions) {
     selectedMicDeviceId.value = deviceId
     resetEchoProbeState(true)
     try {
-      localStorage.setItem('tibet_copilot_mic_id', deviceId)
+      localStorage.setItem('trailmate_mic_id', deviceId)
     } catch {}
     const label = audioInputs.value.find((x) => x.deviceId === deviceId)?.label || '系统默认麦克风'
     showGentleNote(`已切换收音设备: ${label}`, 2400)

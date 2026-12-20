@@ -7,7 +7,7 @@ import ShutdownButton from './ShutdownButton.vue'
  */
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import HudIcon, { stripEmoji, type HudIconName } from './HudIcon.vue'
-import type { PreflightReport } from '../composables/useCopilotWs'
+import type { PreflightReport } from '../composables/useTrailMateWs'
 
 interface ProviderTemplate {
   id: string

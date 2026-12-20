@@ -7,7 +7,7 @@ import PreflightDrawer from './components/PreflightDrawer.vue'
 import TelemetryHud from './components/TelemetryHud.vue'
 import RoadbookCard from './components/RoadbookCard.vue'
 import WindowSnap from './components/WindowSnap.vue'
-import { useCopilotWs } from './composables/useCopilotWs'
+import { useTrailMateWs } from './composables/useTrailMateWs'
 import { useAccessGuard } from './composables/useAccessGuard'
 import { useTabletGps } from './composables/useTabletGps'
 import { useWakeLock } from './composables/useWakeLock'
@@ -15,7 +15,7 @@ import { useWakeLock } from './composables/useWakeLock'
 const {
   connected,
   capabilities,
-  copilotStatus,
+  trailMateStatus,
   aiSpeakingOrTail,
   avatarEmotion,
   networkTier,
@@ -59,7 +59,7 @@ const {
   sendUserText,
   sendInterrupt,
   refreshMemoryOverview,
-} = useCopilotWs()
+} = useTrailMateWs()
 
 useWakeLock()
 const {
@@ -218,7 +218,7 @@ async function toggleQuiet() {
       :expression-active="avatarEmotion !== 'warn' && blackboard.cognitive_load !== 'high' && !mossTakeoverActive"
       :emotion="avatarEmotion === 'warn' || blackboard.cognitive_load === 'high' || mossTakeoverActive
         ? avatarEmotion : companionIdentity.expression_emotion || avatarEmotion"
-      :status="copilotStatus"
+      :status="trailMateStatus"
       :ai-speaking-or-tail="aiSpeakingOrTail"
       :persona-stance="blackboard.persona_stance"
       :trip-day="blackboard.trip_day"
@@ -290,7 +290,7 @@ async function toggleQuiet() {
         </div>
 
         <div class="status-right">
-          <button v-if="copilotStatus === 'speaking'" class="hud-action danger" title="打断" aria-label="打断" @click="sendInterrupt">
+          <button v-if="trailMateStatus === 'speaking'" class="hud-action danger" title="打断" aria-label="打断" @click="sendInterrupt">
             <HudIcon name="stop" :size="21" />
           </button>
           <WindowSnap
@@ -384,7 +384,7 @@ async function toggleQuiet() {
   <!-- 公网访问密码闸门：仅当服务端配置 ACCESS_PASSWORD 时出现，输入密码即可进入 -->
   <div v-if="authGateVisible" class="access-gate">
     <form class="access-card" autocomplete="on" @submit.prevent="submitAuthPassword">
-      <div class="access-brand">TIBETCOPILOT</div>
+      <div class="access-brand">TrailMate</div>
       <h1>小周 · 副驾登录</h1>
       <p class="access-sub">请输入访问密码进入车载旅伴控制台</p>
       <input

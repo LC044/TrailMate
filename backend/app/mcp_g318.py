@@ -1,5 +1,5 @@
 """
-TibetCopilot G318 旅游陪伴业务标准 MCP Server (基于官方 Model Context Protocol SDK v2 `MCPServer`)：
+TrailMate G318 旅游陪伴业务标准 MCP Server (基于官方 Model Context Protocol SDK v2 `MCPServer`)：
 - 将川藏南线 (G318) 离线路书检索、高德沿途实况天气与周边加油站/医院 POI、跨天共同记忆写入、
   发车自检与 11 款数字人/声线/MOSS 险段切换彻底解耦为标准 MCP 工具；
 - 既可作为独立 stdio / Streamable-HTTP MCP Server 直接挂载至 Open-LLM-VTuber (`conf.yaml`) 等任意开源 Agent 底座，
@@ -22,7 +22,7 @@ def create_g318_mcp_server(orchestrator: Any | None = None) -> MCPServer:
     if orchestrator is None:
         migrate_database(settings.db_path)
     mcp = MCPServer(
-        "tibet-g318-travel-companion",
+        "trailmate-g318-travel-companion",
         instructions="冬季西安自驾川藏南线(G318)至拉萨车载旅游陪伴专属 MCP 工具集（离线SQLite路书 + 高德实时气象/POI + 跨天旅途记忆 + 座舱数字人操控）。",
     )
 

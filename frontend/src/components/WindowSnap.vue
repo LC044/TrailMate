@@ -8,7 +8,7 @@ import type {
   MemoryCapsuleItem,
   SnapshotViewItem,
   TimelineEventItem,
-} from '../composables/useCopilotWs'
+} from '../composables/useTrailMateWs'
 
 const props = defineProps<{
   snapshot: {

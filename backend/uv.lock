@@ -2248,7 +2248,7 @@ wheels = [
 ]
 
 [[package]]
-name = "tibet-copilot-backend"
+name = "trailmate-backend"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [

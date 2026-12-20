@@ -89,8 +89,8 @@ jobs:
             type=sha,prefix=sha-
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
-            org.opencontainers.image.title=TibetCopilot V4
-            org.opencontainers.image.description=Universal AI Embodied Road-Trip Copilot & Footprint Journal HUD
+            org.opencontainers.image.title=TrailMate V4
+            org.opencontainers.image.description=Universal AI Embodied Road-Trip Companion & Footprint Journal HUD
 
       - name: Build and push Docker image
         id: push

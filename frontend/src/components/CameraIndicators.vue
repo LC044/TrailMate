@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import type { CameraStatus } from '../composables/useCopilotWs'
+import type { CameraStatus } from '../composables/useTrailMateWs'
 import CameraPreview from './CameraPreview.vue'
 import HudIcon from './HudIcon.vue'
 

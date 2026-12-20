@@ -1,5 +1,5 @@
 """
-TibetCopilot V4 通用自驾 AI 具身旅伴五大核心模块端到端自动化验收测试套件：
+TrailMate V4 通用自驾 AI 具身旅伴五大核心模块端到端自动化验收测试套件：
 1. 多旅程建档隔离、正式发车初始化清空脏数据（保留声纹与API密钥）、自然日自动跨天结算编年史；
 2. 口头动态行程规划 (`update_trip_itinerary`) 与自定义人设提示词 + 外部 Markdown 攻略检索 (`retrieve_guide_snippets`)；
 3. 大硬盘黑匣子归档：自适应高密 GPS（1s 弯道加密 / 2.5s 巡航 / 3min 停车休眠）+ 后台静默 GPS-EXIF 延时拍照流；

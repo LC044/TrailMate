@@ -1,1 +1,1 @@
-"""TibetCopilot Backend Package."""
+"""TrailMate Backend Package."""

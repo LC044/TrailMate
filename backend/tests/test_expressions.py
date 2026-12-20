@@ -5,7 +5,7 @@ import pytest
 from app.brain.companion_identity import CompanionProfileStore
 from app.brain.cockpit_tools import AVATAR_CATALOG, PERSONALITY_CATALOG
 from app.brain.expression import STATES, expression_command, custom_command
-from app.main import CopilotOrchestrator
+from app.main import TrailMateOrchestrator
 from app.memory import WorkingMemory, ensure_trip
 from app.tts.tts_router import VOICE_PRESET_MAP
 
@@ -32,8 +32,8 @@ async def test_state_roundtrip_and_voice_pipeline(tmp_path, monkeypatch):
     # No synthesis is needed for the mocked playback sink.
     monkeypatch.setattr("app.tts.tts_router.TTSRouter._init_sherpa_tts", lambda self: None)
     path = tmp_path / "companion.json"
-    monkeypatch.setattr(CopilotOrchestrator, "companion_profile_path", property(lambda self: path))
-    app = CopilotOrchestrator()
+    monkeypatch.setattr(TrailMateOrchestrator, "companion_profile_path", property(lambda self: path))
+    app = TrailMateOrchestrator()
     app.broadcast = AsyncMock()
     app.clients = {Mock()}
     db = tmp_path / "dialogue.db"
@@ -49,7 +49,7 @@ async def test_state_roundtrip_and_voice_pipeline(tmp_path, monkeypatch):
     assert app.tts.voice_preset == "xiaoxiao"
     assert app._stream_sentence_to_hud.await_args.args[2] == STATES["gentle"].line
     assert CompanionProfileStore(path).get()["expression"] == "gentle"
-    restored = CopilotOrchestrator()
+    restored = TrailMateOrchestrator()
     assert restored.active_avatar_id == "haru" and restored.tts.voice_preset == "xiaoxiao"
     restored.blackboard.cognitive_load = "low"
     assert "冷酷" in await restored._appearance_command("表情状态选择")

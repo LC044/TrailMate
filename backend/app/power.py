@@ -30,7 +30,7 @@ class CabinPower:
         if not local and not access_password_enabled():
             return JSONResponse({"detail": "远程启停需先配置访问密码并登录"}, status_code=403)
         if (request.headers.get("origin") != f"{request.url.scheme}://{request.url.netloc}"
-                or request.headers.get("x-copilot-confirm") != action):
+                or request.headers.get("x-trailmate-confirm") != action):
             return JSONResponse({"detail": "请从主控同源页面确认操作"}, status_code=403)
 
         starting = action == "startup"

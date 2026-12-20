@@ -1,5 +1,5 @@
 """
-TibetCopilot 本地 RTX 4090 超拟真语音合成微服务 (基于阿里开源 FunAudioLLM/CosyVoice2-0.5B)：
+TrailMate 本地 RTX 4090 超拟真语音合成微服务 (基于阿里开源 FunAudioLLM/CosyVoice2-0.5B)：
 - FP16 CUDA Graph 语音解码加速 + 启动预热 (Warmup) + `add_zero_shot_spk` 声纹特征常驻显存缓存；
 - 100% 离线车规级中文自驾文本数字/单位规范化 (`G318` -> `G三一八`、`4298m` -> `四千二百九十八米`、`-8℃` -> `零下八度`)，杜绝断网访问 ModelScope 卡顿；
 - 完整适配座舱 6 大声线预设 (`xiaoyi` / `xiaoxiao` / `xiaoni` 陕西方言指令 / `yunxi` / `yunjian` / `moss` 550W 低沉男声)；
@@ -248,7 +248,7 @@ class TTSRequest(BaseModel):
     speed: float = 1.0
 
 
-app = FastAPI(title="TibetCopilot CosyVoice2-0.5B Local GPU Engine", version="1.1.0")
+app = FastAPI(title="TrailMate CosyVoice2-0.5B Local GPU Engine", version="1.1.0")
 
 
 class CosyVoice2Runtime:
@@ -936,7 +936,7 @@ def post_tts(req: TTSRequest) -> Response:
 
 def main() -> None:
     global runtime_holder
-    parser = argparse.ArgumentParser(description="TibetCopilot Local CosyVoice2-0.5B RTX 4090 Server")
+    parser = argparse.ArgumentParser(description="TrailMate Local CosyVoice2-0.5B RTX 4090 Server")
     parser.add_argument("--host", type=str, default="0.0.0.0")
     parser.add_argument("--port", type=int, default=9880)
     parser.add_argument("--model-dir", type=str, default=str(DEFAULT_WEIGHTS_DIR))

@@ -10,7 +10,7 @@ import Live2dAvatarCanvas, {
   type VoiceChoiceId,
 } from './Live2dAvatarCanvas.vue'
 import MossCoreStage from './MossCoreStage.vue'
-import type { CameraStatus, MouthVowels, PersonalityId, RecallBadgeItem } from '../composables/useCopilotWs'
+import type { CameraStatus, MouthVowels, PersonalityId, RecallBadgeItem } from '../composables/useTrailMateWs'
 import { voiceTiming } from '../composables/voiceTiming'
 import { useHandsFreeVad, type VoiceprintInfo, type WakewordInfo } from '../composables/useHandsFreeVad'
 
@@ -58,7 +58,7 @@ const emit = defineEmits<{
 const VALID_IDS = AVATAR_PRESETS.map((p) => p.id)
 const rawSaved =
   props.avatarModelId ||
-  (typeof localStorage !== 'undefined' && localStorage.getItem('tibet_copilot_live2d')) ||
+  (typeof localStorage !== 'undefined' && (localStorage.getItem('trailmate_live2d') ?? localStorage.getItem('tibet_copilot_live2d'))) ||
   'hiyori'
 const activeAvatarId = ref<AvatarModelId>(
   VALID_IDS.includes(rawSaved as AvatarModelId) ? (rawSaved as AvatarModelId) : 'hiyori',
@@ -575,7 +575,7 @@ async function selectAvatarModel(preset: AvatarPreset) {
   activeAvatarId.value = preset.id
   activePopover.value = 'none'
   try {
-    localStorage.setItem('tibet_copilot_live2d', preset.id)
+    localStorage.setItem('trailmate_live2d', preset.id)
   } catch {}
 
   const nextP: PersonalityId =

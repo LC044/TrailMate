@@ -20,7 +20,7 @@ async function sync(start = false) {
   try {
     const response = await fetch(start ? '/api/system/startup' : '/api/system/status', {
       method: start ? 'POST' : 'GET',
-      headers: start ? { 'X-Copilot-Confirm': 'startup' } : {},
+      headers: start ? { 'X-TrailMate-Confirm': 'startup' } : {},
       signal: request.signal,
       cache: 'no-store',
     })

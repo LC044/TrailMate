@@ -1,14 +1,14 @@
 services:
-  tibet-copilot:
-    image: ghcr.io/lc044/tibetcopilot:latest
+  trailmate:
+    image: ghcr.io/lc044/trailmate:latest
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: tibet-copilot
+    container_name: trailmate
     restart: unless-stopped
     ports:
-      - "${COPILOT_PORT:-8000}:8000"
-      - "${COPILOT_HTTPS_PORT:-8443}:8443"
+      - "${TRAILMATE_PORT:-${COPILOT_PORT:-8000}}:8000"
+      - "${TRAILMATE_HTTPS_PORT:-${COPILOT_HTTPS_PORT:-8443}}:8443"
     extra_hosts:
       - "host.docker.internal:host-gateway"
     environment:

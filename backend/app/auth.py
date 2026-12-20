@@ -69,6 +69,7 @@ def _signing_key() -> bytes:
         cached = _secret_cache.get("key")
         if cached is not None and _secret_cache.get("id") == cache_key.encode():
             return cached
+    # 保留原签名域，升级后已登录的平板仍可使用现有会话。
     derived = hmac.new(secret, b"tibetcopilot-access\0" + pwd, hashlib.sha256).digest()
     with _lock:
         _secret_cache["id"] = cache_key.encode()

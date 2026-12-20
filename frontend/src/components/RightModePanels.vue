@@ -19,7 +19,7 @@ import type {
   DailyChronicleItem,
   MemoryCapsuleItem,
   MilestoneItem,
-} from '../composables/useCopilotWs'
+} from '../composables/useTrailMateWs'
 
 export interface TimelapseFrameItem {
   id: number

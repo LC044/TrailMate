@@ -1,5 +1,5 @@
 """
-TibetCopilot 座舱具身控制工具集 (Cockpit AI Tool Registry)：
+TrailMate 座舱具身控制工具集 (Cockpit AI Tool Registry)：
 向云端 DeepSeek-V3 与本地 Ollama Qwen3.5 统一暴露标准 OpenAI Function Calling 工具，实现全程零触屏语音控制：
 1. switch_avatar_model: 切换 11 款离线 Live2D 男女角色 / 萌宠 / 流浪地球 MOSS 550W 核心
 2. switch_voice_preset: 切换 6 款真人级男女声线与 MOSS 科幻滤波男低音

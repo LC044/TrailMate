@@ -20,22 +20,22 @@ def cabin(monkeypatch):
 
 
 def client(remote=False):
-    host = "https://copilot.local" if remote else "http://localhost"
+    host = "https://trailmate.local" if remote else "http://localhost"
     address = "192.168.1.2" if remote else "127.0.0.1"
     transport = httpx.ASGITransport(app=app, client=(address, 5000))
     return httpx.AsyncClient(transport=transport, base_url=host, headers={"origin": host})
 
 
 async def control(c, action):
-    return await c.post("/api/system/" + action, headers={"x-copilot-confirm": action})
+    return await c.post("/api/system/" + action, headers={"x-trailmate-confirm": action})
 
 
 async def test_local_shutdown_requires_confirmation_and_same_origin(cabin):
     async with client() as c:
         for headers in (
             {},
-            {"x-copilot-confirm": "shutdown", "origin": "https://example.org"},
-            {"x-copilot-confirm": "shutdown", "x-forwarded-for": "192.168.1.2"},
+            {"x-trailmate-confirm": "shutdown", "origin": "https://example.org"},
+            {"x-trailmate-confirm": "shutdown", "x-forwarded-for": "192.168.1.2"},
         ):
             assert (await c.post("/api/system/shutdown", headers=headers)).status_code == 403
         cabin.shutdown.assert_not_called()

@@ -12,7 +12,7 @@ RUN npm run build
 
 
 # ==============================================================================
-# Stage 2: TibetCopilot V4 FastAPI + Edge Perception + FFmpeg HUD Runtime
+# Stage 2: TrailMate V4 FastAPI + Edge Perception + FFmpeg HUD Runtime
 # ==============================================================================
 FROM python:3.12-slim-bookworm AS runtime
 
@@ -21,8 +21,6 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
     TZ=Asia/Shanghai \
-    COPILOT_PORT=8000 \
-    COPILOT_HTTPS_PORT=8443 \
     ENABLE_HTTPS=true \
     RUN_MODE=mock_g318
 
@@ -62,6 +60,6 @@ EXPOSE 8000 8443
 VOLUME ["/app/data"]
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-    CMD curl -fsS "http://127.0.0.1:${COPILOT_PORT:-8000}/api/health" || exit 1
+    CMD curl -fsS "http://127.0.0.1:${TRAILMATE_PORT:-${COPILOT_PORT:-8000}}/api/health" || exit 1
 
 ENTRYPOINT ["/app/docker/entrypoint.sh"]

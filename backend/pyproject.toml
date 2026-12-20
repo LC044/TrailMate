@@ -1,7 +1,7 @@
 [project]
-name = "tibet-copilot-backend"
+name = "trailmate-backend"
 version = "0.1.0"
-description = "G318 Winter Solo Road Trip AI 2D Digital Human Copilot Edge Host (Beelink SER6 Pro)"
+description = "TrailMate AI Road Trip Companion Edge Host"
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.115.0",

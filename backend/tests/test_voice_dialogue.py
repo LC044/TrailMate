@@ -6,7 +6,7 @@ import pytest
 
 from app.audio import LocalASRVADService
 from app.audio.dialogue import addressed, repair, resume_requested
-from app.main import CopilotOrchestrator, orchestrator, post_transcribe_wav
+from app.main import TrailMateOrchestrator, orchestrator, post_transcribe_wav
 from app.memory import WorkingMemory, ensure_trip
 from app.tts.tts_router import prosody
 
@@ -103,7 +103,7 @@ async def test_stale_uploads_do_not_submit(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_resume_uses_audio_without_running_tools(monkeypatch, tmp_path):
-    app = CopilotOrchestrator()
+    app = TrailMateOrchestrator()
     db = tmp_path / "dialog.db"
     ensure_trip(db, "demo")
     app.working_memory = WorkingMemory(db, "demo")
@@ -145,7 +145,7 @@ async def test_real_local_preview_and_lock(tmp_path):
 
 @pytest.mark.asyncio
 async def test_speech_tone_reaches_engine(monkeypatch):
-    app = CopilotOrchestrator()
+    app = TrailMateOrchestrator()
     app.broadcast = AsyncMock()
     tones = []
 
@@ -160,7 +160,7 @@ async def test_speech_tone_reaches_engine(monkeypatch):
     assert tones == ["care", ""]
 
 def test_quiet_listener_preserves_alarms_and_hazards():
-    app = CopilotOrchestrator()
+    app = TrailMateOrchestrator()
     gate = app.gatekeeper
     gate.blackboard.cognitive_load = "low"
     gate.quiet_listeners.update({"tablet", "desktop"})

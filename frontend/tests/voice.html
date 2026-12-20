@@ -7,7 +7,7 @@
 <script type="module">
 import { createApp, h } from 'vue'
 import { useHandsFreeVad } from '../src/composables/useHandsFreeVad'
-import { useCopilotWs } from '../src/composables/useCopilotWs'
+import { useTrailMateWs } from '../src/composables/useTrailMateWs'
 import { silenceWindow, speechRate } from '../src/composables/voiceTiming'
 const log = document.querySelector('pre')
 function check(ok, message) {
@@ -58,7 +58,7 @@ async function feed(n, value = 0.05) {
 }
 createApp({
   setup() {
-    audio = useCopilotWs()
+    audio = useTrailMateWs()
     mic = useHandsFreeVad({
       onSpeechOnset() {}, isAiSpeaking: () => ai, isVoiceprintLockActive: () => locked,
       onSoftDuck: audio.setAudioDucked, onBargeIn: audio.sendInterrupt,

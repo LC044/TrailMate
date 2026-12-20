@@ -10,7 +10,7 @@ from app.brain.companion import TripCompanion
 from app.brain.gatekeeper import AttentionGatekeeper, ProactiveCandidate
 from app.brain.playback import Playback
 from app.config import settings
-from app.main import CopilotOrchestrator
+from app.main import TrailMateOrchestrator
 from app.memory import TimelineService, ensure_trip
 
 
@@ -163,7 +163,7 @@ async def test_stable_daytime_radio_only(drive, monkeypatch):
 
 
 async def test_orchestrator_real_ack_and_interrupt(monkeypatch):
-    app = CopilotOrchestrator()
+    app = TrailMateOrchestrator()
     app.clients = {Mock()}
     app.broadcast = AsyncMock()
     monkeypatch.setattr(app, "_sync_blackboard", lambda: {})
@@ -199,7 +199,7 @@ async def test_orchestrator_real_ack_and_interrupt(monkeypatch):
 @pytest.mark.parametrize("line,expected", [("前面有家面馆。", False), ("要不要吃面？", True)])
 def test_answer_window_after_last_sentence(drive, line, expected):
     gate, _, _ = drive
-    app = CopilotOrchestrator.__new__(CopilotOrchestrator)
+    app = TrailMateOrchestrator.__new__(TrailMateOrchestrator)
     app.gatekeeper = gate
     app.blackboard = gate.blackboard
     app.asr_vad = Mock()
@@ -233,7 +233,7 @@ def test_partial_proactive_memory_and_expiry(drive):
     wm.add_planned_sentence(turn, "没有播放。")
     wm.ack_sentence(turn, 0)
     assert wm.interrupt_active_turn()["spoken_text"] == "听到了。"
-    app = CopilotOrchestrator.__new__(CopilotOrchestrator)
+    app = TrailMateOrchestrator.__new__(TrailMateOrchestrator)
     app.blackboard, app.gatekeeper = bb, gate
     receipt = Playback("travel_story", "P2", time.monotonic() + 30)
     app._playback = receipt

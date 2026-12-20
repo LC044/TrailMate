@@ -678,7 +678,7 @@ class TTSRouter:
                 "token": self.volc_access_token,
                 "cluster": self.volc_cluster,
             },
-            "user": {"uid": "tibet_copilot_g318"},
+            "user": {"uid": "trailmate_g318"},
             "audio": {
                 "voice_type": self.volc_voice_type,
                 "encoding": "mp3",

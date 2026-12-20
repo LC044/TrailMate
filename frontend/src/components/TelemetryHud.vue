@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import HudIcon from './HudIcon.vue'
-import type { RangeStatusSummary } from '../composables/useCopilotWs'
+import type { RangeStatusSummary } from '../composables/useTrailMateWs'
 
 const props = defineProps<{
   altitudeM: number

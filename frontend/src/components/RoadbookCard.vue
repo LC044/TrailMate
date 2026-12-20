@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import HudIcon, { stripEmoji } from './HudIcon.vue'
-import type { DaylightWindowSummary, MilestoneItem } from '../composables/useCopilotWs'
+import type { DaylightWindowSummary, MilestoneItem } from '../composables/useTrailMateWs'
 
 const props = defineProps<{
   sectionName: string

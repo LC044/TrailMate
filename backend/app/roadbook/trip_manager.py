@@ -1392,7 +1392,7 @@ class TripManager:
                 ).fetchall()
             )
 
-        safe_title = html.escape(trip_title or "TibetCopilot Road Trip")
+        safe_title = html.escape(trip_title or "TrailMate Road Trip")
         pts: list[str] = []
         for r in rows:
             ts_iso = str(r["recorded_at"] or "").replace(" ", "T") + "Z"
@@ -1403,7 +1403,7 @@ class TripManager:
         body = "\n".join(pts)
         return (
             '<?xml version="1.0" encoding="UTF-8"?>\n'
-            '<gpx version="1.1" creator="TibetCopilot RoadTrip Companion" xmlns="http://www.topografix.com/GPX/1/1">\n'
+            '<gpx version="1.1" creator="TrailMate RoadTrip Companion" xmlns="http://www.topografix.com/GPX/1/1">\n'
             f"  <trk>\n    <name>{safe_title}</name>\n    <trkseg>\n{body}\n    </trkseg>\n  </trk>\n"
             "</gpx>\n"
         )

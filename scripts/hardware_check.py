@@ -17,7 +17,7 @@ from app.main import orchestrator  # noqa: E402
 
 async def run_check() -> None:
     print("==================================================================")
-    print("   TibetCopilot Agent 2.0 发车前全栈 8 大模块就绪度自检")
+    print("   TrailMate Agent 2.0 发车前全栈 8 大模块就绪度自检")
     print("==================================================================")
 
     orchestrator.asr_vad.init_models()

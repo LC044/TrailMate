@@ -27,7 +27,7 @@ from app.tts import TTSRouter  # noqa: E402
 
 async def main() -> None:
     print("==========================================================")
-    print("   TibetCopilot 本机实机全链路验收 (Ollama + Sherpa-ONNX)")
+    print("   TrailMate 本机实机全链路验收 (Ollama + Sherpa-ONNX)")
     print("==========================================================")
 
     roadbook = RoadbookRepository(settings.db_path)

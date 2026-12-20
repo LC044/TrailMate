@@ -621,7 +621,7 @@ class TimelapseReelAndImportService:
         spd = float(frame_meta.get("speed_kmh") or 0.0)
 
         draw.text((28, bar_top + 11), place, font=font_title, fill=(255, 255, 255, 255))
-        draw.text((28, bar_top + 43), f"TibetCopilot Blackbox  ·  {cap_at}", font=font_sub, fill=(148, 163, 184, 240))
+        draw.text((28, bar_top + 43), f"TrailMate Blackbox  ·  {cap_at}", font=font_sub, fill=(148, 163, 184, 240))
 
         alt_label = f"海拔 {alt} m"
         spd_label = f"车速 {spd:.0f} km/h"

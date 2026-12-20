@@ -1,11 +1,11 @@
-# TibetCopilot V4（通用自驾 AI 具身数字人旅伴与全量足迹手账系统）
+# TrailMate V4（通用自驾 AI 具身数字人旅伴与全量足迹手账系统）
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-emerald.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-blue.svg)](backend/pyproject.toml)
 [![Vue 3 + TypeScript](https://img.shields.io/badge/Frontend-Vue%203%20%2B%20Live2D%20%2B%20Offline%20Map-purple.svg)](frontend/package.json)
 [![Offline First](https://img.shields.io/badge/Zero%20External%20CDN-100%25%20Offline%20Ready-amber.svg)](#架构与核心特性)
 
-**TibetCopilot** 是一套**不限路线、支持多旅程独立建档与行车途中口头实时改道**的**车载云边协同具身 AI 数字人旅伴与全量足迹手账系统**。
+**TrailMate** 是一套**不限路线、支持多旅程独立建档与行车途中口头实时改道**的**车载云边协同具身 AI 数字人旅伴与全量足迹手账系统**。
 
 项目起源于川藏南线 G318 高原长途自驾需求，现已全面升级为**通用自驾陪伴底座**：无论是川藏线、青甘大环线、新疆独库/伊犁、海南环岛还是周末短途自驾，均可**一键套用模板、导入你自己的 Markdown 避坑攻略、或直接在开车途中对 AI 口头说“接下来改去哪”动态重排行程**；底层同时作为大容量硬盘行车黑匣子，连续记录高密 GPS 足迹与静默延时底片，自动聚合每日事件时间轴并提供独立全屏足迹数据看板。
 
@@ -21,7 +21,7 @@ flowchart LR
         CAM["多视角 UVC 车窗微摄阵列 (5s热重连)\nt=0ms 开口瞬间预锁帧 (OnsetLatch)"]
     end
 
-    subgraph Core["TibetCopilot V4 主控内核 (FastAPI + WebSocket)"]
+    subgraph Core["TrailMate V4 主控内核 (FastAPI + WebSocket)"]
         TRIP["多旅程档案 + 口头动态改路线\n自定义人设 & 外部 .md 攻略段落检索"]
         ARCH[("大硬盘黑匣子归档\n1s弯道/2.5s巡航高密GPS + 0 Token静默延时底片")]
         MEM[("每日事件时间轴 + 四层跨天记忆\n3分钟同话题聚合 / 原话+底片精准回溯 / 自然日自动跨天")]
@@ -116,10 +116,12 @@ flowchart LR
 无需连接物理 GPS 或摄像头，也无需预先配置云端 API Key，直接运行：
 
 ```powershell
-git clone https://github.com/LC044/TibetCopilot.git
-cd TibetCopilot
-.\start_copilot.ps1
+git clone https://github.com/LC044/TrailMate.git
+cd TrailMate
+.\start_trailmate.ps1
 ```
+
+可通过环境变量 `TRAILMATE_PORT` 和 `TRAILMATE_HTTPS_PORT` 指定 HTTP 和 HTTPS 端口，默认分别为 8000 和 8443。
 
 启动后浏览器打开服务提示地址（如 `http://127.0.0.1:8000`；副驾平板局域网无线访问 `https://<主机局域网IP>:8443`）：
 - 点击顶栏 **「Day 1 · 起点➔终点」** 或 **「⚙️ 设置 · 自检」**：新建/切换自驾路线、导入 `.md/.txt` 路书攻略、设置大容量硬盘归档目录、执行第一天正式发车初始化，或配置 5 任务大模型路由并测速；
@@ -145,24 +147,24 @@ uv run --project .\backend python .\scripts\hardware_check.py
 
 ### 3. Docker / 飞牛 NAS 容器化部署（GHCR 预构建镜像）
 
-每次推送 `main` 分支或 `v*` 标签将由 GitHub Actions 自动运行测试并发布镜像至 `ghcr.io/lc044/tibetcopilot:latest`（内置零外部 CDN 前端、FFmpeg 中文水印延时合成与自动生成局域网 HTTPS 证书）：
+每次推送 `main` 分支或 `v*` 标签将由 GitHub Actions 自动运行测试并发布镜像至 `ghcr.io/lc044/trailmate:latest`（内置零外部 CDN 前端、FFmpeg 中文水印延时合成与自动生成局域网 HTTPS 证书）：
 
 ```bash
 # 方式 A：直接使用 docker-compose.yml 拉取镜像启动（自动持久化 ./data 并打通宿主机 Ollama :11434）
 HOST_LAN_IP=192.168.1.110 docker compose up -d
 
 # 方式 B：单条 docker run 启动
-docker run -d --name tibet-copilot \
+docker run -d --name trailmate \
   --restart unless-stopped \
   -p 8000:8000 -p 8443:8443 \
   --add-host=host.docker.internal:host-gateway \
   -e HOST_LAN_IP=192.168.1.110 \
   -e OLLAMA_BASE_URL=http://host.docker.internal:11434/v1 \
   -v $(pwd)/data:/app/data \
-  ghcr.io/lc044/tibetcopilot:latest
+  ghcr.io/lc044/trailmate:latest
 
 # （可选）按需在容器持久化卷内一键拉取 sherpa-onnx 全套离线语音识别/合成/唤醒/声纹模型
-docker exec -it tibet-copilot bash /app/scripts/setup_local_models.sh
+docker exec -it trailmate bash /app/scripts/setup_local_models.sh
 ```
 
 - 桌面浏览器访问：`http://<NAS局域网IP>:8000`
@@ -205,7 +207,7 @@ uv run --project .\backend pytest .\backend\tests -v
   - [docs/cabin_checklist.md](docs/cabin_checklist.md) — 通用车载边缘主机与副驾平板无损装车部署指南
 
 ```text
-TibetCopilot/
+TrailMate/
 ├── backend/
 │   ├── app/
 │   │   ├── audio/          # 本地 Silero/TEN-VAD、GTCRN 降噪、3D-Speaker 声纹锁、回声护盾与 SenseVoice ASR
@@ -227,7 +229,7 @@ TibetCopilot/
 ├── docs/                   # V4 系统架构书、需求规格书与通用无损装车部署指南
 ├── scripts/                # 数据库迁移、本地离线模型一键拉取与硬件自检脚本
 ├── .env.example            # 通用多任务模型路由与车载外设环境变量模板
-└── start_copilot.ps1       # 一键初始化数据库、按需编译前端并启动 HTTP/HTTPS 双协议服务
+└── start_trailmate.ps1       # 一键初始化数据库、按需编译前端并启动 HTTP/HTTPS 双协议服务
 ```
 
 ---

@@ -1,5 +1,5 @@
 """
-TibetCopilot Agent 2.0 车载边缘主控网关 (FastAPI + 全双工 WebSocket 音画/遥测/记忆协同总线)。
+TrailMate Agent 2.0 车载边缘主控网关 (FastAPI + 全双工 WebSocket 音画/遥测/记忆协同总线)。
 单端口 (:8000) 统一承载：
 - 世界状态黑板 (WorldStateBlackboard) + 盘山弯道负荷感知；
 - 四层跨天时空记忆库 (L0 sentence_ack 打断对齐 / L1 原味碎碎念多视角胶囊 / L2 每日编年史 / L3 共同梗库)；
@@ -247,7 +247,7 @@ class TimelapseSynthesizeRequest(BaseModel):
     fps: int = 10
 
 
-class CopilotOrchestrator:
+class TrailMateOrchestrator:
     def __init__(self) -> None:
         migrate_database(settings.db_path)
         self.trip_manager = TripManager(settings.db_path, settings.trips_dir, amap_key=settings.amap_web_key)
@@ -355,7 +355,7 @@ class CopilotOrchestrator:
             timeline_service=self.timeline,
             resolve_local_model=self.fast_brain.ensure_local_ollama,
             on_proactive_speak=self._handle_proactive_dispatch,
-            is_busy_fn=lambda: self.copilot_status != "idle" or self._playback is not None,
+            is_busy_fn=lambda: self.trailmate_status != "idle" or self._playback is not None,
             gatekeeper=self.gatekeeper,
             on_visual_snapshot=self._handle_scout_snapshot,
             is_moss_fn=self.is_moss_active,
@@ -371,7 +371,7 @@ class CopilotOrchestrator:
         self.asr_vad.on_wake_event = self._handle_wake_event
 
         self.clients: set[WebSocket] = set()
-        self.copilot_status: str = "idle"
+        self.trailmate_status: str = "idle"
         # 伴侣身份档案全局持久化（助手名字 / 对主驾称呼 / 形象 / 性格 / 险段自动 MOSS），重启不丢
         self.companion_store = CompanionProfileStore(self.companion_profile_path)
         _cprof = self.companion_store.get()
@@ -621,7 +621,7 @@ class CopilotOrchestrator:
             return
         self._started = True
         self._startup_check_announced = False
-        self.copilot_status = "idle"
+        self.trailmate_status = "idle"
         await self.gps.start()
         await self.camera_rig.start()
         await self.fast_brain.start_network_probe(self.gps.get_network_hint)
@@ -827,7 +827,7 @@ class CopilotOrchestrator:
         return {
             "type": "telemetry_tick",
             "parking": self.parking.hud(),
-            "copilot_status": self.copilot_status,
+            "copilot_status": self.trailmate_status,
             "network_tier": self.fast_brain.network_tier,
             "rtt_ms": self.fast_brain.last_rtt_ms,
             "quiet_remaining_min": self.gatekeeper.quiet_remaining_min,
@@ -936,7 +936,7 @@ class CopilotOrchestrator:
             tel_dict = self.gps.state.to_dict()
             if self._playback and not self._playback_allowed():
                 await self.interrupt_speaking()
-                self.copilot_status = "idle"
+                self.trailmate_status = "idle"
 
             # 1. 高密自适应 GPS 轨迹归档 (弯道1s / 巡航2.5s / 停车3min自动休眠)
             if parking.fresh:
@@ -1024,7 +1024,7 @@ class CopilotOrchestrator:
         self.asr_vad.clear_tts_playing_window()
         self._playback = None
         trunc_info = self.working_memory.interrupt_active_turn()
-        self.copilot_status = "listening"
+        self.trailmate_status = "listening"
         await self.broadcast({"type": "interrupt"})
         return trunc_info
 
@@ -1176,7 +1176,7 @@ class CopilotOrchestrator:
             return False
         if self._playback and (priority != "P0" or self._playback.priority == "P0"):
             return False
-        if priority != "P0" and (self.copilot_status in ("thinking", "speaking")
+        if priority != "P0" and (self.trailmate_status in ("thinking", "speaking")
                                  or (self._speak_task and not self._speak_task.done())):
             return False
         if not self.gatekeeper.can_emit_proactive(priority, kind=trigger_type):
@@ -1248,7 +1248,7 @@ class CopilotOrchestrator:
         moss_takeover: bool = False,
         send_subtitle: bool = True,
     ) -> None:
-        self.copilot_status = "speaking"
+        self.trailmate_status = "speaking"
         effective_style = voice_override if voice_override else self.tts.voice_preset
         # 提前向回声护盾登记本次 AI 即将外放的文本与音色声纹，即便未录主驾声纹也能 100% 拦截扬声器自回声自问自答
         self.asr_vad.register_tts_spoken_text(sentence)
@@ -1308,7 +1308,7 @@ class CopilotOrchestrator:
         tone: str = "",
     ) -> None:
         """单块前瞻实时流式音频推送：CosyVoice2 / 豆包流式首片到达即刻推给前端发声，无需等整句合成完！"""
-        self.copilot_status = "speaking"
+        self.trailmate_status = "speaking"
         effective_style = voice_override if voice_override else self.tts.voice_preset
         if self._playback and self._playback.turn == turn_uid:
             self._playback.planned.add(sentence_index)
@@ -1739,7 +1739,7 @@ class CopilotOrchestrator:
             await asyncio.sleep(1.4)
             if self.parking.sleeping or self.parking.state.visit or self._playback:
                 return report
-            if self._startup_check_announced or not self.clients or self.copilot_status != "idle":
+            if self._startup_check_announced or not self.clients or self.trailmate_status != "idle":
                 return report
         self._startup_check_announced = True
         report = build_preflight_report(self, port=self._active_http_port)
@@ -1778,7 +1778,7 @@ class CopilotOrchestrator:
                 wake_only=(self.asr_vad.wakeword.awake_window_sec <= 0),
             )
             await self.broadcast({"type": "wakeword_sync", "wakeword": self.asr_vad.wakeword.get_status()})
-        self.copilot_status = "idle"
+        self.trailmate_status = "idle"
         await self.broadcast({"type": "turn_complete", "turn_id": turn_uid})
 
     def _generation_finished(self, proactive: bool):
@@ -1809,7 +1809,7 @@ class CopilotOrchestrator:
                 await self.broadcast({"type": "proactive_notice", "trigger_type": proactive_kind,
                                       "priority": self._playback.priority})
             self.asr_vad.wakeword.mark_ai_turn_started(from_awake_dialogue=(not is_proactive))
-            self.copilot_status = "thinking"
+            self.trailmate_status = "thinking"
             await self.broadcast({"type": "status", "copilot_status": "thinking"})
             self._sync_blackboard()
 
@@ -1851,7 +1851,7 @@ class CopilotOrchestrator:
                 for idx, line in enumerate(lines):
                     await self._stream_sentence_to_hud(turn_uid, idx, line, "local_resume")
                 self._generation_finished(False)
-                self.copilot_status = "idle"
+                self.trailmate_status = "idle"
                 await self.broadcast({"type": "turn_complete", "turn_id": turn_uid})
                 return
 
@@ -1894,7 +1894,7 @@ class CopilotOrchestrator:
                 if not self.clients and not is_proactive:
                     self.working_memory.ack_sentence(turn_uid, s_idx, reply)
                 self._generation_finished(is_proactive)
-                self.copilot_status = "idle"
+                self.trailmate_status = "idle"
                 await self.broadcast({"type": "turn_complete", "turn_id": turn_uid})
                 return
 
@@ -2196,12 +2196,12 @@ class CopilotOrchestrator:
             elif active_capsule_id is not None:
                 await self.broadcast({"type": "memory_sync", "overview": self.build_memory_overview()})
 
-            self.copilot_status = "idle"
+            self.trailmate_status = "idle"
             await self.broadcast({"type": "turn_complete", "turn_id": turn_uid})
 
         except asyncio.CancelledError:
             self.asr_vad.wakeword.mark_ai_turn_finished(is_proactive=is_proactive)
-            self.copilot_status = "idle"
+            self.trailmate_status = "idle"
             raise
         except Exception as exc:
             # 失败时仅保留已经播放的句子。
@@ -2211,7 +2211,7 @@ class CopilotOrchestrator:
             else:
                 self.working_memory.finalize_active_turn()
             self.asr_vad.wakeword.mark_ai_turn_finished(is_proactive=is_proactive)
-            self.copilot_status = "idle"
+            self.trailmate_status = "idle"
             await self.broadcast({"type": "status", "copilot_status": "idle", "debug_note": str(exc)})
 
     def backfill_phone_gps(
@@ -2286,7 +2286,7 @@ class CopilotOrchestrator:
         }
 
 
-orchestrator = CopilotOrchestrator()
+orchestrator = TrailMateOrchestrator()
 power = CabinPower(orchestrator)
 
 
@@ -2331,7 +2331,7 @@ def _install_asyncio_exception_filter() -> None:
     loop.set_exception_handler(_filtered)
 
 
-app = FastAPI(title="TibetCopilot Agent 2.0 Edge Host", version="2.0.0", lifespan=lifespan)
+app = FastAPI(title="TrailMate Agent 2.0 Edge Host", version="2.0.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],

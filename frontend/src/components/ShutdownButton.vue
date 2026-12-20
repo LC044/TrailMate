@@ -23,7 +23,7 @@ async function shutdown() {
   try {
     const response = await fetch('/api/system/shutdown', {
       method: 'POST',
-      headers: { 'X-Copilot-Confirm': 'shutdown' },
+      headers: { 'X-TrailMate-Confirm': 'shutdown' },
       signal: controller.signal,
     })
     const data = await response.json()

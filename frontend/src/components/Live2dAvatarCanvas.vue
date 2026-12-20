@@ -192,7 +192,7 @@ export const AVATAR_PRESETS: AvatarPreset[] = [
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import * as PIXI from 'pixi.js'
 import { Live2DModel } from 'pixi-live2d-display-lipsyncpatch/cubism4'
-import type { MouthVowels } from '../composables/useCopilotWs'
+import type { MouthVowels } from '../composables/useTrailMateWs'
 
 ;(window as any).PIXI = PIXI
 Live2DModel.registerTicker(PIXI.Ticker)

@@ -1,5 +1,5 @@
 """
-TibetCopilot 离线语音识别 (SenseVoice) 专属热词与同音纠偏词库引擎 (ASRVocabularyLexicon)：
+TrailMate 离线语音识别 (SenseVoice) 专属热词与同音纠偏词库引擎 (ASRVocabularyLexicon)：
 - 针对 SenseVoice-Small CTC 解码不支持外部 FST 热词图的特性，提供三层零延迟本地后处理纠偏：
   1. 定向错词替换 (Explicit Replacements)：如 `小度 -> 小豆`、`崖口 -> 垭口`、`莫斯 -> MOSS`，按最长词优先匹配；
   2. 专属热词拼音纠偏 (Phonetic Hotwords)：用户仅需填写正确词（如 `折多山`、`南迦巴瓦`、`鲁朗石锅鸡`、`星瞳`），
@@ -143,7 +143,7 @@ class ASRVocabularyLexicon:
                 if not self.vocab_path.exists():
                     self.vocab_path.parent.mkdir(parents=True, exist_ok=True)
                     init_payload = {
-                        "_comment": "TibetCopilot 离线语音识别 (ASR) 专属热词与纠错词库（保存后毫秒级热生效）",
+                        "_comment": "TrailMate 离线语音识别 (ASR) 专属热词与纠错词库（保存后毫秒级热生效）",
                         "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
                         "auto_route_hotwords": True,
                         "hotwords": list(DEFAULT_ASR_HOTWORDS),
@@ -189,7 +189,7 @@ class ASRVocabularyLexicon:
         try:
             self.vocab_path.parent.mkdir(parents=True, exist_ok=True)
             payload = {
-                "_comment": "TibetCopilot 离线语音识别 (ASR) 专属热词与纠错词库（保存后毫秒级热生效）",
+                "_comment": "TrailMate 离线语音识别 (ASR) 专属热词与纠错词库（保存后毫秒级热生效）",
                 "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
                 "auto_route_hotwords": self.auto_route_hotwords,
                 "hotwords": self._custom_hotwords,

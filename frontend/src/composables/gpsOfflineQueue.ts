@@ -20,6 +20,7 @@ export interface QueuedGpsFix {
 export const GPS_QUEUE_MAX_POINTS = 50000
 const MEM_FALLBACK_MAX = 5000
 
+// 保留原 IndexedDB 库名，避免升级后遗漏尚未补传的轨迹。
 const DB_NAME = 'tibetcopilot_gps_queue'
 const STORE = 'fixes'
 const DB_VERSION = 1

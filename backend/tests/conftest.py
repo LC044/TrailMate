@@ -9,7 +9,7 @@ import pytest
 def pytest_configure(config):
     from app.config import Settings, settings
 
-    sandbox = TemporaryDirectory(prefix="tibet-mock-", ignore_cleanup_errors=True)
+    sandbox = TemporaryDirectory(prefix="trailmate-mock-", ignore_cleanup_errors=True)
     config.add_cleanup(sandbox.cleanup)
     root = Path(sandbox.name)
     trips = root / "trips"

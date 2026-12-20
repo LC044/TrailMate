@@ -231,9 +231,9 @@ interface PendingSentenceMeta {
   mossTakeover?: boolean
 }
 
-export function useCopilotWs() {
+export function useTrailMateWs() {
   const connected = ref(false)
-  const copilotStatus = ref<'idle' | 'listening' | 'thinking' | 'speaking'>('idle')
+  const trailMateStatus = ref<'idle' | 'listening' | 'thinking' | 'speaking'>('idle')
   const avatarEmotion = ref<'happy' | 'excited' | 'care' | 'warn' | 'thinking' | 'calm'>('happy')
   const networkTier = ref<'L1' | 'L2' | 'L3'>('L1')
   const rttMs = ref(65)
@@ -241,7 +241,7 @@ export function useCopilotWs() {
   const activeBrain = ref('ready')
   const activeTts = ref('ready')
   const avatarModelId = ref<string>(
-    (typeof localStorage !== 'undefined' && localStorage.getItem('tibet_copilot_live2d')) || 'hiyori',
+    (typeof localStorage !== 'undefined' && (localStorage.getItem('trailmate_live2d') ?? localStorage.getItem('tibet_copilot_live2d'))) || 'hiyori',
   )
   const personalityPreset = ref<PersonalityId>('lively_cute')
   const voicePreset = ref<'xiaoyi' | 'xiaoxiao' | 'xiaoni' | 'yunxi' | 'yunjian' | 'moss'>('xiaoyi')
@@ -1052,8 +1052,8 @@ export function useCopilotWs() {
     }
     isPlayingQueue = false
     scheduleAiSpeakingTailEnd(180)
-    if (copilotStatus.value === 'speaking') {
-      copilotStatus.value = 'idle'
+    if (trailMateStatus.value === 'speaking') {
+      trailMateStatus.value = 'idle'
     }
     mouthOpen.value = 0
     mouthVowels.aa = 0
@@ -1140,7 +1140,7 @@ export function useCopilotWs() {
       refreshRtcPlayoutLagEstimate()
     }
     markAiSpeakingActive()
-    copilotStatus.value = 'speaking'
+    trailMateStatus.value = 'speaking'
 
     while (audioQueue.length > 0 && session === queueSessionId) {
       const item = audioQueue.shift()!
@@ -1278,8 +1278,8 @@ export function useCopilotWs() {
     // 保留 680ms+管线余量 房间混响与声学飞行尾音保护窗，防止最后半个字在空气中的残响被 VAD 当作新提问上传
     scheduleAiSpeakingTailEnd(680 + tailWaitMs)
     mossTakeoverActive.value = false
-    if (copilotStatus.value === 'speaking') {
-      copilotStatus.value = 'idle'
+    if (trailMateStatus.value === 'speaking') {
+      trailMateStatus.value = 'idle'
     }
     if (turnCompletedId && turnCompletedId === activeTurnId) {
       flushSilentPendingSubtitles(turnCompletedId)
@@ -1357,7 +1357,7 @@ export function useCopilotWs() {
         break
       case 'telemetry_tick': {
         if (!isPlayingQueue) {
-          copilotStatus.value = msg.copilot_status || 'idle'
+          trailMateStatus.value = msg.copilot_status || 'idle'
         }
         networkTier.value = msg.network_tier || 'L1'
         rttMs.value = msg.rtt_ms ?? 65
@@ -1431,7 +1431,7 @@ export function useCopilotWs() {
         if (msg.avatar_id) {
           avatarModelId.value = msg.avatar_id
           try {
-            localStorage.setItem('tibet_copilot_live2d', msg.avatar_id)
+            localStorage.setItem('trailmate_live2d', msg.avatar_id)
           } catch {}
           notes.push(`形象➔${msg.avatar_label || msg.avatar_id}`)
         }
@@ -1477,12 +1477,12 @@ export function useCopilotWs() {
       }
       case 'interrupt': {
         stopAudioImmediately()
-        copilotStatus.value = 'listening'
+        trailMateStatus.value = 'listening'
         break
       }
       case 'status': {
         if (!isPlayingQueue) {
-          copilotStatus.value = msg.copilot_status || 'idle'
+          trailMateStatus.value = msg.copilot_status || 'idle'
         }
         if (msg.copilot_status === 'thinking') {
           avatarEmotion.value = 'thinking'
@@ -1571,7 +1571,7 @@ export function useCopilotWs() {
       case 'turn_complete': {
         turnCompletedId = msg.turn_id || activeTurnId
         if (!isPlayingQueue && audioQueue.length === 0) {
-          copilotStatus.value = 'idle'
+          trailMateStatus.value = 'idle'
           flushSilentPendingSubtitles(turnCompletedId)
         }
         break
@@ -1665,7 +1665,7 @@ export function useCopilotWs() {
 
   return {
     connected,
-    copilotStatus,
+    trailMateStatus,
     aiSpeakingOrTail,
     avatarEmotion,
     networkTier,

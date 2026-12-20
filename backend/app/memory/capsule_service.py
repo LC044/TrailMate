@@ -351,9 +351,9 @@ class CapsuleService:
                 media_by_cid.setdefault(m["capsule_id"], []).append(dict(m))
 
         lines = [
-            f"# 《行藏手账 · G318 个人时空碎碎念与影像场记》({self.trip_id})",
+            f"# 《TrailMate 手账 · G318 个人时空碎碎念与影像场记》({self.trip_id})",
             "",
-            "> 自动由 **TibetCopilot Agent 2.0** 生成。每条记录的时间戳与 WGS-84 坐标可直接作为 **DJI Action 5 Pro / DJI Flip** 素材场记索引。",
+            "> 自动由 **TrailMate Agent 2.0** 生成。每条记录的时间戳与 WGS-84 坐标可直接作为 **DJI Action 5 Pro / DJI Flip** 素材场记索引。",
             "",
         ]
 

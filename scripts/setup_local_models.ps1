@@ -1,5 +1,5 @@
 ﻿# ==============================================================================
-# TibetCopilot Agent 2.0 本地离线模型一键准备脚本
+# TrailMate Agent 2.0 本地离线模型一键准备脚本
 # 1. 拉取 Ollama 本地统一多模态大模型 (默认 qwen3.5:9b，轻薄迷你主机可设 $env:OLLAMA_MODEL="qwen3.5:4b")
 # 2. 安装 Python 后端与实车音视频/语音推理依赖
 # 3. 下载 sherpa-onnx 全套车规离线语音模型 (SenseVoice + Kokoro v1.0 + Silero/TEN-VAD + GTCRN 降噪 + 3D-Speaker 声纹)

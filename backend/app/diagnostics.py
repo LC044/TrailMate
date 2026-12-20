@@ -55,7 +55,7 @@ def detect_lan_ipv4() -> str:
             return ip
     if candidates:
         return candidates[0]
-    return "copilot.local"
+    return "trailmate.local"
 
 
 def build_preflight_report(orchestrator: Any, port: int = 8000) -> dict[str, Any]:

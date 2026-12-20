@@ -1,5 +1,5 @@
 """
-TibetCopilot 专有词与多音字 TTS 发音词库引擎 (PronunciationLexicon)：
+TrailMate 专有词与多音字 TTS 发音词库引擎 (PronunciationLexicon)：
 - 实现「屏幕显示字幕 / 记忆手账标准汉字」与「送入 TTS 声学模型的注音文本」彻底解耦；
 - 统一作用于所有语音合成后端（本机 RTX 4090 CosyVoice2-0.5B、本地 Kokoro v1.0、火山豆包 BigTTS、Edge-TTS）；
 - 自动在 `data/tts_pronunciation_lexicon.json` 持久化可编辑 JSON 词典，基于文件 `mtime` 毫秒级热加载（用户直接编辑保存 JSON 或通过 API 增删词条即刻生效，零重启）；
@@ -157,7 +157,7 @@ class TTSPronunciationLexicon:
                 if not self.lexicon_path.exists():
                     self.lexicon_path.parent.mkdir(parents=True, exist_ok=True)
                     initial_payload = {
-                        "_comment": "TibetCopilot TTS 专有词与多音字发音词库（修改保存后无需重启立即热生效；仅影响语音读音，不改变屏幕字幕文字）",
+                        "_comment": "TrailMate TTS 专有词与多音字发音词库（修改保存后无需重启立即热生效；仅影响语音读音，不改变屏幕字幕文字）",
                         "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
                         "custom_entries": {
                             "550W": "五五零W",
@@ -241,7 +241,7 @@ class TTSPronunciationLexicon:
         try:
             self.lexicon_path.parent.mkdir(parents=True, exist_ok=True)
             payload = {
-                "_comment": "TibetCopilot TTS 专有词与多音字发音词库（修改保存后无需重启立即热生效；仅影响语音读音，不改变屏幕字幕文字）",
+                "_comment": "TrailMate TTS 专有词与多音字发音词库（修改保存后无需重启立即热生效；仅影响语音读音，不改变屏幕字幕文字）",
                 "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
                 "custom_entries": self._custom_entries,
             }

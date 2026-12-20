@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# TibetCopilot V4 Linux / Docker 离线语音模型一键拉取脚本
+# TrailMate V4 Linux / Docker 离线语音模型一键拉取脚本
 # 下载 sherpa-onnx 全套车规离线语音模型至 /app/data/models (或项目 ./data/models):
 # - SenseVoice-Small 多语种离线极速 ASR
 # - Kokoro v1.0 中英多音色离线拟真神经 TTS
@@ -14,7 +14,7 @@ ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 MODELS_DIR="${MODELS_DIR:-${ROOT_DIR}/data/models}"
 mkdir -p "${MODELS_DIR}"
 
-echo "=== [TibetCopilot] 准备离线语音模型目录: ${MODELS_DIR} ==="
+echo "=== [TrailMate] 准备离线语音模型目录: ${MODELS_DIR} ==="
 
 # 1. SenseVoice-Small 多语种离线 ASR
 ASR_TARGET="${MODELS_DIR}/sherpa-onnx-sense-voice-zh-en-ja-ko-yue"
@@ -73,4 +73,4 @@ download_onnx "gtcrn_simple.onnx" \
 download_onnx "3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx" \
     "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx"
 
-echo "=== [TibetCopilot] 全部离线语音模型准备完毕 ==="
+echo "=== [TrailMate] 全部离线语音模型准备完毕 ==="

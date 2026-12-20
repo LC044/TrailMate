@@ -1,5 +1,5 @@
 """
-TibetCopilot Agent 2.0 核心架构全量验收测试套件：
+TrailMate Agent 2.0 核心架构全量验收测试套件：
 严格覆盖 docs/agent_architecture_v2.md 第九节全部桌面仿真与真模型验收标准：
 1. 跨天记忆连续性 (L1 胶囊 + L2 每日编年史 + L3 专属共同梗提取与跨天唤醒微标)
 2. t=0ms 开口瞬间锁帧 (OnsetLatch) + 多视角语义路由 + 原味碎碎念保护 + 35s 跨轮合并 + 大疆场记 Markdown 手账导出
