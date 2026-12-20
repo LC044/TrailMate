@@ -1659,11 +1659,125 @@ onUnmounted(() => {
 }
 
 @media (max-width: 680px) {
+  .dashboard-screen {
+    padding: 10px 10px calc(16px + env(safe-area-inset-bottom));
+    gap: 10px;
+  }
+  .dash-topbar {
+    padding: 10px 12px;
+    gap: 8px;
+  }
+  .dash-left {
+    gap: 8px;
+    width: 100%;
+  }
+  .trip-heading h1 {
+    font-size: 15px;
+  }
+  .dash-filters {
+    width: 100%;
+    gap: 6px;
+  }
+  .dash-filters .dash-select {
+    width: 100%;
+  }
+  .dash-select {
+    padding: 7px 9px;
+    font-size: 13px;
+  }
+  .day-chip {
+    padding: 6px 10px;
+    font-size: 12px;
+  }
+  .dash-action-btn {
+    padding: 7px 10px;
+    font-size: 12px;
+  }
   .kpi-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .kpi-card {
+    padding: 10px 11px;
+  }
+  .kpi-value {
+    font-size: 21px;
+  }
+  .dash-panel {
+    padding: 10px 10px;
+    border-radius: 14px;
+  }
+  .dash-panel.full-h {
+    min-height: 0;
+  }
+  .dash-event-list {
+    max-height: none;
+  }
+  .search-input {
+    min-width: 0;
+    width: 100%;
+    font-size: 16px;
+    padding: 8px 10px;
+  }
+  .dp-head .day-chips {
+    width: 100%;
+  }
+  .dp-head .day-chips .search-input {
+    flex: 1 1 140px;
+    width: auto;
   }
   .filmstrip-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    max-height: none;
+  }
+  .film-img {
+    height: 104px;
+  }
+  .dash-cat-row {
+    grid-template-columns: 74px 1fr 96px;
+    gap: 6px;
+    font-size: 11px;
+  }
+  .dash-studio-box {
+    padding: 10px;
+  }
+  .dash-video-player {
+    max-height: 200px;
+  }
+  .insp-top {
+    flex-wrap: wrap;
+  }
+  .insp-photo {
+    max-height: 230px;
+  }
+  .de-row {
+    padding: 8px 8px;
+  }
+  .de-thumb {
+    width: 64px;
+    height: 42px;
+  }
+  .de-top {
+    gap: 4px 6px;
+  }
+  .dash-lightbox {
+    padding: 12px;
+  }
+  .dlb-box {
+    padding: 10px;
+  }
+  .dlb-bar {
+    gap: 8px;
+    font-size: 12px;
+  }
+  .dlb-bar span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .dlb-img {
+    max-height: 70dvh;
   }
 }
 </style>

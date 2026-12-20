@@ -642,7 +642,7 @@ function runQuickPrompt(text: string, withPhoto = false, slots?: string[]) {
 </script>
 
 <template>
-  <section class="avatar-pane" :class="{ 'moss-theme': isMossVisualOrVoice }">
+  <section class="avatar-pane" :class="{ 'moss-theme': isMossVisualOrVoice, 'drawer-open': activePopover === 'studio' }">
     <!-- 极简一行顶栏：左侧角色名与短状态胶囊，右侧唯一『角色·声音』入口 -->
     <header class="avatar-header">
       <div class="persona-info">
@@ -2144,5 +2144,52 @@ function runQuickPrompt(text: string, withPhoto = false, slots?: string[]) {
   height: 44px;
   cursor: pointer;
   white-space: nowrap;
+}
+
+/* ==================== 手机竖屏适配 ==================== */
+@media (max-width: 860px) {
+  .avatar-pane {
+    height: auto;
+    min-height: clamp(420px, 56dvh, 520px);
+    width: 100%;
+    overflow: visible;
+    padding: 10px 12px;
+    gap: 8px;
+  }
+  .avatar-pane.drawer-open {
+    min-height: min(88dvh, 760px);
+  }
+  .avatar-header {
+    min-height: 44px;
+  }
+  .character-stage {
+    flex: 1 1 auto;
+    min-height: 260px;
+  }
+  .studio-drawer {
+    inset: 0;
+  }
+  .dock-bar {
+    position: sticky;
+    bottom: 0;
+    z-index: 6;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .keyboard-bar {
+    flex-wrap: wrap;
+  }
+  .chat-input {
+    height: 44px;
+    font-size: 16px;
+  }
+  .wake-input-row {
+    flex-wrap: wrap;
+  }
+  .wake-input-row .wake-input {
+    flex: 1 1 120px;
+  }
+  .wake-input {
+    font-size: 16px;
+  }
 }
 </style>

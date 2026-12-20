@@ -659,4 +659,104 @@ const compactDaylight = computed(() => {
   align-items: center;
   gap: 5px;
 }
+
+/* ==================== 手机竖屏适配 ==================== */
+@media (max-width: 620px) {
+  .roadbook-card {
+    padding: 12px 14px;
+    flex: none;
+    min-height: 0;
+    gap: 10px;
+    border-radius: 16px;
+  }
+  .rb-header {
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .rb-title-group {
+    flex: 1 1 100%;
+  }
+  .rb-env-pills {
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  .env-pill {
+    font-size: 11.5px;
+    padding: 2px 8px;
+  }
+  .urgent-banner {
+    font-size: 12.5px;
+    padding: 7px 10px;
+  }
+  .highway-sign {
+    padding: 13px 14px;
+    gap: 10px;
+  }
+  .hs-name {
+    font-size: 22px;
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    line-height: 1.22;
+  }
+  .hs-meta {
+    gap: 7px;
+    flex-wrap: wrap;
+  }
+  .hs-alt {
+    font-size: 13px;
+  }
+  .hs-dist {
+    font-size: 38px;
+    letter-spacing: -1px;
+  }
+  .hs-dist small {
+    font-size: 14px;
+    margin-left: 2px;
+  }
+  .waypoint-rail {
+    padding: 8px 10px;
+    border-radius: 10px;
+  }
+  .wp-step {
+    padding-right: 6px;
+    gap: 4px;
+  }
+  .wp-title {
+    font-size: 12.5px;
+  }
+  .wp-sub {
+    font-size: 10.5px;
+  }
+  .quick-strip {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .qs-pills {
+    gap: 6px;
+  }
+  .qs-chip {
+    font-size: 12px;
+    padding: 3px 9px;
+  }
+  .detail-toggle {
+    padding: 5px 11px;
+  }
+  .cruise-banner {
+    padding: 13px 14px;
+    gap: 12px;
+  }
+  .cb-icon {
+    width: 42px;
+    height: 42px;
+  }
+  .cb-text strong {
+    font-size: 17px;
+  }
+  .cb-text span {
+    font-size: 12px;
+  }
+}
 </style>

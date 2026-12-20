@@ -308,13 +308,21 @@ class CosyVoice2Runtime:
         self.sample_rate = int(getattr(self.engine, "sample_rate", 24000))
         self._moss_reverb_ir = self._build_moss_550w_reverb_ir(self.sample_rate)
         self._register_builtin_and_custom_voices()
-        self.flow_graph = False
+        self.flow_graphs = {}
+        self.priority_stream = False
         if self.decode_mode == "cuda_graph" and os.getenv("COSY_FLOW_GRAPH", "1") != "0":
             try:
                 from cosy_decode import accelerate_stream_start
 
-                self.flow_graph = accelerate_stream_start(self.engine.model.flow.decoder, self._warmup)
-                print(f"[CosyVoice2] Streaming flow graph: {self.flow_graph}")
+                self.flow_graphs = accelerate_stream_start(self.engine.model.flow.decoder, self._warmup)
+                print(f"[CosyVoice2] Streaming flow graphs: {len(self.flow_graphs)}")
+                self.priority_stream = (
+                    len(self.flow_graphs) == 2 and os.getenv("COSY_PRIORITY_STREAM", "1") != "0"
+                    and type(self.engine.model).__name__ == "CosyVoice2Model"
+                    and not self.engine.model.silent_tokens
+                )
+                if self.priority_stream:
+                    list(self.iter_wav_chunks_tagged("咱们出发吧，今天沿着河谷往前走。"))
             except Exception as exc:
                 print(f"[CosyVoice2] Using native flow: {exc!r}")
         else:
@@ -445,7 +453,8 @@ class CosyVoice2Runtime:
 
     def _warmup(self) -> None:
         try:
-            list(self.iter_wav_chunks_tagged("你好呀，咱们出发吧！", preset="xiaoyi"))
+            text = "康定到新都桥的路上，河谷和雪山在阳光下格外漂亮。" if self.fp16 else "你好呀，咱们出发吧！"
+            list(self.iter_wav_chunks_tagged(text, preset="xiaoyi"))
             if "moss" in self.registered_presets:
                 _ = self.synthesize_wav("系统就绪。", preset="moss")
         except Exception as exc:
@@ -612,7 +621,17 @@ class CosyVoice2Runtime:
         if not clean or self.engine is None:
             return
         if preset != "moss" and self.device == "cuda":
-            yield from self._stream_native(clean, preset)
+            # Long inputs can exceed the speech decoder graph's 2048-token
+            # budget. Split only at natural boundaries, keeping one HUD ACK.
+            clauses = [clean]
+            if self.priority_stream and len(clean) > 72:
+                clauses = self._split_natural_clauses(clean, min_chars=32, target_max=60, first_min_chars=24)
+            for idx, clause in enumerate(clauses):
+                complete = False
+                for pcm, complete in self._stream_native(clause, preset):
+                    yield pcm, complete and idx == len(clauses) - 1
+                if not complete:
+                    return
             return
         if preset == "moss":
             clauses = self._split_natural_clauses(clean, min_chars=8, target_max=18, first_min_chars=5)
@@ -639,10 +658,11 @@ class CosyVoice2Runtime:
         # model lock and torch.inference_mode on one worker through teardown.
         spec = self.registered_presets.get(preset) or self.registered_presets["xiaoyi"]
         events: SimpleQueue = SimpleQueue()
+        cancelled = threading.Event()
 
         def produce() -> None:
             try:
-                self._synthesize_single_f32(clean, spec, preset, 1.0, events.put)
+                self._synthesize_single_f32(clean, spec, preset, 1.0, events.put, cancelled)
             except Exception as exc:
                 events.put(exc)
             finally:
@@ -673,6 +693,7 @@ class CosyVoice2Runtime:
                     pending = pending[-keep:]
                     first = False
         finally:
+            cancelled.set()
             job.cancel()  # Skip queued requests after a disconnect.
 
     def _synthesize_single_f32(
@@ -682,6 +703,7 @@ class CosyVoice2Runtime:
         preset: str,
         spd: float,
         emit: Callable[[np.ndarray], None] | None = None,
+        cancelled: threading.Event | None = None,
     ) -> np.ndarray | None:
         chunks: list[np.ndarray] = []
         with self._lock, torch.inference_mode():
@@ -698,6 +720,24 @@ class CosyVoice2Runtime:
             try:
                 mode = spec["mode"]
                 cache_id = spec["spk_cache_id"]
+                if (emit is not None and self.priority_stream and len(self.flow_graphs) == 2
+                        and cache_id and mode == "zero_shot"):
+                    emitted = False
+                    try:
+                        from cosy_decode import stream_cached_voice
+
+                        for out in stream_cached_voice(self.engine, clean, cache_id, cancelled):
+                            arr = out["tts_speech"].numpy().reshape(-1)
+                            if arr.size:
+                                emitted = True
+                                emit(arr)
+                        return None
+                    except Exception as exc:
+                        self.priority_stream = False
+                        print(f"[CosyVoice2] Priority stream disabled: {exc!r}")
+                        # Only retry before the first sample, never repeat speech.
+                        if emitted:
+                            raise
                 if mode == "instruct2" and spec["instruct"]:
                     if cache_id:
                         gen = self.engine.inference_zero_shot(
@@ -856,7 +896,9 @@ def get_health() -> dict[str, Any]:
         "fp16": runtime_holder.fp16,
         "jit": runtime_holder.load_jit,
         "decode_mode": runtime_holder.decode_mode,
-        "flow_graph": runtime_holder.flow_graph,
+        "flow_graph": bool(runtime_holder.flow_graphs),
+        "flow_graph_count": len(runtime_holder.flow_graphs),
+        "priority_stream": runtime_holder.priority_stream and len(runtime_holder.flow_graphs) == 2,
         "sample_rate": runtime_holder.sample_rate,
         "vram_allocated_mb": vram_mb,
         "presets": list(runtime_holder.registered_presets.keys()),

@@ -5059,29 +5059,109 @@ onUnmounted(() => {
   .settings-sidebar {
     border-right: none;
     border-bottom: 1px solid rgba(148, 163, 184, 0.14);
-    padding: 12px;
-    gap: 8px;
+    padding: 10px 12px 8px;
+    gap: 7px;
     min-height: 0;
     overflow: visible;
   }
   .sidebar-brand {
-    padding-bottom: 8px;
+    padding: 0 2px 8px;
   }
   .sidebar-nav {
     flex-direction: row;
     flex: 0 0 auto;
+    gap: 6px;
     overflow-x: auto;
     overflow-y: hidden;
     padding-right: 0;
     padding-bottom: 2px;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .sidebar-nav::-webkit-scrollbar {
+    display: none;
   }
   .nav-item {
     flex: 0 0 auto;
-    padding: 8px 12px;
+    width: auto;
+    align-items: center;
+    padding: 7px 10px;
+    gap: 6px;
+    border-radius: 10px;
+    border-color: rgba(148, 163, 184, 0.16);
+    background: rgba(15, 23, 42, 0.6);
+  }
+  .nav-icon {
+    margin-top: 0;
+  }
+  .nav-row {
+    gap: 5px;
+  }
+  .nav-title {
+    font-size: 13px;
+    white-space: nowrap;
   }
   .nav-sub,
   .sidebar-footer {
     display: none;
+  }
+  .main-header {
+    padding: 11px 12px;
+    gap: 8px;
+  }
+  .mh-left {
+    gap: 8px;
+  }
+  .mh-left h2 {
+    font-size: 16px;
+  }
+  .mh-actions {
+    gap: 6px;
+  }
+  .main-scroll {
+    padding: 12px 12px 20px;
+    gap: 12px;
+  }
+  .toast-banner {
+    margin: 10px 12px 0;
+  }
+  .cfg-card {
+    padding: 13px 12px;
+    gap: 11px;
+  }
+  .cfg-card-head {
+    flex-wrap: wrap;
+    gap: 6px 10px;
+  }
+  .cfg-card-head .pill-tag,
+  .chip-list .pill-tag {
+    flex-shrink: 0;
+  }
+  .pill-tag {
+    white-space: nowrap;
+  }
+  .field-head-row {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .inline-actions {
+    flex-wrap: wrap;
+  }
+  .form-field input,
+  .form-field select,
+  .form-field textarea,
+  .compact-input {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+  }
+  .form-field select {
+    font-size: 16px;
+    height: 42px;
+  }
+  .form-field input,
+  .form-field textarea {
+    font-size: 16px;
   }
   .form-grid.two,
   .form-grid.three,
@@ -5095,6 +5175,98 @@ onUnmounted(() => {
   .setting-row {
     flex-direction: column;
     align-items: flex-start;
+    gap: 10px;
+  }
+  .setting-row .segmented-bar {
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+  .slot-bar {
+    align-items: flex-start;
+    gap: 8px;
+  }
+  .slot-controls {
+    flex-wrap: wrap;
+    width: 100%;
+  }
+  .compact-input {
+    margin-left: 0;
+  }
+  .conn-meta-line code {
+    word-break: break-all;
+  }
+  .vocab-input-bar {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .vocab-input-bar .vocab-flex-input {
+    flex: 1 1 100%;
+  }
+  .vocab-flex-input {
+    font-size: 16px;
+    height: 42px;
+  }
+  .pair-input-bar {
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    gap: 6px;
+  }
+  .pair-input-bar input {
+    font-size: 16px;
+    height: 42px;
+  }
+  .pair-input-bar .btn-primary,
+  .pair-input-bar .btn-accent,
+  .pair-input-bar > button {
+    grid-column: 1 / -1;
+    height: 40px;
+  }
+  .stat-tile {
+    padding: 12px 14px;
+  }
+  .url-copy-box {
+    flex-wrap: wrap;
+  }
+  .url-copy-box code {
+    flex: 1 1 100%;
+  }
+}
+
+@media (max-width: 560px) {
+  .mh-sub {
+    display: none;
+  }
+  .field-head-row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+  }
+  .segmented-bar {
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+  .slot-meta {
+    gap: 8px;
+  }
+  .slot-heading {
+    font-size: 13.5px;
+  }
+  .conn-item {
+    padding: 11px 11px;
+  }
+  .companion-actions {
+    gap: 8px;
+  }
+  .pf-item-head {
+    flex-wrap: wrap;
+  }
+  .config-search-row,
+  .inline-local-row {
+    align-items: stretch;
+  }
+  .btn-primary,
+  .btn-accent,
+  .btn-secondary {
+    height: 38px;
   }
 }
 

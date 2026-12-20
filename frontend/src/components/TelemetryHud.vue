@@ -76,7 +76,7 @@ const formattedDriving = computed(() => {
   <div class="telemetry-card tabular-nums">
     <div class="hud-gauges">
       <!-- 1. 车速：第一视觉巨字 -->
-      <div class="gauge-col">
+      <div class="gauge-col speed-col">
         <span class="g-label">实时车速</span>
         <div class="g-big">
           {{ Math.round(speedKmh) }}<span class="g-unit">km/h</span>
@@ -327,5 +327,71 @@ const formattedDriving = computed(() => {
   height: 44px;
   pointer-events: none;
   z-index: 0;
+}
+
+/* ==================== 手机竖屏适配 ==================== */
+@media (max-width: 620px) {
+  .telemetry-card {
+    padding: 13px 15px 15px;
+    flex: none;
+    min-height: 0;
+    border-radius: 16px;
+  }
+  .hud-gauges {
+    grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
+    align-items: start;
+    gap: 8px 12px;
+  }
+  .g-divider {
+    display: none;
+  }
+  .g-label {
+    font-size: 12px;
+    letter-spacing: 0.2px;
+  }
+  .g-label-row {
+    gap: 5px;
+  }
+  .g-big {
+    font-size: clamp(30px, 9.6vw, 42px);
+    letter-spacing: -1px;
+  }
+  .g-unit {
+    font-size: 13px;
+    margin-left: 3px;
+  }
+  .g-mid {
+    font-size: clamp(24px, 7.4vw, 32px);
+    letter-spacing: -0.5px;
+  }
+  .g-unit-sm {
+    font-size: 13px;
+    margin-left: 3px;
+  }
+  .dest-col {
+    grid-column: 1 / -1;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 3px 10px;
+    text-align: left;
+    padding-top: 8px;
+    border-top: 1px solid var(--border-subtle);
+  }
+  .dest-col .g-label-row {
+    width: 100%;
+    justify-content: flex-start;
+  }
+  .range-tag {
+    margin-top: 0;
+  }
+  .hypoxia-tag,
+  .drive-tag,
+  .range-tag {
+    font-size: 11px;
+  }
+  .alt-chart-bg {
+    height: 34px;
+  }
 }
 </style>

@@ -525,18 +525,32 @@ async function toggleQuiet() {
   .cockpit-grid {
     display: flex;
     flex-direction: column;
+    align-items: stretch;
     overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior-y: contain;
     -webkit-overflow-scrolling: touch;
   }
   .cockpit-grid > :first-child {
-    min-height: 62dvh;
-    flex-shrink: 0;
+    flex: 0 0 auto;
+    height: auto;
+    min-height: 0;
+    width: 100%;
     border-right: none;
     border-bottom: 1px solid var(--border-subtle);
   }
   .hud-pane {
+    flex: 0 0 auto;
     height: auto;
+    min-height: 0;
     overflow-y: visible;
+    padding: 12px 14px calc(18px + env(safe-area-inset-bottom));
+    gap: 10px;
+  }
+  .cards-stack {
+    flex: 0 0 auto;
+    min-height: 0;
+    gap: 10px;
   }
 }
 

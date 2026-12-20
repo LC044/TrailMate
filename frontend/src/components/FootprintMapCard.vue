@@ -1689,4 +1689,87 @@ const formattedScale = computed(() => {
   height: 62px;
   display: block;
 }
+
+/* ==================== 手机竖屏适配 ==================== */
+@media (max-width: 560px) {
+  .footprint-card {
+    padding: 9px 9px;
+    gap: 7px;
+  }
+  .fp-toolbar {
+    gap: 5px;
+  }
+  .fp-group {
+    gap: 4px;
+  }
+  .fp-pill {
+    padding: 4px 8px;
+    font-size: 11.5px;
+    gap: 4px;
+  }
+  .fp-icon-btn {
+    padding: 3px 7px;
+    font-size: 11.5px;
+  }
+  .fp-legend {
+    top: 6px;
+    left: 6px;
+    max-width: calc(100% - 12px);
+    flex-wrap: wrap;
+    gap: 2px 4px;
+    padding: 3px 8px;
+    font-size: 9.5px;
+    border-radius: 10px;
+    line-height: 1.4;
+  }
+  .lg-dot {
+    width: 6px;
+    height: 6px;
+    margin-left: 2px;
+  }
+  .node-hover-pill {
+    top: 40px;
+    right: 6px;
+    font-size: 10px;
+    max-width: calc(100% - 12px);
+  }
+  .fp-route-badge {
+    left: 6px;
+    bottom: 6px;
+    max-width: calc(100% - 70px);
+    padding: 2px 7px;
+    font-size: 10px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .fp-scale {
+    right: 6px;
+    bottom: 6px;
+    padding: 2px 7px;
+    font-size: 10px;
+    gap: 4px;
+  }
+  .fp-scale .scale-bar,
+  .fp-scale > span:not(.lod-tag) {
+    display: none;
+  }
+  .pin-popover {
+    top: 34px;
+    left: 6px;
+    right: 6px;
+    width: auto;
+    max-height: 70%;
+    overflow-y: auto;
+  }
+  .prof-header {
+    gap: 4px 8px;
+  }
+  .profile-strip {
+    padding: 5px 8px;
+  }
+  .prof-svg {
+    height: 54px;
+  }
+}
 </style>

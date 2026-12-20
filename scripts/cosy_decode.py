@@ -1,28 +1,35 @@
 """Single-request CUDA graphs for CosyVoice2 speech decoding and streaming flow."""
 
+from uuid import uuid4
+
 import torch
 
 
 @torch.inference_mode()
 def accelerate_stream_start(decoder, warmup):
-    """Replay the first streaming flow estimator shape. Synthesis holds the model lock."""
+    """Capture up to two streaming shapes. Synthesis holds the model lock."""
     from cosyvoice.flow import decoder as flow_module
     from cosyvoice.utils.mask import subsequent_chunk_mask
 
+    upstream_mask = flow_module.add_optional_chunk_mask
+
     def static_mask(x, mask, dynamic, dynamic_left, decoding, chunk, left):
-        # Avoid the upstream .item() device synchronization during capture.
+        # Keep the all-masked-row correction on the GPU, including the variable
+        # final block. Calling .item() per layer stalls concurrent LLM decoding.
         if dynamic or dynamic_left or decoding or left != -1:
-            raise ValueError("Unsupported streaming attention mask")
+            return upstream_mask(x, mask, dynamic, dynamic_left, decoding, chunk, left)
         if chunk > 0:
             mask = mask & subsequent_chunk_mask(x.size(1), chunk, left, x.device)
         return mask | ~mask.any(dim=-1, keepdim=True)
 
     native = decoder.forward_estimator
-    inputs = []
+    samples = {}
 
     def observe(*args):
-        if not inputs and len(args) == 7 and args[-1] is True:
-            inputs.extend(x.clone() for x in args[:-1])
+        if len(samples) < 2 and len(args) == 7 and args[-1] is True:
+            shape = tuple(args[0].shape)
+            if shape not in samples:
+                samples[shape] = [x.clone() for x in args[:-1]]
         return native(*args)
 
     decoder.forward_estimator = observe
@@ -30,42 +37,115 @@ def accelerate_stream_start(decoder, warmup):
         warmup()
     finally:
         decoder.forward_estimator = native
-    if not inputs:
-        return False
 
-    # Capture only after the speech decoder thread has finished. Never record
-    # concurrent CUDA work or reuse pointers owned by a previous utterance.
-    torch.cuda.synchronize()
-    stream = torch.cuda.Stream()
-    with torch.cuda.stream(stream), torch.cuda.amp.autocast(cache_enabled=False):
-        expected = native(*inputs, True)
-        graph = torch.cuda.CUDAGraph()
-        # The service has not started accepting requests yet. Restore the
-        # upstream mask before any variable-length or non-streaming call.
-        original_mask = flow_module.add_optional_chunk_mask
+    def native_flow(*args):
+        # Only the serialized synthesis worker enters the flow estimator.
         flow_module.add_optional_chunk_mask = static_mask
         try:
-            native(*inputs, True)
-            with torch.cuda.graph(graph, stream=stream):
-                output = native(*inputs, True)
+            return native(*args)
         finally:
-            flow_module.add_optional_chunk_mask = original_mask
-        graph.replay()
-        torch.testing.assert_close(output, expected, atol=0.01, rtol=0.001)
-    stream.synchronize()
+            flow_module.add_optional_chunk_mask = upstream_mask
+
+    def capture(inputs):
+        # Capture only after the speech decoder thread has finished. Never record
+        # concurrent CUDA work or reuse pointers owned by a previous utterance.
+        torch.cuda.synchronize()
+        stream = torch.cuda.Stream()
+        with torch.cuda.stream(stream), torch.cuda.amp.autocast(cache_enabled=False):
+            expected = native(*inputs, True)
+            graph = torch.cuda.CUDAGraph()
+            native_flow(*inputs, True)
+            with torch.cuda.graph(graph, stream=stream):
+                output = native_flow(*inputs, True)
+            graph.replay()
+            torch.testing.assert_close(output, expected, atol=0.01, rtol=0.001)
+        stream.synchronize()
+        return inputs, graph, output
+
+    graphs = {}
+    for shape, inputs in samples.items():
+        try:
+            graphs[shape] = capture(inputs)
+        except (RuntimeError, ValueError, AssertionError) as exc:
+            print(f"[CosyVoice2] Native flow for {shape}: {exc!r}")
 
     def estimate(*args):
-        if (len(args) != 7 or args[-1] is not True or
-                any(x.shape != y.shape or x.dtype != y.dtype or x.device != y.device
-                    for x, y in zip(inputs, args))):
+        if len(args) != 7 or not graphs:
             return native(*args)
-        for dst, src in zip(inputs, args):
-            dst.copy_(src)
-        graph.replay()
-        return output.clone()
+        shape = tuple(args[0].shape)
+        if args[-1] is not True or shape not in graphs:
+            return native_flow(*args)
+        inputs, graph, output = graphs[shape]
+        if any(x.shape != y.shape or x.dtype != y.dtype or x.device != y.device
+               for x, y in zip(inputs, args)):
+            return native(*args)
+        try:
+            for dst, src in zip(inputs, args):
+                dst.copy_(src)
+            graph.replay()
+            return output.clone()
+        except RuntimeError as exc:
+            graphs.pop(shape, None)
+            print(f"[CosyVoice2] Flow replay disabled for {shape}: {exc!r}")
+            return native(*args)
 
-    decoder.forward_estimator = estimate
-    return True
+    if graphs:
+        decoder.forward_estimator = estimate
+    return graphs
+
+
+def stream_cached_voice(engine, text, speaker_id, cancelled=None):
+    """Convert each complete CosyVoice2 block immediately, without polling."""
+    model = engine.model
+    data = engine.frontend.frontend_zero_shot(text, "", "", engine.sample_rate, speaker_id)
+    prompt = data["flow_prompt_speech_token"]
+    hop = model.token_hop_len
+    # Keep the trained chunk boundaries, including the speaker prompt padding.
+    boundary = hop + (-prompt.shape[1]) % hop
+    lookahead = model.flow.pre_lookahead_len
+    session = uuid4().hex
+    offset = 0
+    tokens = []
+
+    def render(final):
+        audio = model.token2wav(
+            token=torch.tensor([tokens], dtype=torch.long, device=model.device),
+            prompt_token=prompt, prompt_feat=data["prompt_speech_feat"],
+            embedding=data["flow_embedding"], token_offset=offset, uuid=session,
+            stream=not final, finalize=final,
+        )
+        return {"tts_speech": audio.cpu()}
+
+    def generate():
+        with torch.cuda.amp.autocast(enabled=model.fp16):
+            yield from model.llm.inference(
+                text=data["text"], text_len=data["text_len"].clone(),
+                prompt_text=data["prompt_text"], prompt_text_len=data["prompt_text_len"],
+                prompt_speech_token=data["llm_prompt_speech_token"],
+                prompt_speech_token_len=data["llm_prompt_speech_token_len"],
+                embedding=data["llm_embedding"], uuid=session,
+            )
+
+    model.hift_cache_dict[session] = None
+    speech = generate()
+    try:
+        for token in speech:
+            if cancelled is not None and cancelled.is_set():
+                return
+            tokens.append(token)
+            if len(tokens) == boundary + lookahead:
+                # Match the native vocoder precision outside the language model.
+                with torch.cuda.amp.autocast(enabled=False):
+                    block = render(False)
+                yield block
+                offset = boundary
+                hop = min(model.token_max_hop_len, hop * model.stream_scale_factor)
+                boundary += hop
+        if cancelled is None or not cancelled.is_set():
+            yield render(True)
+    finally:
+        speech.close()
+        model.hift_cache_dict.pop(session, None)
 
 
 @torch.inference_mode()

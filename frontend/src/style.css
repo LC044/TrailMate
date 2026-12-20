@@ -31,6 +31,17 @@ body,
   color: var(--text-primary);
   font-family: "HarmonyOS Sans SC", "MiSans", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
   overflow: hidden;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  overscroll-behavior: none;
+}
+
+button,
+select,
+input,
+textarea {
+  touch-action: manipulation;
+  font-family: inherit;
 }
 
 /* 极简暗色滚动条：不刺眼且清晰可滚 */

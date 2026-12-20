@@ -1138,6 +1138,42 @@ function formatHHMM(ts: string): string {
     left: 10px;
     width: auto;
     max-height: calc(100dvh - 72px);
+    border-radius: 16px;
+  }
+  .jp-head {
+    padding: 11px 12px 10px;
+  }
+  .jp-actions {
+    padding: 9px 12px;
+  }
+  .jp-tabs {
+    padding: 9px 12px 0;
+    -webkit-overflow-scrolling: touch;
+  }
+  .jp-body {
+    padding: 10px 12px 14px;
+  }
+  .jp-close {
+    width: 40px;
+    height: 40px;
+  }
+  .mini-op {
+    padding: 5px 9px;
+    font-size: 12px;
+  }
+  .sub-tab {
+    padding: 7px 11px;
+  }
+  .jp-btn {
+    height: 38px;
+  }
+  .dark-mini-input {
+    font-size: 16px;
+    padding: 8px 10px;
+  }
+  .dark-mini-input.flex1 {
+    min-width: 120px;
+    flex: 1 1 160px;
   }
 }
 </style>
