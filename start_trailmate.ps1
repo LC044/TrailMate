@@ -1,10 +1,34 @@
 ﻿# ==============================================================================
 # TrailMate V4 一键启动脚本 (通用自驾 AI 具身数字人旅伴 · 车载主机自启 / 桌面一键体验)
 # 启动后浏览器访问 http://127.0.0.1:8000 (副驾平板无线直连访问 https://<主机局域网IP>:8443)
+# 仅启动本地 CosyVoice TTS 服务: .\start_trailmate.ps1 -TtsOnly [-TtsPort 9880]
 # ==============================================================================
+
+param(
+    [switch]$TtsOnly,
+    [int]$TtsPort = 9880
+)
 
 $ErrorActionPreference = "Stop"
 $RootDir = $PSScriptRoot
+
+if ($TtsOnly) {
+    $CosyPython = Join-Path $RootDir "data\models\cosyvoice_engine\.venv\Scripts\python.exe"
+    $CosyScript = Join-Path $RootDir "scripts\cosyvoice_server.py"
+    $CosyModel = Join-Path $RootDir "data\models\CosyVoice2-0.5B\cosyvoice2.yaml"
+    $Missing = @($CosyPython, $CosyScript, $CosyModel) | Where-Object { -not (Test-Path -LiteralPath $_) }
+    if ($Missing) {
+        throw "缺少 CosyVoice 运行文件: $($Missing -join ', ')"
+    }
+    if (Get-NetTCPConnection -LocalPort $TtsPort -State Listen -ErrorAction SilentlyContinue) {
+        Write-Host "[提示] 端口 $TtsPort 已有服务在监听，CosyVoice TTS 可能已启动: http://127.0.0.1:$TtsPort/health" -ForegroundColor Yellow
+        exit 0
+    }
+    Write-Host "[CosyVoice TTS] http://127.0.0.1:$TtsPort (首次加载模型与预热需等待片刻)" -ForegroundColor Green
+    Set-Location -LiteralPath $RootDir
+    & $CosyPython -u $CosyScript --port $TtsPort
+    exit $LASTEXITCODE
+}
 
 $DistIndex = Join-Path $RootDir "frontend\dist\index.html"
 $NeedBuild = -not (Test-Path $DistIndex)

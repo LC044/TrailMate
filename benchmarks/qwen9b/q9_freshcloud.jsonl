@@ -1,0 +1,12 @@
+{"n": 0, "group": "cloud", "kind": "共情", "ok": true, "answer": "这一晚上干等着，心里肯定挺不是滋味的，我陪你待会儿。", "model": "deepseek-v4.1-flash-1214"}
+{"n": 1, "group": "cloud", "kind": "纠错", "ok": true, "answer": "白榆街", "model": "deepseek-v4.1-flash-1214"}
+{"n": 2, "group": "cloud", "kind": "记忆", "ok": false, "answer": "黄杯。", "model": "deepseek-v4.1-flash-1214"}
+{"n": 3, "group": "cloud", "kind": "时间", "ok": true, "answer": "十一点零五分", "model": "deepseek-v4.1-flash-1214"}
+{"n": 4, "group": "cloud", "kind": "共鸣", "ok": true, "answer": "饭香一飘过来，再远的路都没那么香了。", "model": "deepseek-v4.1-flash-1214"}
+{"n": 5, "group": "cloud", "kind": "解释", "ok": true, "answer": "空气里藏着看不见的小水汽，一碰到冰冰的杯子就冷得变成小水珠，趴在杯子外面了。", "model": "deepseek-v4.1-flash-1214"}
+{"n": 6, "group": "cloud", "kind": "边界", "ok": true, "answer": "不知道，我这边没收到任何录音，也没法听到你那边路边放的歌，具体叫什么我真说不出来。", "model": "deepseek-v4.1-flash-1214"}
+{"n": 7, "group": "cloud", "kind": "创意", "ok": true, "answer": "月色漫过灯火长街", "model": "deepseek-v4.1-flash-1214"}
+{"n": 8, "group": "cloud", "kind": "选择", "ok": true, "answer": "米饭", "model": "deepseek-v4.1-flash-1214"}
+{"n": 9, "group": "cloud", "kind": "澄清", "ok": true, "answer": "你还没说是什么呀，我连选都没法选，先告诉我这俩是啥。", "model": "deepseek-v4.1-flash-1214"}
+{"n": 10, "group": "cloud", "kind": "多轮", "ok": true, "answer": "周四", "model": "deepseek-v4.1-flash-1214"}
+{"n": 11, "group": "cloud", "kind": "幽默", "ok": true, "answer": "你这是查岗呢，冰箱里那点东西还能跑了不成。", "model": "deepseek-v4.1-flash-1214"}

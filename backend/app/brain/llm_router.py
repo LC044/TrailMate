@@ -171,7 +171,7 @@ def _needs_system_proxy(base_url: str) -> bool:
 
 def _should_disable_reasoning(model_name: str) -> bool:
     m = (model_name or "").lower()
-    if m in ("deepseek-chat", "gpt-4o", "gpt-4o-mini"):
+    if "deepseek" in m or m in ("gpt-4o", "gpt-4o-mini"):
         return False
     return any(k in m for k in ("qwen3", "flash", "v4", "seed-1-6", "gemini-2.5", "reasoner"))
 

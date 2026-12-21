@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import re
 import time
@@ -136,7 +137,10 @@ class SlowBrain:
                 m = pat.search(txt)
                 if m:
                     phrase = (m.group(1) + m.group(2)).strip()
-                    key = f"pref_{abs(hash(phrase)) % 100000}"
+                    subject = m.group(2).strip(" ，,。")
+                    if not subject or re.search(r"吗|为什么|是不是|如果|假如",txt):
+                        continue
+                    key = "pref_"+hashlib.sha256(subject.encode()).hexdigest()[:24]
                     self.recall_engine.upsert_companion_memory(
                         category=cat,
                         mem_key=key,
@@ -182,7 +186,7 @@ class SlowBrain:
                 if jk:
                     self.recall_engine.upsert_companion_memory(
                         category="inside_joke",
-                        mem_key=f"joke_{abs(hash(jk)) % 100000}",
+                        mem_key="joke_"+hashlib.sha256(str(jk).encode()).hexdigest()[:24],
                         content=str(jk)[:80],
                         origin_day=self.blackboard.trip_day,
                     )

@@ -5,6 +5,8 @@ from pathlib import Path
 
 from ..memory import connect_memory_db
 from .gatekeeper import ProactiveCandidate
+from .rapport import Rapport
+from .conversation import LOSS, topic_plan
 
 
 class TripCompanion:
@@ -18,13 +20,15 @@ class TripCompanion:
 
     def __init__(self, db: Path, trip: str):
         self.db, self.trip = db, trip
+        self.rapport = Rapport(self)
         self.radio = False
         self.next_radio = 0.0
         self.station = 0
         self.rest_until = 0.0
         self.game = None
         self.game_until = 0.0
-        self.last_question = -1
+        self.last_question = int(self.get(0,"setting","question") or "-1")
+        self._spent_day = None
         self.preference = self.get(0, "setting", "pace") or "自动"
         self.affinity = int(self.get(0, "setting", "affinity") or 0)
 
@@ -55,9 +59,10 @@ class TripCompanion:
 
     def listen(self, text, bb, emotion, now):
         text = text.removeprefix("(车主声音略显疲惫) ").strip(" ，。！？!?~")
+        self.rapport.observe(text, bb.trip_day)
         if now >= self.game_until:
             self.game = None
-        if emotion == "tired" or re.search("好累|有点烦|别烦我|心情不好", text):
+        if emotion == "tired" or LOSS.search(text) or re.search("好累|有点烦|别烦我|心情不好|不想聊|别劝我|让我缓缓|想静静", text):
             self.rest_until = now + 900
             self.game = None
         if re.search("(关闭|关掉|退出|停止|别播|停掉)(公路)?电台", text):
@@ -97,6 +102,7 @@ class TripCompanion:
             self.radio = False
             self.last_question = (self.last_question + 1) % len(self.questions)
             self.game_until = now + 300
+            self.save(0, "setting", "question", str(self.last_question))
             self.game = self.questions[self.last_question]
             return self.game[2]
         if isinstance(self.game, tuple) and bb.cognitive_load == "low":
@@ -139,6 +145,26 @@ class TripCompanion:
             photos = [e for e in photos if "17:00" <= e["event_time"][11:16] <= "20:00"]
         count = 2 if idx == 1 else 1
         return dict(title=self.wishes[idx], done=len(photos) >= count, evidence=[e["id"] for e in photos[:count]])
+
+    def icebreak(self, day, mono, unanswered, jokes):
+        if self._spent_day == (day,self.preference):
+            return None
+        with connect_memory_db(self.db) as conn:
+            history = conn.execute(
+                "SELECT day,tag FROM companion_notes WHERE trip_id=? AND kind='chat_topic' AND day<=? ORDER BY id",
+                (self.trip,day),
+            ).fetchall()
+        jokes = [j for j in jokes if self.rapport.allows(j.get("content", ""))]
+        plan = topic_plan(history,day,self.preference,unanswered,jokes)
+        if plan is None:
+            if not unanswered:
+                self._spent_day=(day,self.preference)
+            return None
+        tag, prompt = plan
+        return ProactiveCandidate(
+            "P2","silence_p2_icebreak",prompt,created_mono=mono,
+            on_heard=lambda: self.save(day,"chat_topic",tag,prompt),
+        )
 
     def offer(self, bb, mono):
         day = bb.trip_day
@@ -185,12 +211,12 @@ class TripCompanion:
                 )
         if previous and place and place not in ("未知", "自由巡航"):
             options.append(
-                (4, f"place-{day}-{place}", f"又到{place}附近了。第{previous[0]}天我们也在这里留过记录。")
+                (4, f"revisit-{place}", f"又到{place}附近了。第{previous[0]}天我们也在这里留过记录。")
             )
         wish = self.wish(day, events)
-        if wish["done"]:
+        if wish["done"] and day <= len(self.wishes):
             options.append((3, f"done-{day}", f"我今天的小愿望，{wish['title']}，已经实现啦。"))
-        else:
+        elif day <= len(self.wishes):
             options.append((1, f"wish-{day}", f"今天我想{wish['title']}。我会自己留意，你安心开车。"))
         for _, key, line in sorted(options, reverse=True):
             if key not in heard:

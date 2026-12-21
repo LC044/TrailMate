@@ -21,6 +21,7 @@ from ..roadbook import RoadbookRepository, evaluate_daylight_and_pass_window, ha
 from ..roadbook.trip_manager import OFFLINE_CHINA_GEO_DICT
 
 from .playback import Playback, when_heard
+from .conversation import OPENING, INVITE
 
 PriorityTier = Literal["P0", "P1", "P2"]
 
@@ -83,6 +84,7 @@ class AttentionGatekeeper:
         self._sunset_prompted_days: set[str] = set()
         self._pending_p1: ProactiveCandidate | None = None
         self._next_story_check = 0.0
+        self._next_topic_check = 0.0
         self._last_driving_min = 0.0
 
         self._running = False
@@ -94,6 +96,7 @@ class AttentionGatekeeper:
         if self.companion and self.awaiting_user_reply_since:
             self.companion.feedback(True)
         self.last_user_active_mono = mono
+        self._next_topic_check = 0.0
         # 车主主动开口或回应，立即重置 P2 未回应指数退避计数！
         self.awaiting_user_reply_since = 0.0
         self.unanswered_p2_streak = 0
@@ -840,6 +843,8 @@ class AttentionGatekeeper:
                 await self._dispatch(story, mono)
                 return story
         if self.blackboard.speed_kmh > 15.0 and effective_silence_min >= self.current_p2_cooldown_minutes:
+            if mono < self._next_topic_check:
+                return None
             recall = self.recall_engine.recall_for_turn(
                 user_text="",
                 current_day=self.blackboard.trip_day,
@@ -848,6 +853,13 @@ class AttentionGatekeeper:
                 is_proactive_icebreak=True,
             )
             jokes = recall.get("inside_jokes") or []
+            if self.companion and not self._is_moss_fn():
+                cand = self.companion.icebreak(self.blackboard.trip_day,mono,self.unanswered_p2_streak,jokes)
+                if cand is not None:
+                    await self._dispatch(cand,mono)
+                else:
+                    self._next_topic_check = mono + 300
+                return cand
             if self._is_moss_fn():
                 hook_hint = (
                     f"可顺带调取此前航行日志档案（{jokes[0]['content']}）做客观呼应，"
@@ -893,6 +905,8 @@ class AttentionGatekeeper:
         asks = cand.trigger_type == "mealtime_town_prompt" or (
             cand.trigger_type == "silence_p2_icebreak" and not self.unanswered_p2_streak and not self._is_moss_fn()
         )
+        if cand.prompt.startswith(OPENING):
+            asks = cand.prompt.endswith(INVITE)
         result = await self.on_dispatch(cand.trigger_type, cand.priority, cand.prompt, cand.auto_photo)
         if cand.trigger_type == "custom_user_trigger":
             self._pending_p1 = cand

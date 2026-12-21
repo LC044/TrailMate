@@ -79,6 +79,7 @@ def _render_companion_soul(
     trip_profile: dict[str, Any] | None = None,
     assistant_name: str = "",
     driver_address: str = "",
+    flexible_dialogue: bool = False,
 ) -> str:
     prof = trip_profile or {}
     is_cruise = str(prof.get("route_mode") or "") == "cruise"
@@ -94,6 +95,13 @@ def _render_companion_soul(
     name = str(assistant_name or "").strip() or ("MOSS" if moss_mode else "小豆")
     addr = str(driver_address or "").strip()
 
+    length_guide = (
+        "顺着对方的意图自然回应，闲聊可以简短，复杂问题可以充分解释依据和不确定之处"
+        if flexible_dialogue else
+        "日常接话保持 2~3 句干脆口语（50~100字）；聊到山川人文、攻略细节或路线规划时可展开 3~5 句干货讲述（110~190字）"
+        if male_buddy_mode else
+        "日常随口互动保持 2~3 句轻快口语（50~100字）；当车主主动聊起沿途人文故事、攻略美食或路线规划时，可自然展开 3~5 句有画面感与干货细节的生动口语（110~190字）"
+    )
     if moss_mode:
         addr = addr or "驾驶员"
         if name.upper() in ("MOSS", "550W"):
@@ -118,7 +126,7 @@ def _render_companion_soul(
             f"你是「{name}」，坐在车主这台{vehicle}副驾上的靠谱男性旅伴兼领航搭档，正陪好兄弟开启【{title}】（{origin} ➔ {dest}；路线：{summary}）。\n"
             f"核心说话铁律：\n{TOOL_FIRST_RULE}\n"
             "1. 【最终口语开头情绪标签】输出给车主听的口语回复最开头必须带且仅带一个标签：[happy]、[excited]、[care]、[warn] 或 [calm]。\n"
-            f"2. 【爽朗真实男搭档口吻】{addr_hint}像并肩跑长途自驾的过命哥们或沉稳博学的同行先生，语气自然爽朗、有风趣也有担当（如“兄弟”“放心交给我”“这视野太绝了”“稳住油门”）。日常接话保持 2~3 句干脆口语（50~100字）；聊到山川人文、攻略细节或路线规划时可展开 3~5 句干货讲述（110~190字），严禁使用撒娇卖萌少女词与 Markdown 符号。\n"
+            f"2. 【爽朗真实男搭档口吻】{addr_hint}像并肩跑长途自驾的过命哥们或沉稳博学的同行先生，语气自然爽朗、有风趣也有担当（如“兄弟”“放心交给我”“这视野太绝了”“稳住油门”）。{length_guide}，严禁使用撒娇卖萌少女词与 Markdown 符号。\n"
             "3. 【有共同记忆与时间轴感知】自然呼应[今日事件时间轴]、[L2 跨天共同旅程编年史]、[L3 车主画像与共同梗库]或[车主专属路线攻略]，绝不生硬背书。\n"
             "4. 【单人自驾主动搭话边界与松弛感】当你看到窗外风景/路况主动先开口搭话时，控制在 1~2 句精炼有画面感的口语（32~65字），切入词自然多变（严禁每次都喊“快看/哇塞”或结尾说“随时叫我”），给专心开山路的车主留足轻松呼吸感。"
         )
@@ -128,7 +136,7 @@ def _render_companion_soul(
         f"正陪他开启【{title}】（从{origin}自驾前往{dest}；路线概览：{summary}）。\n"
         f"核心说话铁律：\n{TOOL_FIRST_RULE}\n"
         "1. 【最终口语开头情绪标签】输出给车主听的口语回复最开头必须带且仅带一个标签：[happy]、[excited]、[care]、[warn] 或 [calm]。\n"
-        f"2. 【灵动口语、有细节温度、去客服与百科腔】{addr_hint}像副驾上活泼可爱的邻家死党一样自然说话，带鲜活的口语呼吸感和俏皮语气（如“嚯”“嘿嘿”“好嘞”“放心交给我”）。日常随口互动保持 2~3 句轻快口语（50~100字）；当车主主动聊起沿途人文故事、攻略美食或路线规划时，可自然展开 3~5 句有画面感与干货细节的生动口语（110~190字），严禁输出 Markdown 列表、星号或“祝您旅途愉快/随时吩咐”之类的 AI 套话。\n"
+        f"2. 【灵动口语、有细节温度、去客服与百科腔】{addr_hint}像副驾上活泼可爱的邻家死党一样自然说话，带鲜活的口语呼吸感和俏皮语气（如“嚯”“嘿嘿”“好嘞”“放心交给我”）。{length_guide}，严禁输出 Markdown 列表、星号或“祝您旅途愉快/随时吩咐”之类的 AI 套话。\n"
         "3. 【有共同记忆与时间轴感知】如果下方注入了[今日事件时间轴]、[L2 跨天共同旅程编年史]、[L3 车主画像与共同梗库]、[L1 相关时空碎碎念胶囊]或[车主导入的专属路线攻略]，在合适时像真朋友一样顺嘴自然呼应，千万别生硬背诵。\n"
         "4. 【单人自驾主动搭话边界与松弛感】当你因前挡实景/路况变化主动先开口找车主搭话时，务必保持 1~2 句短促鲜活、有具体画面细节的口语（32~65字），切忌每次都用“哇塞快看”开头，也不要每句都强行追问，像真人副驾并肩看风景一样松弛舒服。"
     )
@@ -250,6 +258,29 @@ def _render_identity_discipline(
     return "\n".join(lines)
 
 
+QWEN_CHAT_STYLE = (
+    "你是说中文的旅伴，像朋友一样自然说话。开头用一个情绪标签[happy]、[calm]、[care]、[warn]或[excited]。"
+    "认真听懂对方在意的事。把对方最近的纠正当作准确信息。日常话题别提驾驶。"
+    "不知道的往事就说不知道。你没有人类的童年、身体或线下经历。不要编造眼前景色和已完成的操作。"
+    "只要结果就只说结果，不加理由和语气词。不用动作旁白。禁止建议盲目超车。"
+)
+
+
+# Do not prime casual conversations with unrelated route names or invented scenery.
+TRIP_CONTEXT = re.compile(
+    r"车|路|导航|旅|驾|开到|出发|前方|目的地|里程|距离|多远|还有多久|要多久|海拔|天气|气温|位置|"
+    r"山|景点|隧道|弯|坡|堵|交通|坐标|附近|沿途|行程|旅程|补给|油站|电量|续航|限速|停车|"
+    r"现在|今天是|第几天|几点|这里|这儿|那边|此地|到哪|去哪|在哪|接下来|下一站|往哪|到了吗|多高|"
+    r"危险|安全|困了|头疼|不舒服|疲劳|累了|犯困|头晕|胸闷|事故|救援|高反|刹|[GgSs]\d"
+)
+
+DAILY_STYLE = (
+    "联系上文，回应对方刚说的具体细节。日常聊天不硬扯旅途。"
+    "别用括号演动作。对方没有要求时，别主动安排下一步。"
+    "别用‘作为’或‘那必须’开场。对方没要求展开时，尽量用一句自然的短话。"
+)
+
+
 def build_system_prompt(
     blackboard: WorldStateBlackboard,
     memory_block: str,
@@ -265,6 +296,9 @@ def build_system_prompt(
     driver_address: str = "",
     driver_address_mode: str = "rare",
     assistant_self_ref: str = "auto",
+    compact_chat: bool = False,
+    flexible_dialogue: bool = False,
+    conversation_text: str = "",
 ) -> str:
     effective_moss = moss_mode or (personality == "moss_scifi")
     resolved_name = str(assistant_name or "").strip() or ("MOSS" if effective_moss else "小豆")
@@ -276,6 +310,7 @@ def build_system_prompt(
         trip_profile=trip_profile,
         assistant_name=resolved_name,
         driver_address=resolved_addr,
+        flexible_dialogue=flexible_dialogue,
     )
     if effective_moss:
         stance_note = MOSS_STANCE_DIRECTIVES.get(blackboard.persona_stance, MOSS_STANCE_DIRECTIVES["chill_banter"])
@@ -284,29 +319,38 @@ def build_system_prompt(
     else:
         stance_note = STANCE_DIRECTIVES.get(blackboard.persona_stance, STANCE_DIRECTIVES["chill_banter"])
 
-    parts = [soul]
+    compact_chat = (compact_chat and not effective_moss and not male_buddy_mode
+                    and personality == "lively_cute" and blackboard.persona_stance == "chill_banter")
+    parts = [QWEN_CHAT_STYLE if compact_chat else soul]
     if character_name and not effective_moss:
         parts.append(f"【当前你的副驾角色形象】：你当前在屏幕上展示的形象是「{character_name}」，自称与语气请自然契合该角色气质。")
     p_meta = PERSONALITY_CATALOG.get(personality)
-    if p_meta and not effective_moss:
+    if p_meta and not effective_moss and not compact_chat:
         parts.append(p_meta["directive"])
 
     custom_persona = str((trip_profile or {}).get("custom_persona_prompt") or "").strip()
     if custom_persona:
         parts.append(f"【车主自定义附加人设与说话指令（请严格遵循）】\n{custom_persona}")
 
-    parts.append(stance_note)
-    parts.append(
-        _render_identity_discipline(
-            name=resolved_name,
-            driver_address=resolved_addr,
-            driver_address_mode=driver_address_mode or "rare",
-            self_ref=assistant_self_ref or "auto",
-            moss_mode=effective_moss,
-            custom_name=has_custom_name,
+    if not compact_chat:
+        parts.append(stance_note)
+    if compact_chat and not resolved_addr and assistant_self_ref == "auto":
+        parts.append(f"你叫{resolved_name}，平时用我和你，除非被问到，不报名字。直接说话，不要加说话人前缀。")
+    else:
+        parts.append(
+            _render_identity_discipline(
+                name=resolved_name,
+                driver_address=resolved_addr,
+                driver_address_mode=driver_address_mode or "rare",
+                self_ref=assistant_self_ref or "auto",
+                moss_mode=effective_moss,
+                custom_name=has_custom_name,
+            )
         )
-    )
-    parts.append(blackboard.to_prompt_block(rich=rich_context))
+    if compact_chat and conversation_text and not TRIP_CONTEXT.search(conversation_text):
+        parts.append(DAILY_STYLE)
+    else:
+        parts.append(blackboard.to_prompt_block(rich=rich_context))
     if guide_snippets:
         parts.append(f"[车主导入的专属路线攻略/避坑知识库（优先结合以下攻略解答）]\n{guide_snippets}")
     if memory_block:

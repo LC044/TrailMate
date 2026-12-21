@@ -375,6 +375,7 @@ class ManeuverAndVisionScout:
         self._resolve_local_model = resolve_local_model
         self._on_proactive_speak = on_proactive_speak
         self._is_busy_fn = is_busy_fn or (lambda: False)
+        self._periodic_request: asyncio.Task[httpx.Response] | None = None
         self.gatekeeper = gatekeeper
         self._on_visual_snapshot = on_visual_snapshot
         self._is_moss_fn = is_moss_fn or (lambda: False)
@@ -474,6 +475,26 @@ class ManeuverAndVisionScout:
             return f"{scheme}://{netloc}/api/chat"
         return None
 
+    def yield_to_dialogue(self) -> None:
+        """Only preempt local periodic inference, never the telemetry or playback task."""
+        if self._periodic_request is not None:
+            self._periodic_request.cancel()
+
+    async def _periodic_post(self, client: httpx.AsyncClient, url: str, **kwargs) -> httpx.Response | None:
+        if self._is_busy_fn():
+            return None
+        task = asyncio.create_task(client.post(url, **kwargs))
+        self._periodic_request = task
+        try:
+            return await task
+        except asyncio.CancelledError:
+            if asyncio.current_task().cancelling():
+                raise
+            return None
+        finally:
+            if self._periodic_request is task:
+                self._periodic_request = None
+
     async def analyze_with_scout(self, image_data_url: str, instruction: str) -> dict[str, Any]:
         """
         调用第 5 任务槽 `scout` 视觉模型分析车窗图片并返回结构化 JSON + 耗时统计。
@@ -491,27 +512,30 @@ class ManeuverAndVisionScout:
             async with httpx.AsyncClient(trust_env=use_proxy, timeout=ep.timeout_sec) as hc:
                 if native_ollama_url and image_data_url.startswith("data:image/"):
                     b64_payload = image_data_url.split(",", 1)[1]
-                    nat_resp = await hc.post(
-                        native_ollama_url,
-                        json={
-                            "model": ep.model,
-                            "stream": False,
-                            "think": False,
-                            "format": "json",
-                            "options": {"temperature": 0.15, "num_predict": 180},
-                            "messages": [
-                                {
-                                    "role": "system",
-                                    "content": "你是车载前挡视觉观察哨，请严格只输出一行合法JSON，不要输出多余解释。",
-                                },
-                                {
-                                    "role": "user",
-                                    "content": instruction,
-                                    "images": [b64_payload],
-                                },
-                            ],
-                        },
-                    )
+                    payload = {
+                        "model": ep.model,
+                        "stream": False,
+                        "think": False,
+                        "format": "json",
+                        "options": {"temperature": 0.15, "num_predict": 180},
+                        "messages": [
+                            {
+                                "role": "system",
+                                "content": "你是车载前挡视觉观察哨，请严格只输出一行合法JSON，不要输出多余解释。",
+                            },
+                            {
+                                "role": "user",
+                                "content": instruction,
+                                "images": [b64_payload],
+                            },
+                        ],
+                    }
+                    if instruction == CALIBRATED_SCOUT_PROMPT and ep.model == "qwen3.5:9b":
+                        nat_resp = await self._periodic_post(hc, native_ollama_url, json=payload)
+                        if nat_resp is None:
+                            return {"_preempted": True}
+                    else:
+                        nat_resp = await hc.post(native_ollama_url, json=payload)
                     if nat_resp.status_code == 200:
                         raw = str((nat_resp.json().get("message") or {}).get("content") or "").strip()
                         parsed = _extract_json_dict(raw)
@@ -1175,6 +1199,9 @@ class ManeuverAndVisionScout:
         self._last_analyzed_features = cur_feat
         scout_data_url = encode_image_data_url(img, crop_hood=is_live)
         res = await self.analyze_with_scout(scout_data_url, CALIBRATED_SCOUT_PROMPT)
+        if res.get("_preempted"):
+            self._last_analyzed_features = None
+            return {"event": "periodic_yielded_to_dialogue"}
 
         if scene_variant == "scenic_golden_peak" and "_error" in res:
             res = {

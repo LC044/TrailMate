@@ -305,6 +305,38 @@ class CosyVoice2Runtime:
                 self.decode_mode = "cuda_graph"
             except Exception as exc:
                 print(f"[CosyVoice2] Using native decoder: {exc!r}")
+        # Workaround: this host's torch 2.3.1+cu121 cuFFT crashes with an access
+        # violation on any CUDA FFT call (torch.fft.* / torch.stft). HiFT only
+        # needs two tiny STFT/ISTFT ops (n_fft=16), so run them on CPU (sub-ms)
+        # and keep every neural module on CUDA.
+        if self.device == "cuda" and os.getenv("COSY_HIFT_CPU_STFT", "1") != "0":
+            hift = getattr(getattr(self.engine, "model", None), "hift", None)
+            if hift is not None and hasattr(hift, "_stft") and hasattr(hift, "_istft"):
+                _ip = hift.istft_params
+                _win = hift.stft_window.detach().to("cpu", torch.float32)
+
+                def _cpu_stft(_self, x):
+                    dev, dt = x.device, x.dtype
+                    spec = torch.stft(
+                        x.detach().to("cpu", torch.float32),
+                        _ip["n_fft"], _ip["hop_len"], _ip["n_fft"], window=_win, return_complex=True,
+                    )
+                    spec = torch.view_as_real(spec)
+                    return spec[..., 0].to(dev, dt), spec[..., 1].to(dev, dt)
+
+                def _cpu_istft(_self, magnitude, phase):
+                    dev, dt = magnitude.device, magnitude.dtype
+                    m = torch.clip(magnitude.detach().to("cpu", torch.float32), max=1e2)
+                    p = phase.detach().to("cpu", torch.float32)
+                    inv = torch.istft(
+                        torch.complex(m * torch.cos(p), m * torch.sin(p)),
+                        _ip["n_fft"], _ip["hop_len"], _ip["n_fft"], window=_win,
+                    )
+                    return inv.to(dev, dt)
+
+                hift._stft = _cpu_stft.__get__(hift, type(hift))
+                hift._istft = _cpu_istft.__get__(hift, type(hift))
+                print("[CosyVoice2] HiFT STFT/ISTFT pinned to CPU (CUDA cuFFT crash workaround)")
         self.sample_rate = int(getattr(self.engine, "sample_rate", 24000))
         self._moss_reverb_ir = self._build_moss_550w_reverb_ir(self.sample_rate)
         self._register_builtin_and_custom_voices()

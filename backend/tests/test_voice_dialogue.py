@@ -163,6 +163,8 @@ def test_quiet_listener_preserves_alarms_and_hazards():
     app = TrailMateOrchestrator()
     gate = app.gatekeeper
     gate.blackboard.cognitive_load = "low"
+    # Isolate listener muting from the previous test trip’s persisted speech cooldown.
+    gate.last_proactive_mono = 0
     gate.quiet_listeners.update({"tablet", "desktop"})
     gate.quiet_listeners.discard("tablet")
     assert not gate.can_emit_proactive("P1", kind="chat")

@@ -30,7 +30,11 @@ from ..model_process import stop_process
 from ..roadbook import RoadbookRepository
 from .cockpit_tools import COCKPIT_TOOLS_SCHEMA
 from .llm_router import LLMRouterManager, _needs_system_proxy, _should_disable_reasoning
+from .rapport import companion_context
+from .trip_math import calculate_trip_answer
+from .conversation import OPENING, opening_topic, check_short_reply, short_update, simple_explanation, style_for_turn, voice_cue
 from .persona import (
+    QWEN_CHAT_STYLE,
     SENTENCE_SPLIT_RE,
     build_system_prompt,
     clean_for_speech,
@@ -84,11 +88,18 @@ TOOL_INTENT_TRIGGER_RE = re.compile(
 IMPERATIVE_TOOL_FALLBACK_RE = re.compile(r"(帮我|替我|给我|麻烦你|请把|把.*(记|改|设|切|关|开|查|换|算))")
 
 
-def should_mount_cockpit_tools(user_text: str) -> bool:
+def should_mount_cockpit_tools(user_text: str, *, local_tuning: bool = True) -> bool:
     """判定当前用户话语是否可能涉及 12 项座舱/行程/账本/提醒/回溯工具调用（含祈使句与量词结构兜底）。"""
     txt = (user_text or "").strip()
-    if not txt:
+    if not txt or txt.startswith(OPENING):
         return False
+    if not local_tuning:
+        return bool(TOOL_INTENT_TRIGGER_RE.search(txt) or IMPERATIVE_TOOL_FALLBACK_RE.search(txt))
+    # A joke about a notebook or an alarm is not an instruction to modify the ledger.
+    if (re.search(r"接个?梗|开个玩笑|吐槽一句|调侃一句|闹钟.{0,8}谈", txt)
+            and not re.search(r"提醒我|帮我|记一笔|记下来|设个|设置|改道|切换|打开|关闭|取消|叫醒|记账[，。！]|闹钟[，。！]", txt)):
+        return False
+    txt = re.sub("别给我上课|别给我讲道理|别给我建议", "", txt)
     return bool(TOOL_INTENT_TRIGGER_RE.search(txt) or IMPERATIVE_TOOL_FALLBACK_RE.search(txt))
 
 
@@ -364,101 +375,162 @@ class FastBrain:
         流式产出 `(单句语音文本, brain_provider)`。
         支持云端 DeepSeek-V3 与本地 Ollama Qwen3.5 原生 Function Calling 调用座舱工具，并在调用切换后即时刷新人设！
         """
-        det_facts = self._build_deterministic_facts(user_text, blackboard)
+        opening = user_text.startswith(OPENING) and not media_snapshots
+        det_facts = "" if opening else self._build_deterministic_facts(user_text, blackboard)
         primary_image_url = media_snapshots[0]["data_url"] if media_snapshots else None
         active_task = "vision" if primary_image_url else "chat"
         cloud_ep = self.llm_router.resolve_cloud_endpoint(active_task, network_tier=self.network_tier)
         use_rich_cloud_ctx = (cloud_ep is not None) and (not cloud_ep.is_local) and (self.network_tier == "L1")
 
-        def _build_current_sys_prompt(rich_flag: bool = use_rich_cloud_ctx) -> str:
-            if prompt_state_getter:
-                st = prompt_state_getter()
-                return build_system_prompt(
-                    blackboard=blackboard,
-                    memory_block=memory_bundle.get("memory_prompt", ""),
-                    extra_facts=det_facts,
-                    moss_mode=bool(st.get("moss_mode", moss_mode)),
-                    male_buddy_mode=bool(st.get("male_buddy_mode", male_buddy_mode)),
-                    personality=str(st.get("personality", personality)),
-                    character_name=str(st.get("character_name", character_name)),
-                    assistant_name=str(st.get("assistant_name", assistant_name)),
-                    driver_address=str(st.get("driver_address", driver_address)),
-                    driver_address_mode=str(st.get("driver_address_mode", driver_address_mode)),
-                    assistant_self_ref=str(st.get("assistant_self_ref", assistant_self_ref)),
-                    rich_context=rich_flag,
-                    trip_profile=st.get("trip_profile"),
-                    guide_snippets=str(st.get("guide_snippets") or ""),
-                )
-            return build_system_prompt(
-                blackboard=blackboard,
-                memory_block=memory_bundle.get("memory_prompt", ""),
-                extra_facts=det_facts,
-                moss_mode=moss_mode,
-                male_buddy_mode=male_buddy_mode,
-                personality=personality,
-                character_name=character_name,
-                assistant_name=assistant_name,
-                driver_address=driver_address,
-                driver_address_mode=driver_address_mode,
-                assistant_self_ref=assistant_self_ref,
-                rich_context=rich_flag,
+        def tools_for(endpoint):
+            if primary_image_url:
+                return False
+            tuned = endpoint.is_local and endpoint.model == "qwen3.5:9b"
+            rapport = memory_bundle.get("rapport")
+            if tuned and rapport and rapport.known_name_question(user_text, blackboard.trip_day):
+                return False
+            if (tuned and working_context and re.fullmatch(r"你还记得我刚才说的.{1,8}吗[？?。]?", user_text.strip())
+                    and not re.search("提醒|拍|记账|费用|时间轴|照片", user_text)):
+                return False
+            return should_mount_cockpit_tools(user_text, local_tuning=tuned)
+
+        conversation_text = "" if opening else "\n".join(
+            [str(msg.get("content", "")) for msg in working_context[-4:] if msg.get("role") == "user"]
+            + [user_text]
+        )
+
+        def _build_current_sys_prompt(rich_flag: bool = use_rich_cloud_ctx, endpoint=cloud_ep) -> str:
+            local_qwen = endpoint.is_local and endpoint.model == "qwen3.5:9b"
+            compact = bool(
+                local_qwen
+                and active_task == "chat" and not tools_for(endpoint) and not det_facts
+                and blackboard.cognitive_load == "low"
             )
+            st = prompt_state_getter() if prompt_state_getter else {}
+            introduction = compact and re.search(r"什么样的旅伴|你的性格|介绍一下你自己",user_text)
+            prompt = build_system_prompt(
+                blackboard=blackboard,
+                memory_block="" if (opening and local_qwen) or introduction else memory_bundle.get("memory_prompt", ""),
+                extra_facts=det_facts,
+                moss_mode=bool(st.get("moss_mode", moss_mode)),
+                male_buddy_mode=bool(st.get("male_buddy_mode", male_buddy_mode)),
+                personality=str(st.get("personality", personality)),
+                character_name=str(st.get("character_name", character_name)),
+                assistant_name=str(st.get("assistant_name", assistant_name)),
+                driver_address=str(st.get("driver_address", driver_address)),
+                driver_address_mode=str(st.get("driver_address_mode", driver_address_mode)),
+                assistant_self_ref=str(st.get("assistant_self_ref", assistant_self_ref)),
+                rich_context=rich_flag,
+                compact_chat=compact,
+                flexible_dialogue=not local_qwen and blackboard.cognitive_load == "low",
+                conversation_text="聊聊自己" if introduction else conversation_text,
+                trip_profile=st.get("trip_profile"),
+                guide_snippets="" if opening and local_qwen else str(st.get("guide_snippets") or ""),
+            )
+            rapport = memory_bundle.get("rapport")
+            shared = ""
+            if rapport and active_task == "chat" and not st.get("moss_mode", moss_mode):
+                custom = st.get("male_buddy_mode", male_buddy_mode) or (st.get("trip_profile") or {}).get("custom_persona_prompt")
+                shared = companion_context(rapport, user_text, blackboard, st.get("personality", personality), custom)
+                if shared:
+                    shared = "\n" + shared
+            if opening and not local_qwen:
+                return prompt + shared + "\n这次由你主动搭话。题材仅供参考，结合最近的聊天自然发挥，别重复刚聊过的内容或虚构共同经历。"
+            if opening:
+                if prompt.startswith(QWEN_CHAT_STYLE) and not (st.get("trip_profile") or {}).get("custom_persona_prompt"):
+                    return ("你是个会聊天的朋友。这次由你自然开启话题。按下面要求直接说一句，"
+                            "像面对面聊天，三十字左右。不称呼对方，不提车、驾驶或路线。"
+                            "第一句从题材里的具体事物开始。只谈指定的事，用第三人称或泛指，不编造亲身经历、身体、家乡和目击。") + shared
+                return prompt + shared + (
+                    "\n这是你主动开启一个新话题。只用这次给的题材，像熟人刚想到一件小事，"
+                    "说一句有画面的口语，最多四十字。不提行车、沉默和任务；不编造目击、姓名和共同经历。"
+                )
+            if prompt.startswith(QWEN_CHAT_STYLE):
+                heard = [str(m.get("content","")) for m in working_context if m.get("role")=="assistant"]
+                cue = voice_cue(user_text)
+                if cue in {"玩笑","倾听","喜悦"} and not driver_address and not st.get("driver_address") and not st.get("guide_snippets") and not (st.get("trip_profile") or {}).get("custom_persona_prompt") and assistant_self_ref=="auto" and st.get("assistant_self_ref","auto")=="auto":
+                    prompt = (QWEN_CHAT_STYLE + "\n直接用我、你。不要报名字、加说话人前缀或复述对方的话。"
+                              "没有看到过对方的动作，不扮演司机。"
+                              + (("\n有关记忆："+memory_bundle["memory_prompt"]) if memory_bundle.get("memory_prompt") else ""))
+                prompt += "\n" + style_for_turn(user_text, heard)
+                if heard:
+                    prompt += ("\n上一轮你说过的话并不能证明发生过什么。只把对方亲口确认的细节和可靠记录当事实。"
+                               "不要续写动作、外貌或天气。对方补充新细节，就接新细节，别把上一句换词再说一遍。")
+                if short_update(user_text,working_context):
+                    prompt += "\n这是一句日常分享。你不在现场，不能补充动作或具体情节。接一句感受或问一个自然的小问题。"
+                if introduction:
+                    prompt += "\n用一个具体场景说说你和朋友怎么相处。控制在三十五字以内，不说规则、功能和限制。"
+            return prompt + shared
 
-        sys_prompt = _build_current_sys_prompt(use_rich_cloud_ctx)
+        async def local_answer(endpoint, sys_prompt):
+            if not endpoint.is_local or endpoint.model != "qwen3.5:9b" or opening or primary_image_url:
+                return None
+            if answer := calculate_trip_answer(user_text):
+                if on_emotion:
+                    await on_emotion("calm", "local_trip_math")
+                return answer, "local_trip_math"
+            if (re.search(r"你(?:的|自己)?(?:童年|小时候)", user_text)
+                    and re.search("当真|真的吗|真有|真实经历", user_text)
+                    and not re.search("提醒|记录|帮我|设置|改道", user_text)):
+                return "我没有自己的童年。要是讲故事，我会先告诉你是编的。", "local_identity"
+            if re.fullmatch(
+                r"(?:今天|现在|我)?(?:什么都)?不想聊(?:天)?[，, ]*陪我待一会儿(?:就好)?[。！!]*",user_text.strip()
+            ):
+                return "嗯，我在。","local_listening"
+            if re.fullmatch(
+                r"(?:你是谁|你(?:自己)?叫什么(?:名字)?)[，,？? ]*(?:只说(?:你自己的|你的)?名字)?[。？?！!]*",user_text.strip()
+            ):
+                state = prompt_state_getter() if prompt_state_getter else {}
+                moss = state.get("moss_mode",moss_mode) or state.get("personality",personality)=="moss_scifi"
+                name = str(state.get("assistant_name",assistant_name) or "").strip() or ("MOSS" if moss else "小豆")
+                return name, "local_identity"
+            if sys_prompt.startswith(QWEN_CHAT_STYLE) and (fact := simple_explanation(user_text)):
+                if on_emotion:
+                    await on_emotion("calm", "local_science")
+                return fact, "local_science"
+
+        async def run_endpoint(endpoint, tag, rich, window):
+            prompt = _build_current_sys_prompt(rich, endpoint)
+            answer = await local_answer(endpoint, prompt)
+            if answer:
+                yield answer
+                return
+            local_qwen = endpoint.is_local and endpoint.model == "qwen3.5:9b"
+            async for sent in self._stream_openai_compatible(
+                base_url=endpoint.base_url,
+                api_key=endpoint.api_key,
+                model=endpoint.model,
+                sys_prompt=prompt,
+                working_context=[] if opening and local_qwen else working_context[-window:],
+                user_text=opening_topic(user_text) if opening and not local_qwen else user_text,
+                blackboard=blackboard,
+                image_data_url=primary_image_url,
+                provider_tag=tag,
+                on_emotion=on_emotion,
+                enable_tools=endpoint.enable_tools and tools_for(endpoint),
+                first_token_timeout=endpoint.timeout_sec,
+                sys_prompt_rebuilder=lambda: _build_current_sys_prompt(rich, endpoint),
+            ):
+                yield sent, tag
+
         provider_used = ""
-
-        # 1. 按任务类型 (vision 看图 vs chat 对话/工具) 动态匹配配置的云端兼容模型
-        #    L1 高速云端模型自动开放 24 条深度对话上下文 + 完整路书人文档案，按需挂载工具省去 ~900ms 冗余解析！
-        need_turn_tools = (primary_image_url is None) and should_mount_cockpit_tools(user_text)
         if cloud_ep is not None:
             tag = f"{active_task}_{cloud_ep.model}_{self.network_tier.lower()}"
-            cloud_ctx_window = working_context[-6:] if self.network_tier == "L2" else working_context[-24:]
             try:
-                async for sent in self._stream_openai_compatible(
-                    base_url=cloud_ep.base_url,
-                    api_key=cloud_ep.api_key,
-                    model=cloud_ep.model,
-                    sys_prompt=sys_prompt,
-                    working_context=cloud_ctx_window,
-                    user_text=user_text,
-                    blackboard=blackboard,
-                    image_data_url=primary_image_url if active_task == "vision" else None,
-                    provider_tag=tag,
-                    on_emotion=on_emotion,
-                    enable_tools=(cloud_ep.enable_tools and need_turn_tools),
-                    first_token_timeout=cloud_ep.timeout_sec,
-                    sys_prompt_rebuilder=lambda: _build_current_sys_prompt(use_rich_cloud_ctx),
+                async for sent, provider_used in run_endpoint(
+                    cloud_ep, tag, use_rich_cloud_ctx, 6 if self.network_tier == "L2" else 24
                 ):
-                    provider_used = tag
-                    yield (sent, provider_used)
+                    yield sent, provider_used
             except Exception:
-                # 单次请求超时仅当前轮无感回退本地保底，不盲目锁死全局 L3，交由后台探针客观判定真断网
                 provider_used = ""
 
-        # 2. 本机 / 车载零刻 Ollama 原生统一多模态兜底 (采用紧凑 10 条上下文保持 <350ms 离线极速首包)
         if not provider_used:
             try:
-                local_sys_prompt = _build_current_sys_prompt(False)
                 local_model = self._resolved_local_model or await self.ensure_local_ollama()
                 local_ep = self.llm_router.resolve_local_endpoint(active_task, resolved_local_model=local_model)
                 tag = f"local_ollama_{local_ep.model}"
-                async for sent in self._stream_openai_compatible(
-                    base_url=local_ep.base_url,
-                    api_key=local_ep.api_key,
-                    model=local_ep.model,
-                    sys_prompt=local_sys_prompt,
-                    working_context=working_context[-10:],
-                    user_text=user_text,
-                    blackboard=blackboard,
-                    image_data_url=primary_image_url,
-                    provider_tag=tag,
-                    on_emotion=on_emotion,
-                    enable_tools=need_turn_tools,
-                    first_token_timeout=local_ep.timeout_sec,
-                    sys_prompt_rebuilder=lambda: _build_current_sys_prompt(False),
-                ):
-                    provider_used = tag
-                    yield (sent, provider_used)
+                async for sent, provider_used in run_endpoint(local_ep, tag, False, 10):
+                    yield sent, provider_used
             except Exception:
                 provider_used = ""
 
@@ -506,9 +578,25 @@ class FastBrain:
                 http_client=http_client,
             )
 
-            sys_prompt += "\n首句尽量用六到十二个字直接回应，先说重点，再按需补充。不要复述历史里的打断标记。"
+            tuned_chat = (model == "qwen3.5:9b" and not enable_tools and not image_data_url
+                          and (sys_prompt.startswith(QWEN_CHAT_STYLE) or user_text.startswith(OPENING)))
+            if not tuned_chat:
+                sys_prompt += "\n不要复述历史里的打断标记。"
             messages: list[dict[str, Any]] = [{"role": "system", "content": sys_prompt}]
-            messages.extend(working_context)
+            original_question = user_text
+            if tuned_chat and short_update(user_text, working_context):
+                # A new anecdote can stand alone. Resolve pronouns from the nearest user turn.
+                if re.match("它|他|她|那|这|其实|还|我其实", user_text):
+                    last = next((m for m in reversed(working_context) if m.get("role") == "user"), None)
+                    if last:
+                        messages.append(last)
+            elif tuned_chat and re.search(r"记得我|我.*到底是什么|我说过|我之前|我刚才",user_text):
+                # Keep the user's own words, never promote invented assistant details to evidence.
+                reported = [str(m["content"]) for m in working_context if m.get("role")=="user"]
+                if reported:
+                    user_text = "此前我说过：" + "；".join(reported) + "\n当前问题：" + user_text
+            else:
+                messages.extend(working_context)
 
             if image_data_url:
                 messages.append(
@@ -529,6 +617,17 @@ class FastBrain:
                 "stream": True,
                 "temperature": 0.25 if (enable_tools and not image_data_url) else 0.72,
             }
+            guard_short = False
+            if tuned_chat:
+                cue = voice_cue(original_question)
+                guard_short = (cue in {"玩笑","倾听"} and not user_text.startswith(OPENING)
+                               and not re.search(r"怎么做|怎么办|帮我|如何|危险|安全|紧急|救|疲劳|犯困|刹车|开车|想死|自杀|自残|伤害|不想活", user_text))
+                temperature = 0.68 if user_text.startswith(OPENING) else 0.55
+                if cue == "倾听":
+                    temperature = 0.48
+                if cue == "解释" and not user_text.startswith(OPENING):
+                    temperature = 0.25
+                create_kwargs.update(temperature=temperature, top_p=0.85, presence_penalty=0.1, max_tokens=192)
             if _should_disable_reasoning(model) and model not in self._no_reasoning_param_models:
                 create_kwargs["reasoning_effort"] = "none"
             if enable_tools and not image_data_url:
@@ -590,10 +689,18 @@ class FastBrain:
                 plain = bool(buf.strip()) and not buf.lstrip().startswith(("[", "<", "【"))
                 if not emotion_dispatched and (plain or "]" in buf or len(buf) > 16):
                     emo, buf = extract_emotion_and_clean(buf)
+                    if guard_short:
+                        emo = "care" if cue == "倾听" else "happy"
                     emotion_dispatched = True
                     if on_emotion:
                         await on_emotion(emo, provider_tag)
 
+                if guard_short:
+                    if len(buf.strip()) >= 8 and re.search(r"[。？！!?]$", buf):
+                        if hasattr(stream,"close"):
+                            await stream.close()
+                        break
+                    continue
                 if emotion_dispatched:
                     ready, buf = split_speech_buffer(buf, first=not first_clause_yielded)
                     for sentence in ready:
@@ -660,6 +767,9 @@ class FastBrain:
                         await on_emotion(emo, provider_tag)
                 clean_tail = clean_for_speech(buf)
                 if clean_tail:
+                    if guard_short:
+                        previous=[m["content"] for m in working_context if m.get("role")=="assistant"][-5:]
+                        clean_tail=check_short_reply(original_question,clean_tail,previous)
                     yield clean_tail
 
     async def _execute_l1_tool(self, name: str, raw_args: str, blackboard: WorldStateBlackboard) -> Any:

@@ -992,6 +992,7 @@ class TrailMateOrchestrator:
 
     async def handle_speech_onset(self) -> dict[str, Any]:
         """主驾开口初帧 (t=0ms)：立即冻结多视角相机画面与此刻海拔经纬度！"""
+        self.vision_scout.yield_to_dialogue()
         tel = self.gps.state
         nearest_name = (
             self.blackboard.nearest_milestone["name"]
@@ -1166,6 +1167,8 @@ class TrailMateOrchestrator:
             if len(p.heard) == 1 and p.kind.startswith(("scout_", "maneuver_")):
                 self.gatekeeper.record_external_proactive(p.priority, track_unanswered=False)
         if self.working_memory.ack_sentence(turn_uid, sentence_index, spoken_text):
+            if companion := getattr(self, "companion", None):
+                companion.rapport.heard(spoken_text, self.blackboard.trip_day)
             self.follow_up_until = time.monotonic() + 12 if spoken_text.endswith(("？", "?")) else 0.0
         self._finish_playback()
 
@@ -1810,6 +1813,8 @@ class TrailMateOrchestrator:
                                       "priority": self._playback.priority})
             self.asr_vad.wakeword.mark_ai_turn_started(from_awake_dialogue=(not is_proactive))
             self.trailmate_status = "thinking"
+            if not is_proactive:
+                self.vision_scout.yield_to_dialogue()
             await self.broadcast({"type": "status", "copilot_status": "thinking"})
             self._sync_blackboard()
 
@@ -2060,7 +2065,9 @@ class TrailMateOrchestrator:
                 current_section=self.blackboard.current_section,
                 is_proactive_icebreak=("icebreak" in proactive_kind),
                 rich_mode=rich_mem,
+                joke_filter=self.companion.rapport.allows,
             )
+            memory_bundle["rapport"] = self.companion.rapport
             badge = memory_bundle.get("recall_badge")
             self.latest_recall_badge = badge
             await self.broadcast({"type": "memory_recall_badge", "badge": badge})

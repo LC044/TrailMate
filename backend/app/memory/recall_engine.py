@@ -164,6 +164,8 @@ class MemoryRecallEngine:
                 VALUES (?, ?, ?, ?, ?, ?)
                 ON CONFLICT(mem_key) DO UPDATE SET
                     trip_id = excluded.trip_id,
+                    category = excluded.category,
+                    origin_day = excluded.origin_day,
                     content = excluded.content,
                     confidence = MAX(companion_memories.confidence, excluded.confidence)
                 """,
@@ -223,6 +225,7 @@ class MemoryRecallEngine:
         current_section: str,
         is_proactive_icebreak: bool = False,
         rich_mode: bool = True,
+        joke_filter=None,
     ) -> dict[str, Any]:
         """
         为快脑组装跨天长期记忆块，并在触发历史回忆/共同梗时产出 HUD 微标 `recall_badge`：
@@ -233,8 +236,20 @@ class MemoryRecallEngine:
         past_chronicles = [c for c in chronicles if int(c["trip_day"]) < current_day]
 
         companion_items = self.list_companion_memories()
+        companion_items = [m for m in companion_items if int(m["origin_day"] or 1) <= current_day]
         jokes = [m for m in companion_items if m["category"] == "inside_joke"]
+        if joke_filter:
+            jokes = [j for j in jokes if joke_filter(j["content"])]
         prefs = [m for m in companion_items if m["category"] != "inside_joke"]
+
+        # An explicit interest in this turn outranks unrelated recent preferences.
+        query_pairs = {user_text[i:i+2] for i in range(len(user_text)-1)}
+        def relevance(m):
+            body=m["content"].removeprefix("车主偏好：")
+            return (sum(pair in body for pair in query_pairs),m["origin_day"] or 1)
+        prefs.sort(key=relevance,reverse=True)
+        if not is_proactive_icebreak:
+            jokes.sort(key=relevance,reverse=True)
 
         cap_scan_limit = 80 if rich_mode else 40
         with connect_memory_db(self.db_path) as conn:
@@ -363,5 +378,5 @@ class MemoryRecallEngine:
             "recall_badge": recall_badge,
             "recalled_capsules": top_caps,
             "past_chronicles_count": len(past_chronicles),
-            "inside_jokes": jokes[:joke_limit],
+            "inside_jokes": jokes[:24] if is_proactive_icebreak else jokes[:joke_limit],
         }
