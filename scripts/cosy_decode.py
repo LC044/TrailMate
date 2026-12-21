@@ -1,5 +1,6 @@
-"""Single-request CUDA graphs for CosyVoice2 speech decoding and streaming flow."""
+"""Single-request CUDA graphs for CosyVoice speech decoding and streaming flow."""
 
+from inspect import getmodule
 from uuid import uuid4
 
 import torch
@@ -8,9 +9,10 @@ import torch
 @torch.inference_mode()
 def accelerate_stream_start(decoder, warmup):
     """Capture up to two streaming shapes. Synthesis holds the model lock."""
-    from cosyvoice.flow import decoder as flow_module
     from cosyvoice.utils.mask import subsequent_chunk_mask
 
+    # V2's convolutional decoder and V3's DiT each import their own mask function.
+    flow_module = getmodule(type(decoder.estimator))
     upstream_mask = flow_module.add_optional_chunk_mask
 
     def static_mask(x, mask, dynamic, dynamic_left, decoding, chunk, left):
@@ -95,7 +97,7 @@ def accelerate_stream_start(decoder, warmup):
 
 
 def stream_cached_voice(engine, text, speaker_id, cancelled=None):
-    """Convert each complete CosyVoice2 block immediately, without polling."""
+    """Convert each complete CosyVoice block immediately, without polling."""
     model = engine.model
     data = engine.frontend.frontend_zero_shot(text, "", "", engine.sample_rate, speaker_id)
     prompt = data["flow_prompt_speech_token"]
@@ -129,9 +131,14 @@ def stream_cached_voice(engine, text, speaker_id, cancelled=None):
     model.hift_cache_dict[session] = None
     speech = generate()
     try:
+        silence = 0
         for token in speech:
             if cancelled is not None and cancelled.is_set():
                 return
+            # CosyVoice3 llm_job suppresses silence after five consecutive FSQ tokens.
+            silence = silence + 1 if token in model.silent_tokens else 0
+            if silence > 5:
+                continue
             tokens.append(token)
             if len(tokens) == boundary + lookahead:
                 # Match the native vocoder precision outside the language model.

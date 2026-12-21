@@ -124,6 +124,13 @@ class MemoryRecallEngine:
             if ev["event_type"] in ("route_change", "maneuver_highlight", "milestone_pass") and len(highlights) < 4:
                 highlights.append(f"{ev['title']}({(ev['summary'] or '')[:32]})")
 
+        # Include one photographed view even on days with many spoken entries.
+        for ev in reversed(tl_events):
+            if ev["starred"] and ev["photo_path"] and "视觉发现" in ev["title"]:
+                detail = (ev["summary"] or "").split("] ", 1)[-1]
+                highlights.insert(min(3, len(highlights)), f"在{ev['location_name']}收藏了画面「{detail[:50]}」")
+                break
+
         if not highlights and turns:
             user_lines = [t["spoken_text"] for t in turns if t["role"] == "user" and t["spoken_text"]]
             if user_lines:
@@ -257,6 +264,18 @@ class MemoryRecallEngine:
                 "SELECT * FROM memory_capsules WHERE trip_id = ? ORDER BY id DESC LIMIT ?",
                 (self.trip_id, cap_scan_limit),
             ).fetchall()
+            views = []
+            if re.search("风景|景色|景观|窗外|拍到|看到了|看到过|星标|收藏|雪山|彩虹|晚霞|经幡|云海", user_text):
+                target = current_day - 2 if "前天" in user_text else current_day - 1 if "昨天" in user_text else current_day
+                first = target if re.search("今天|刚才|昨天|前天", user_text) else 1
+                views = conn.execute(
+                    """SELECT trip_day,event_time,location_name,summary,title FROM timeline_events
+                       WHERE trip_id=? AND trip_day BETWEEN ? AND ? AND starred=1
+                       AND title LIKE '%视觉发现%' AND photo_path!=''
+                       ORDER BY trip_day DESC,event_time DESC,id DESC LIMIT 30""",
+                    (self.trip_id, first, target),
+                ).fetchall()
+                views.sort(key=lambda v: sum(pair in (v["summary"] or "") + v["title"] for pair in query_pairs), reverse=True)
             today_tl_rows = conn.execute(
                 """
                 SELECT event_time, title, location_name, altitude_m, summary, photo_path
@@ -310,6 +329,12 @@ class MemoryRecallEngine:
         top_caps = [c for _, c in scored_caps[:top_limit]]
 
         prompt_sections: list[str] = []
+        if views:
+            lines = [
+                f"第{v['trip_day']}天 {v['event_time'][-8:-3]} {v['location_name']} {(v['summary'] or '')[:140]}"
+                for v in views[:3 if rich_mode else 1]
+            ]
+            prompt_sections.append("[已收藏的历史画面，非现场实况，描述可能有误]\n" + "\n".join(lines))
         recall_badge: dict[str, Any] | None = None
 
         chron_limit = 12 if rich_mode else 6

@@ -108,6 +108,7 @@ class CameraRigService:
         self._probe_cache_mono: float = 0.0
 
         self._latest_frames: dict[str, Image.Image] = {}
+        self._published_at: dict[str, float] = {}
         self._live_uvc_slots: set[str] = set()
         self._viewers: dict[str, int] = {}
         self._wake_capture: dict[str, asyncio.Event] = {}
@@ -138,9 +139,20 @@ class CameraRigService:
 
     def _publish_frame(self, slot: str, frame: Image.Image) -> None:
         self._latest_frames[slot] = frame
+        self._published_at[slot] = time.monotonic()
         event = self._new_frame.pop(slot, None)
         if event:
             event.set()
+
+    def recent_scout_frames(self) -> dict[str, Image.Image]:
+        """Read-only references. Publishers replace frames, never modify an existing one."""
+        now = time.monotonic()
+        return {
+            slot: self._latest_frames[slot]
+            for slot in ("front", "left", "right")
+            if slot in self._live_uvc_slots and slot in self._latest_frames
+            and now - self._published_at.get(slot, float("-inf")) <= 3.0
+        }
 
     async def _pace_capture(self, slot: str, started: float) -> None:
         if self._viewers.get(slot):
@@ -516,7 +528,7 @@ for idx in range(max_dev):
             return {"ok": False, "error": f"video_decode_failed:{vp.name}"}
 
         spd = max(0.25, min(16.0, float(speed_multiplier or 1.0)))
-        self._latest_frames[slot] = first_frame
+        self._publish_frame(slot, first_frame)
         self._live_uvc_slots.add(slot)
         self._video_status[slot] = {
             "slot": slot,
@@ -639,8 +651,15 @@ for idx in range(max_dev):
 
             fail_streak = 0
             while self._running:
+                # Replay owns both the frame and the live flag, including while
+                # an earlier hardware open/read finishes on the worker thread.
+                if slot in self._video_status:
+                    await asyncio.sleep(0.25)
+                    continue
                 if cap is None:
                     cap = await asyncio.to_thread(_open_cam)
+                    if slot in self._video_status:
+                        continue
                     if cap is None:
                         self._live_uvc_slots.discard(slot)
                         await asyncio.sleep(5.0)
@@ -649,6 +668,8 @@ for idx in range(max_dev):
 
                 started = time.monotonic()
                 frame = await _read_in_thread(read_frame)
+                if slot in self._video_status:
+                    continue
                 if frame is not None:
                     fail_streak = 0
                     self._live_uvc_slots.add(slot)
@@ -669,13 +690,10 @@ for idx in range(max_dev):
         except asyncio.CancelledError:
             raise
         except Exception:
-            self._live_uvc_slots.discard(slot)
+            pass
         finally:
             # 仅当本任务仍是该机位当前注册任务时才清实时标记，避免旧任务取消时误清新机位状态
-            try:
-                if self._uvc_tasks.get(slot) is None or self._uvc_tasks.get(slot) is asyncio.current_task():
-                    self._live_uvc_slots.discard(slot)
-            except Exception:
+            if slot not in self._video_status and self._uvc_tasks.get(slot) in (None, asyncio.current_task()):
                 self._live_uvc_slots.discard(slot)
             if cap is not None:
                 try:

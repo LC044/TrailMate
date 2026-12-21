@@ -1,5 +1,5 @@
 """
-TrailMate 本地 RTX 4090 超拟真语音合成微服务 (基于阿里开源 FunAudioLLM/CosyVoice2-0.5B)：
+TrailMate 本地 RTX 4090 超拟真语音合成微服务 (基于阿里开源 FunAudioLLM/Fun-CosyVoice3-0.5B-2512)：
 - FP16 CUDA Graph 语音解码加速 + 启动预热 (Warmup) + `add_zero_shot_spk` 声纹特征常驻显存缓存；
 - 100% 离线车规级中文自驾文本数字/单位规范化 (`G318` -> `G三一八`、`4298m` -> `四千二百九十八米`、`-8℃` -> `零下八度`)，杜绝断网访问 ModelScope 卡顿；
 - 完整适配座舱 6 大声线预设 (`xiaoyi` / `xiaoxiao` / `xiaoni` 陕西方言指令 / `yunxi` / `yunjian` / `moss` 550W 低沉男声)；
@@ -27,7 +27,8 @@ ROOT_DIR = Path(__file__).resolve().parents[1]
 MODELS_DIR = ROOT_DIR / "data" / "models"
 COSY_REPO_DIR = MODELS_DIR / "cosyvoice_engine" / "CosyVoice"
 MATCHA_DIR = COSY_REPO_DIR / "third_party" / "Matcha-TTS"
-DEFAULT_WEIGHTS_DIR = MODELS_DIR / "CosyVoice2-0.5B"
+DEFAULT_WEIGHTS_DIR = MODELS_DIR / "Fun-CosyVoice3-0.5B"
+LEGACY_WEIGHTS_DIR = MODELS_DIR / "CosyVoice2-0.5B"
 PROMPTS_DIR = MODELS_DIR / "cosyvoice_prompts"
 
 if str(COSY_REPO_DIR) not in sys.path:
@@ -248,12 +249,17 @@ class TTSRequest(BaseModel):
     speed: float = 1.0
 
 
-app = FastAPI(title="TrailMate CosyVoice2-0.5B Local GPU Engine", version="1.1.0")
+app = FastAPI(title="TrailMate CosyVoice Local GPU Engine", version="1.1.0")
 
 
 class CosyVoice2Runtime:
-    def __init__(self, model_dir: Path) -> None:
+    def __init__(self, model_dir: Path, *, rl: bool = False) -> None:
         self.model_dir = model_dir
+        self.v3 = (model_dir / "cosyvoice3.yaml").is_file()
+        self.rl = rl
+        if rl and not self.v3:
+            raise ValueError("--rl requires a CosyVoice3 model directory")
+        self.engine_name = ("CosyVoice3-0.5B" if self.v3 else "CosyVoice2-0.5B") + ("-RL" if rl else "")
         self.engine: Any = None
         self.sample_rate: int = 24000
         self.device: str = "cuda" if torch.cuda.is_available() else "cpu"
@@ -286,16 +292,24 @@ class CosyVoice2Runtime:
 
         t0 = time.perf_counter()
         print(
-            f"[CosyVoice2] Loading {self.model_dir} "
+            f"[CosyVoice] Loading {self.model_dir} "
             f"(device={self.device}, fp16={self.fp16}, load_jit={self.load_jit})..."
         )
-        self.engine = CosyVoice2(
+        factory = CosyVoice2
+        if self.v3:
+            from cosyvoice.cli.cosyvoice import CosyVoice3
+            factory = CosyVoice3
+        self.engine = factory(
             model_dir=str(self.model_dir),
-            load_jit=self.load_jit,
+            **({} if self.v3 else {"load_jit": self.load_jit}),
             load_trt=False,
             load_vllm=False,
             fp16=self.fp16,
         )
+        if self.rl:
+            weights = torch.load(self.model_dir / "llm.rl.pt", map_location="cpu", weights_only=True)
+            self.engine.model.llm.load_state_dict(weights, strict=True)
+            del weights
         self.decode_mode = "native"
         if self.fp16 and os.getenv("COSY_CUDA_GRAPH", "1") != "0":
             try:
@@ -304,7 +318,7 @@ class CosyVoice2Runtime:
                 install_fast_decode(self.engine.model.llm)
                 self.decode_mode = "cuda_graph"
             except Exception as exc:
-                print(f"[CosyVoice2] Using native decoder: {exc!r}")
+                print(f"[CosyVoice] Using native decoder: {exc!r}")
         # Workaround: this host's torch 2.3.1+cu121 cuFFT crashes with an access
         # violation on any CUDA FFT call (torch.fft.* / torch.stft). HiFT only
         # needs two tiny STFT/ISTFT ops (n_fft=16), so run them on CPU (sub-ms)
@@ -336,7 +350,7 @@ class CosyVoice2Runtime:
 
                 hift._stft = _cpu_stft.__get__(hift, type(hift))
                 hift._istft = _cpu_istft.__get__(hift, type(hift))
-                print("[CosyVoice2] HiFT STFT/ISTFT pinned to CPU (CUDA cuFFT crash workaround)")
+                print("[CosyVoice] HiFT STFT/ISTFT pinned to CPU (CUDA cuFFT crash workaround)")
         self.sample_rate = int(getattr(self.engine, "sample_rate", 24000))
         self._moss_reverb_ir = self._build_moss_550w_reverb_ir(self.sample_rate)
         self._register_builtin_and_custom_voices()
@@ -347,23 +361,22 @@ class CosyVoice2Runtime:
                 from cosy_decode import accelerate_stream_start
 
                 self.flow_graphs = accelerate_stream_start(self.engine.model.flow.decoder, self._warmup)
-                print(f"[CosyVoice2] Streaming flow graphs: {len(self.flow_graphs)}")
+                print(f"[CosyVoice] Streaming flow graphs: {len(self.flow_graphs)}")
                 self.priority_stream = (
                     len(self.flow_graphs) == 2 and os.getenv("COSY_PRIORITY_STREAM", "1") != "0"
-                    and type(self.engine.model).__name__ == "CosyVoice2Model"
-                    and not self.engine.model.silent_tokens
+                    and type(self.engine.model).__name__ in ("CosyVoice2Model", "CosyVoice3Model")
                 )
                 if self.priority_stream:
                     list(self.iter_wav_chunks_tagged("咱们出发吧，今天沿着河谷往前走。"))
             except Exception as exc:
-                print(f"[CosyVoice2] Using native flow: {exc!r}")
+                print(f"[CosyVoice] Using native flow: {exc!r}")
         else:
             self._warmup()
         if self.fp16:
             torch.cuda.synchronize()  # Never advertise a failed CUDA context as ready.
         self.ready = True
         print(
-            f"[CosyVoice2] Ready in {time.perf_counter() - t0:.2f}s | sample_rate={self.sample_rate}Hz | "
+            f"[CosyVoice] Ready in {time.perf_counter() - t0:.2f}s | sample_rate={self.sample_rate}Hz | "
             f"presets={list(self.registered_presets.keys())}"
         )
 
@@ -453,6 +466,12 @@ class CosyVoice2Runtime:
             wav_p, txt = self._resolve_prompt_pair(pid, spec["base_wav"], spec["base_txt"])
             mode = spec["mode"]
             spk_cache_id = f"tc_{pid}"
+            if self.v3:
+                if mode == "cross_lingual" or (mode == "zero_shot" and not txt):
+                    mode = "instruct2"
+                    spec["instruct"] = "You are a helpful assistant.<|endofprompt|>"
+                elif mode == "zero_shot" and "<|endofprompt|>" not in txt:
+                    txt = "You are a helpful assistant.<|endofprompt|>" + txt
             cached = False
             if wav_p.is_file():
                 try:
@@ -473,7 +492,7 @@ class CosyVoice2Runtime:
                         self.engine.add_zero_shot_spk(txt, str(wav_p), spk_cache_id)
                         cached = True
                 except Exception as exc:
-                    print(f"[CosyVoice2] pre-cache ({pid}) fallback: {exc}")
+                    print(f"[CosyVoice] pre-cache ({pid}) fallback: {exc}")
             self.registered_presets[pid] = {
                 "wav_path": str(wav_p),
                 "prompt_text": txt,
@@ -490,7 +509,7 @@ class CosyVoice2Runtime:
             if "moss" in self.registered_presets:
                 _ = self.synthesize_wav("系统就绪。", preset="moss")
         except Exception as exc:
-            print(f"[CosyVoice2] Warmup note: {exc}")
+            print(f"[CosyVoice] Warmup note: {exc}")
 
     @staticmethod
     def _build_moss_550w_reverb_ir(sr: int) -> np.ndarray:
@@ -711,9 +730,9 @@ class CosyVoice2Runtime:
                 block = events.get()
                 if isinstance(block, Exception):
                     if first:
-                        print(f"[CosyVoice2] stream failed: {block}")
+                        print(f"[CosyVoice] stream failed: {block}")
                         return
-                    print(f"[CosyVoice2] stream interrupted: {block}")
+                    print(f"[CosyVoice] stream interrupted: {block}")
                     return
                 if block is None:
                     if pending.size:
@@ -766,7 +785,7 @@ class CosyVoice2Runtime:
                         return None
                     except Exception as exc:
                         self.priority_stream = False
-                        print(f"[CosyVoice2] Priority stream disabled: {exc!r}")
+                        print(f"[CosyVoice] Priority stream disabled: {exc!r}")
                         # Only retry before the first sample, never repeat speech.
                         if emitted:
                             raise
@@ -923,7 +942,7 @@ def get_health() -> dict[str, Any]:
     return {
         "ok": True,
         "ready": True,
-        "engine": "CosyVoice2-0.5B",
+        "engine": runtime_holder.engine_name,
         "device": runtime_holder.device,
         "fp16": runtime_holder.fp16,
         "jit": runtime_holder.load_jit,
@@ -968,14 +987,21 @@ def post_tts(req: TTSRequest) -> Response:
 
 def main() -> None:
     global runtime_holder
-    parser = argparse.ArgumentParser(description="TrailMate Local CosyVoice2-0.5B RTX 4090 Server")
+    parser = argparse.ArgumentParser(description="TrailMate Local CosyVoice RTX 4090 Server")
     parser.add_argument("--host", type=str, default="0.0.0.0")
     parser.add_argument("--port", type=int, default=9880)
-    parser.add_argument("--model-dir", type=str, default=str(DEFAULT_WEIGHTS_DIR))
+    parser.add_argument("--model-dir", type=Path)
+    parser.add_argument("--rl", action="store_true", help="Load CosyVoice3 llm.rl.pt")
     args = parser.parse_args()
 
     os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
-    runtime_holder = CosyVoice2Runtime(Path(args.model_dir))
+    v3_dir = os.getenv("COSY_V3_RL_DIR") if args.model_dir is None else None
+    model_dir = args.model_dir or (Path(v3_dir) if v3_dir else DEFAULT_WEIGHTS_DIR)
+    use_rl = args.rl or args.model_dir is None
+    if not args.model_dir and not v3_dir and not args.rl:
+        if not all((model_dir / f).is_file() for f in ("cosyvoice3.yaml", "llm.rl.pt", "llm.pt", "flow.pt", "hift.pt")):
+            model_dir, use_rl = LEGACY_WEIGHTS_DIR, False
+    runtime_holder = CosyVoice2Runtime(model_dir, rl=use_rl)
     runtime_holder.load()
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
 

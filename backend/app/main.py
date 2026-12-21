@@ -261,6 +261,7 @@ class TrailMateOrchestrator:
             amap_key=settings.amap_web_key,
             active_trip_id=self.active_trip_id,
         )
+        self.trip_manager.corridor_prefetch.roadbook = self.roadbook
         self.roadbook.sync_trip_mode(
             self._cached_trip_profile["trip_id"],
             self._cached_trip_profile["route_mode"],
@@ -358,6 +359,7 @@ class TrailMateOrchestrator:
             is_busy_fn=lambda: self.trailmate_status != "idle" or self._playback is not None,
             gatekeeper=self.gatekeeper,
             on_visual_snapshot=self._handle_scout_snapshot,
+            on_silent_save=self._sync_scout_memory,
             is_moss_fn=self.is_moss_active,
         )
 
@@ -375,7 +377,7 @@ class TrailMateOrchestrator:
         # 伴侣身份档案全局持久化（助手名字 / 对主驾称呼 / 形象 / 性格 / 险段自动 MOSS），重启不丢
         self.companion_store = CompanionProfileStore(self.companion_profile_path)
         _cprof = self.companion_store.get()
-        self.active_avatar_id: str = str(_cprof.get("avatar_id") or "hiyori")
+        self.active_avatar_id: str = str(_cprof.get("avatar_id") or "mao_pro")
         self.companion_personality: str = str(_cprof.get("personality") or "lively_cute")
         self.expression_until = 0.0
         self.expression = _cprof["expression"]
@@ -472,7 +474,7 @@ class TrailMateOrchestrator:
             return None
         avatar = selected.get("avatar", self.active_avatar_id)
         if avatar == "moss_core" and "avatar" not in selected:
-            avatar = "hiyori"
+            avatar = "mao_pro"
         meta = AVATAR_CATALOG[avatar]
         voice = selected.get("voice", self.tts.voice_preset)
         personality = selected.get("personality", self.companion_personality)
@@ -536,6 +538,8 @@ class TrailMateOrchestrator:
             if isinstance(saved.get("tts"), dict):
                 self.tts.apply_engine_settings(saved["tts"])
             ext = saved.get("external_apis")
+            if isinstance(ext, dict):
+                self.roadbook.weather = self.roadbook.weather.updated(ext)
             if isinstance(ext, dict) and "amap_web_key" in ext:
                 k = str(ext.get("amap_web_key") or "").strip()
                 settings.amap_web_key = k
@@ -564,6 +568,7 @@ class TrailMateOrchestrator:
                 "volc_voice_type": self.tts.volc_voice_type,
             },
             "external_apis": {
+                **self.roadbook.weather.options(),
                 "amap_web_key": settings.amap_web_key,
             },
         }
@@ -583,6 +588,7 @@ class TrailMateOrchestrator:
             "asr": self.asr_vad.get_engine_config_dict(),
             "tts": self.tts.get_engine_config_dict(),
             "external_apis": {
+                **self.roadbook.weather.options(public=True),
                 "has_amap_key": has_amap,
                 "amap_key_masked": self._mask_api_secret(amap_k),
             },
@@ -591,12 +597,18 @@ class TrailMateOrchestrator:
     def update_engines_from_payload(self, payload: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(payload, dict):
             return self.get_engines_public_dict()
+        ext = payload.get("external_apis")
+        if isinstance(ext, dict):
+            try:
+                weather = self.roadbook.weather.updated(ext)
+            except (ValueError, TypeError, AttributeError):
+                return {"error": "请检查天气优先级与和风 API Host（应以 .qweatherapi.com 结尾）"}
         if isinstance(payload.get("asr"), dict):
             self.asr_vad.apply_engine_settings(payload["asr"])
         if isinstance(payload.get("tts"), dict):
             self.tts.apply_engine_settings(payload["tts"])
-        ext = payload.get("external_apis")
         if isinstance(ext, dict):
+            self.roadbook.weather = weather
             if ext.get("clear_amap_key") is True:
                 settings.amap_web_key = ""
                 self.trip_manager.amap_key = ""
@@ -1063,7 +1075,7 @@ class TrailMateOrchestrator:
             return ("汪！我在呢，请讲！", "happy")
         if self.active_avatar_id == "zhongli":
             return ("我在，请讲。", "calm")
-        meta = AVATAR_CATALOG.get(self.active_avatar_id, AVATAR_CATALOG["hiyori"])
+        meta = AVATAR_CATALOG.get(self.active_avatar_id, AVATAR_CATALOG["mao_pro"])
         if meta.get("gender") == "male" or self.tts.voice_preset in ("yunxi", "yunjian"):
             return ("我在，你说！", "happy")
         if self.tts.voice_preset == "xiaoni":
@@ -1075,7 +1087,7 @@ class TrailMateOrchestrator:
         if bool(ident.get("moss_mode")):
             moss_name = str(ident.get("assistant_name") or "MOSS")
             return (f"{moss_name}转入静默守候，随时待命。", "calm")
-        meta = AVATAR_CATALOG.get(self.active_avatar_id, AVATAR_CATALOG["hiyori"])
+        meta = AVATAR_CATALOG.get(self.active_avatar_id, AVATAR_CATALOG["mao_pro"])
         if meta.get("gender") == "male" or self.tts.voice_preset in ("yunxi", "yunjian"):
             return ("好嘞，有事随时叫我。", "calm")
         return ("好嘞，有需要随时喊我呀~", "calm")
@@ -1128,6 +1140,9 @@ class TrailMateOrchestrator:
     async def _handle_scout_snapshot(self, snapshot_payload: dict[str, Any]) -> None:
         self.latest_snapshot = snapshot_payload
         await self.broadcast(snapshot_payload)
+        await self._sync_scout_memory()
+
+    async def _sync_scout_memory(self) -> None:
         await self.broadcast({"type": "memory_sync", "overview": self.build_memory_overview()})
 
     def _playback_allowed(self) -> bool:
@@ -1410,7 +1425,7 @@ class TrailMateOrchestrator:
         )
 
     def current_prompt_state(self, force_moss: bool = False, user_query: str = "") -> dict[str, Any]:
-        meta = AVATAR_CATALOG.get(self.active_avatar_id, AVATAR_CATALOG["hiyori"])
+        meta = AVATAR_CATALOG.get(self.active_avatar_id, AVATAR_CATALOG["mao_pro"])
         ident = self.get_companion_identity(force_moss=force_moss)
         use_moss = bool(ident["moss_mode"])
         is_male = (not use_moss) and (
@@ -1547,6 +1562,12 @@ class TrailMateOrchestrator:
                     "wakeword": self.asr_vad.wakeword.get_status(),
                 }
             )
+            note = "已立即热生效并持久化，无需重启；后续回复请立即使用新的名字/称呼。"
+            if ident.get("moss_mode") and "assistant_name" in patch:
+                note = (
+                    "称呼设置已热生效；但当前为 MOSS 模式，固定称为「MOSS」，数字人昵称不生效"
+                    "（已保存，切回其他形象/声线后自动恢复）。"
+                )
             return {
                 "ok": True,
                 "assistant_name": ident["assistant_name"],
@@ -1554,7 +1575,7 @@ class TrailMateOrchestrator:
                 "driver_address_mode": ident["driver_address_mode"],
                 "assistant_self_ref": ident["assistant_self_ref"],
                 "wake_words": ident["wake_words"],
-                "note": "已立即热生效并持久化，无需重启；后续回复请立即使用新的名字/称呼。",
+                "note": note,
             }
 
         if name == "trigger_avatar_gesture":
@@ -2477,6 +2498,8 @@ async def post_engines_config(request: Request) -> dict[str, Any]:
         orchestrator.update_engines_from_payload,
         payload if isinstance(payload, dict) else {},
     )
+    if "error" in updated:
+        return {"ok": False, **updated}
     hud_state = orchestrator.build_hud_state()
     await orchestrator.broadcast(hud_state)
     return {
@@ -2565,6 +2588,23 @@ async def post_test_tts_engine(req: TTSTestRequest) -> dict[str, Any]:
     except Exception as exc:
         latency_ms = int((_time.perf_counter() - t0) * 1000)
         return {"ok": False, "latency_ms": latency_ms, "error": str(exc)[:120]}
+
+
+@app.post("/api/engines/weather/test")
+async def test_weather_order(request: Request) -> dict[str, Any]:
+    from .roadbook.weather import weather_brief
+
+    ext = await request.json()
+    try:
+        key = "" if ext.get("clear_amap_key") else (ext.get("amap_web_key") or settings.amap_web_key)
+        repo = RoadbookRepository(settings.db_path, amap_key=key)
+        router = repo.weather.updated(orchestrator.roadbook.weather.options()).updated(ext)
+    except (ValueError, TypeError, AttributeError):
+        return {"ok": False, "error": "请检查优先级与和风 API Host"}
+    live = await router.current(30.05, 101.96, "康定", adcode="513301")
+    if not live:
+        return {"ok": False, "error": "没有可用天气服务，请检查启用状态、密钥和网络"}
+    return {"ok": True, "summary": weather_brief(live)}
 
 
 @app.post("/api/engines/amap/test")
@@ -3562,7 +3602,7 @@ async def post_tts_voice(req: VoicePresetRequest) -> dict[str, Any]:
             moss_name = str(ident.get("assistant_name") or "MOSS")
             orchestrator.spawn(
                 orchestrator.speak_preview_line(
-                    f"{moss_name}提示您：550W险段护航协议已激活，高危冰雪垭口与急弯路段将由{moss_name}自动接管。",
+                    f"{moss_name}提示您：MOSS险段护航协议已激活，高危冰雪垭口与急弯路段将由{moss_name}自动接管。",
                     emotion="calm",
                     voice_override="moss",
                 )
@@ -3574,7 +3614,7 @@ async def post_tts_voice(req: VoicePresetRequest) -> dict[str, Any]:
                 "xiaoni": "哈喽老乡！咱从西安一路自驾去拉萨，有啥风景随时喊我记下来嗷！",
                 "yunxi": "兄弟好嘞！副驾交给我，这一趟三一八进藏咱哥俩痛快走起！",
                 "yunjian": "旅途漫长，山高路远，前方路况与沿途风物便由我为你留意。",
-                "moss": "550W量子领航核心已上线。道路千万条，安全第一条；将全程监控G318海拔与暗冰态势。",
+                "moss": "MOSS已上线。道路千万条，安全第一条；将全程监控G318海拔与暗冰态势。",
             }
             line = preview_lines.get(info["preset"], preview_lines["xiaoyi"])
             emo = "calm" if info["preset"] == "moss" else "happy"

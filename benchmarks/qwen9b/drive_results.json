@@ -1,0 +1,451 @@
+{
+  "before": {
+    "continuous": {
+      "2": {
+        "requests": 2,
+        "events": [
+          "scout_weather_fog_care"
+        ],
+        "records": 1
+      },
+      "3": {
+        "requests": 4,
+        "events": [
+          "scout_periodic_discovery"
+        ],
+        "records": 2
+      },
+      "4": {
+        "requests": 3,
+        "events": [
+          "scout_weather_fog_care",
+          "scout_tunnel_exit"
+        ],
+        "records": 2
+      },
+      "1": {
+        "requests": 3,
+        "events": [],
+        "records": 2
+      },
+      "23": {
+        "requests": 2,
+        "events": [
+          "scout_periodic_discovery"
+        ],
+        "records": 2
+      },
+      "22": {
+        "requests": 4,
+        "events": [
+          "scout_periodic_discovery"
+        ],
+        "records": 2
+      },
+      "0": {
+        "requests": 4,
+        "events": [],
+        "records": 0
+      }
+    },
+    "probes": [
+      {
+        "clip": 2,
+        "frame": 0,
+        "expected": "dense_fog_cloud",
+        "decision": "dense_fog_cloud",
+        "category": "dense_fog_cloud"
+      },
+      {
+        "clip": 2,
+        "frame": 29,
+        "expected": "dense_fog_cloud",
+        "decision": "dense_fog_cloud",
+        "category": "dense_fog_cloud"
+      },
+      {
+        "clip": 3,
+        "frame": 0,
+        "expected": "prayer_flags_pass",
+        "decision": "prayer_flags_pass",
+        "category": "prayer_flags_pass"
+      },
+      {
+        "clip": 3,
+        "frame": 18,
+        "expected": "quiet",
+        "decision": "snow_peak_vista",
+        "category": "snow_peak_vista"
+      },
+      {
+        "clip": 3,
+        "frame": 35,
+        "expected": "quiet",
+        "decision": "snow_peak_vista",
+        "category": "snow_peak_vista"
+      },
+      {
+        "clip": 3,
+        "frame": 44,
+        "expected": "quiet",
+        "decision": "snow_peak_vista",
+        "category": "snow_peak_vista"
+      },
+      {
+        "clip": 4,
+        "frame": 0,
+        "expected": "quiet",
+        "decision": "dense_fog_cloud",
+        "category": "dense_fog_cloud"
+      },
+      {
+        "clip": 4,
+        "frame": 16,
+        "expected": "quiet",
+        "decision": "quiet",
+        "category": "ordinary_road"
+      },
+      {
+        "clip": 4,
+        "frame": 25,
+        "expected": "quiet",
+        "decision": "quiet",
+        "category": "tunnel_interior"
+      },
+      {
+        "clip": 4,
+        "frame": 36,
+        "expected": "quiet",
+        "decision": "quiet",
+        "category": "tunnel_interior"
+      },
+      {
+        "clip": 4,
+        "frame": 43,
+        "expected": "quiet",
+        "decision": "quiet",
+        "category": "ordinary_road"
+      },
+      {
+        "clip": 1,
+        "frame": 12,
+        "expected": "quiet",
+        "decision": "open_landscape",
+        "category": "open_landscape"
+      },
+      {
+        "clip": 1,
+        "frame": 25,
+        "expected": "quiet",
+        "decision": "quiet",
+        "category": "ordinary_road"
+      },
+      {
+        "clip": 23,
+        "frame": 0,
+        "expected": "quiet",
+        "decision": "snow_peak_vista",
+        "category": "snow_peak_vista"
+      },
+      {
+        "clip": 23,
+        "frame": 15,
+        "expected": "quiet",
+        "decision": "quiet",
+        "category": "ordinary_road"
+      },
+      {
+        "clip": 22,
+        "frame": 0,
+        "expected": "quiet",
+        "decision": "quiet",
+        "category": "ordinary_road"
+      },
+      {
+        "clip": 22,
+        "frame": 15,
+        "expected": "quiet",
+        "decision": "open_landscape",
+        "category": "open_landscape"
+      },
+      {
+        "clip": 22,
+        "frame": 37,
+        "expected": "quiet",
+        "decision": "quiet",
+        "category": "ordinary_road"
+      },
+      {
+        "clip": 0,
+        "frame": 0,
+        "expected": "quiet",
+        "decision": "quiet",
+        "category": "ordinary_road"
+      },
+      {
+        "clip": 0,
+        "frame": 22,
+        "expected": "quiet",
+        "decision": "quiet",
+        "category": "ordinary_road"
+      },
+      {
+        "clip": 0,
+        "frame": 42,
+        "expected": "quiet",
+        "decision": "quiet",
+        "category": "ordinary_road"
+      },
+      {
+        "clip": 25,
+        "frame": 1,
+        "expected": "scenery",
+        "decision": "scenery",
+        "category": "canyon_gorge"
+      },
+      {
+        "clip": 25,
+        "frame": 4,
+        "expected": "scenery",
+        "decision": "scenery",
+        "category": "open_landscape"
+      },
+      {
+        "clip": 26,
+        "frame": 1,
+        "expected": "scenery",
+        "decision": "scenery",
+        "category": "snow_peak_vista"
+      },
+      {
+        "clip": 26,
+        "frame": 4,
+        "expected": "quiet",
+        "decision": "quiet",
+        "category": "ordinary_road"
+      }
+    ]
+  },
+  "after": {
+    "continuous": {
+      "2": {
+        "requests": 2,
+        "events": [
+          "scout_weather_fog_care"
+        ],
+        "records": 1
+      },
+      "3": {
+        "requests": 4,
+        "events": [
+          "scout_periodic_discovery"
+        ],
+        "records": 1
+      },
+      "4": {
+        "requests": 3,
+        "events": [
+          "scout_tunnel_exit"
+        ],
+        "records": 0
+      },
+      "1": {
+        "requests": 3,
+        "events": [],
+        "records": 0
+      },
+      "23": {
+        "requests": 2,
+        "events": [],
+        "records": 0
+      },
+      "22": {
+        "requests": 4,
+        "events": [],
+        "records": 0
+      },
+      "0": {
+        "requests": 4,
+        "events": [],
+        "records": 0
+      }
+    },
+    "probes": [
+      {
+        "clip": 2,
+        "frame": 0,
+        "expected": "dense_fog_cloud",
+        "decision": "dense_fog_cloud",
+        "category": "dense_fog_cloud"
+      },
+      {
+        "clip": 2,
+        "frame": 29,
+        "expected": "dense_fog_cloud",
+        "decision": "dense_fog_cloud",
+        "category": "dense_fog_cloud"
+      },
+      {
+        "clip": 3,
+        "frame": 0,
+        "expected": "prayer_flags_pass",
+        "decision": "prayer_flags_pass",
+        "category": "prayer_flags_pass"
+      },
+      {
+        "clip": 3,
+        "frame": 18,
+        "expected": "quiet",
+        "decision": "quiet",
+        "category": "ordinary_road"
+      },
+      {
+        "clip": 3,
+        "frame": 35,
+        "expected": "quiet",
+        "decision": "quiet",
+        "category": "ordinary_road"
+      },
+      {
+        "clip": 3,
+        "frame": 44,
+        "expected": "quiet",
+        "decision": "quiet",
+        "category": "ordinary_road"
+      },
+      {
+        "clip": 4,
+        "frame": 0,
+        "expected": "quiet",
+        "decision": "quiet",
+        "category": "unclear"
+      },
+      {
+        "clip": 4,
+        "frame": 16,
+        "expected": "quiet",
+        "decision": "quiet",
+        "category": "ordinary_road"
+      },
+      {
+        "clip": 4,
+        "frame": 25,
+        "expected": "quiet",
+        "decision": "quiet",
+        "category": "tunnel_interior"
+      },
+      {
+        "clip": 4,
+        "frame": 36,
+        "expected": "quiet",
+        "decision": "quiet",
+        "category": "tunnel_interior"
+      },
+      {
+        "clip": 4,
+        "frame": 43,
+        "expected": "quiet",
+        "decision": "quiet",
+        "category": "ordinary_road"
+      },
+      {
+        "clip": 1,
+        "frame": 12,
+        "expected": "quiet",
+        "decision": "quiet",
+        "category": "open_landscape"
+      },
+      {
+        "clip": 1,
+        "frame": 25,
+        "expected": "quiet",
+        "decision": "quiet",
+        "category": "ordinary_road"
+      },
+      {
+        "clip": 23,
+        "frame": 0,
+        "expected": "quiet",
+        "decision": "quiet",
+        "category": "ordinary_road"
+      },
+      {
+        "clip": 23,
+        "frame": 15,
+        "expected": "quiet",
+        "decision": "quiet",
+        "category": "ordinary_road"
+      },
+      {
+        "clip": 22,
+        "frame": 0,
+        "expected": "quiet",
+        "decision": "quiet",
+        "category": "ordinary_road"
+      },
+      {
+        "clip": 22,
+        "frame": 15,
+        "expected": "quiet",
+        "decision": "quiet",
+        "category": "snow_peak_vista"
+      },
+      {
+        "clip": 22,
+        "frame": 37,
+        "expected": "quiet",
+        "decision": "quiet",
+        "category": "ordinary_road"
+      },
+      {
+        "clip": 0,
+        "frame": 0,
+        "expected": "quiet",
+        "decision": "quiet",
+        "category": "ordinary_road"
+      },
+      {
+        "clip": 0,
+        "frame": 22,
+        "expected": "quiet",
+        "decision": "quiet",
+        "category": "ordinary_road"
+      },
+      {
+        "clip": 0,
+        "frame": 42,
+        "expected": "quiet",
+        "decision": "quiet",
+        "category": "ordinary_road"
+      },
+      {
+        "clip": 25,
+        "frame": 1,
+        "expected": "scenery",
+        "decision": "scenery",
+        "category": "canyon_gorge"
+      },
+      {
+        "clip": 25,
+        "frame": 4,
+        "expected": "scenery",
+        "decision": "quiet",
+        "category": "ordinary_road"
+      },
+      {
+        "clip": 26,
+        "frame": 1,
+        "expected": "scenery",
+        "decision": "scenery",
+        "category": "open_landscape"
+      },
+      {
+        "clip": 26,
+        "frame": 4,
+        "expected": "quiet",
+        "decision": "quiet",
+        "category": "ordinary_road"
+      }
+    ]
+  }
+}

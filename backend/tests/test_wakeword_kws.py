@@ -43,6 +43,8 @@ async def test_sherpa_kws_real_audio_wakeword_and_continuous_window(tmp_path: Pa
     )
     assert asr.init_models() is True
     assert asr.kws_ready is True
+    # 本用例沿用经典「小豆」角色场景验证唤醒词全链路
+    asr.wakeword.sync_avatar_context("hiyori", force_moss=False, custom_name="")
 
     # 开启唤醒词模式：默认跟随角色小豆 + 自定义“小爱同学”
     st0 = asr.wakeword.update_config(

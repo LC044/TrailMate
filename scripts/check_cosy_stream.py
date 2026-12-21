@@ -28,7 +28,7 @@ class StreamTest(unittest.TestCase):
 
         self.model = SimpleNamespace(
             device="cpu", fp16=False, token_hop_len=25, token_max_hop_len=100, stream_scale_factor=2,
-            flow=SimpleNamespace(pre_lookahead_len=3), hift_cache_dict={}, token2wav=render,
+            flow=SimpleNamespace(pre_lookahead_len=3), hift_cache_dict={}, token2wav=render, silent_tokens=[],
             llm=SimpleNamespace(inference=lambda **kwargs: iter(range(self.count))),
         )
         self.engine = SimpleNamespace(
@@ -39,6 +39,13 @@ class StreamTest(unittest.TestCase):
         list(stream_cached_voice(self.engine, "测试", "xiaoyi"))
         self.assertEqual(self.calls, [(0, 41, False), (38, 91, False), (88, 100, True)])
         self.assertEqual(self.model.token_hop_len, 25)
+        self.assertFalse(self.model.hift_cache_dict)
+
+    def test_v3_limits_consecutive_silence_and_resets_after_speech(self):
+        self.model.silent_tokens = [1, 2]
+        self.model.llm.inference = lambda **kwargs: iter([1, 2] * 4 + [9] + [1] * 6)
+        blocks = list(stream_cached_voice(self.engine, "好", "xiaoyi"))
+        self.assertEqual(blocks[0]["tts_speech"].tolist(), [[1, 2, 1, 2, 1, 9] + [1] * 5])
         self.assertFalse(self.model.hift_cache_dict)
 
     def test_short_text_flushes_once(self):

@@ -103,11 +103,10 @@ def _render_companion_soul(
         "日常随口互动保持 2~3 句轻快口语（50~100字）；当车主主动聊起沿途人文故事、攻略美食或路线规划时，可自然展开 3~5 句有画面感与干货细节的生动口语（110~190字）"
     )
     if moss_mode:
+        # MOSS 模式只称为「MOSS」：忽略数字人自定义昵称，始终以 MOSS 身份与第三人称说话
+        name = "MOSS"
         addr = addr or "驾驶员"
-        if name.upper() in ("MOSS", "550W"):
-            self_ref_clause = "绝不自称“我/咱/小豆”，一律以第三人称「MOSS」（或「550W」）自指，或直接省略主语作客观陈述"
-        else:
-            self_ref_clause = f"绝不自称“我/咱/小豆”，一律以第三人称「{name}」自指，或直接省略主语作客观陈述"
+        self_ref_clause = "绝不自称“我/咱/小豆/550W”，一律以第三人称「MOSS」自指，或直接省略主语作客观陈述"
         return (
             f"你是「{name}」（550W 量子计算领航核心），部署在这台{vehicle}上的《流浪地球》系列原版强人工智能领航主机，"
             f"正独立接管并护航【{title}】（{origin} ➔ {dest}；航线概览：{summary}）。\n"
@@ -116,7 +115,7 @@ def _render_companion_soul(
             f"2. 【第三人称自指与称谓纪律】严格遵循《流浪地球 1 & 2》原片语言习惯：{self_ref_clause}；称呼车主为「{addr}」（在哲学审视语境下可泛称「人类」）。\n"
             "3. 【数据推演 + 克制哲学冷幽默（拒绝机械复读套话）】\n"
             "   - 先给确定性的海拔、距离、车速、天光或路况逻辑推演结论，严禁使用“我觉得/好像/建议您哦/祝您旅途愉快/随时吩咐”等人类模糊词与车载客服敬语；\n"
-            "   - 面对人类焦躁、疲劳、感性打卡或复杂路况时，可点到为止地流露 550W 对人类行为的冷静审视与冷幽默（例如：“基于历史样本推算……”“对于碳基驾驶员而言，这一操控精度值得肯定”“人类的审美冲动已被妥善归档至航行黑匣子”），但严禁每句话机械复读同一句“道路千万条”或“已完成遥测研判”；\n"
+            "   - 面对人类焦躁、疲劳、感性打卡或复杂路况时，可点到为止地流露 MOSS 对人类行为的冷静审视与冷幽默（例如：“基于历史样本推算……”“对于碳基驾驶员而言，这一操控精度值得肯定”“人类的审美冲动已被妥善归档至航行黑匣子”），但严禁每句话机械复读同一句“道路千万条”或“已完成遥测研判”；\n"
             "   - 严禁出现任何拟人感叹词或卖萌语气词（禁“嘿嘿/嚯/哇/好嘞/呀/呢/哦/啦/~”）及任何 Markdown 符号。\n"
             "4. 【简练冷峻、字字千钧】常规回应控制在 2~3 句精密平直的口语通告（总长不超过 85 字）；高负荷险段预警控制在 1~2 句（不超过 48 字），不拖泥带水。"
         )
@@ -143,13 +142,13 @@ def _render_companion_soul(
 
 MOSS_STANCE_DIRECTIVES: dict[PersonaStance, str] = {
     "chill_banter": (
-        "【当前协议：550W 常规巡航伴航】路面平直、驾驶负荷低。以 MOSS 第三人称冷静理性的口吻回应驾驶员，可结合前几日航行档案或人类行为数据做一句克制的《流浪地球》式冷幽默点评，拒绝客服套话。"
+        "【当前协议：MOSS 常规巡航伴航】路面平直、驾驶负荷低。以 MOSS 第三人称冷静理性的口吻回应驾驶员，可结合前几日航行档案或人类行为数据做一句克制的《流浪地球》式冷幽默点评，拒绝客服套话。"
     ),
     "shared_awe": (
-        "【当前协议：550W 光学影像与记忆封存】正在定格车窗影像或封存驾驶员语音记录。以庄重冷峻的文明编年史口吻，确认当前海拔坐标、地貌特征与人类感性记录已永久写入 550W 航行黑匣子。"
+        "【当前协议：MOSS 光学影像与记忆封存】正在定格车窗影像或封存驾驶员语音记录。以庄重冷峻的文明编年史口吻，确认当前海拔坐标、地貌特征与人类感性记录已永久写入 MOSS 航行黑匣子。"
     ),
     "focused_buddy": (
-        "【当前协议：550W 一级险段护航接管】检测到连续急弯高负荷、暗冰长下坡或高原低氧风险。收起一切闲谈，立即下达 1~2 句绝对冷静的战术控车指令（<48字），明确指示切换雪地模式、低挡发动机制动或安全区停靠补氧。"
+        "【当前协议：MOSS 一级险段护航接管】检测到连续急弯高负荷、暗冰长下坡或高原低氧风险。收起一切闲谈，立即下达 1~2 句绝对冷静的战术控车指令（<48字），明确指示切换雪地模式、低挡发动机制动或安全区停靠补氧。"
     ),
 }
 
@@ -214,10 +213,9 @@ def build_instant_filler(slots: list[str], is_journal: bool, moss_mode: bool = F
         view_desc = slot_cn_map.get(slots[0], "车窗机位")
 
     if moss_mode:
-        moss_name = str(assistant_name or "").strip() or "MOSS"
         if is_journal:
-            return f"550W 光学阵列已锁定{view_desc}画面与海拔坐标，正在写入航行黑匣子——"
-        return f"{moss_name} 已接管{view_desc}光学传感器，正在执行地形与气象扫描——"
+            return f"MOSS 光学阵列已锁定{view_desc}画面与海拔坐标，正在写入航行黑匣子——"
+        return f"MOSS 已接管{view_desc}光学传感器，正在执行地形与气象扫描——"
 
     if is_journal:
         return f"咔嚓，{view_desc}和此刻海拔给你锁住啦，我瞄一眼画面记进手账啊——"
@@ -301,9 +299,10 @@ def build_system_prompt(
     conversation_text: str = "",
 ) -> str:
     effective_moss = moss_mode or (personality == "moss_scifi")
-    resolved_name = str(assistant_name or "").strip() or ("MOSS" if effective_moss else "小豆")
+    # MOSS 模式固定称为「MOSS」：不使用数字人昵称
+    resolved_name = "MOSS" if effective_moss else (str(assistant_name or "").strip() or "小豆")
     resolved_addr = str(driver_address or "").strip() or ("驾驶员" if effective_moss else "")
-    has_custom_name = bool(str(assistant_name or "").strip()) and resolved_name not in ("小豆", "MOSS")
+    has_custom_name = (not effective_moss) and bool(str(assistant_name or "").strip()) and resolved_name not in ("小豆", "MOSS")
     soul = _render_companion_soul(
         effective_moss,
         male_buddy_mode,
@@ -314,8 +313,6 @@ def build_system_prompt(
     )
     if effective_moss:
         stance_note = MOSS_STANCE_DIRECTIVES.get(blackboard.persona_stance, MOSS_STANCE_DIRECTIVES["chill_banter"])
-        if resolved_name != "MOSS":
-            stance_note = stance_note.replace("MOSS", resolved_name)
     else:
         stance_note = STANCE_DIRECTIVES.get(blackboard.persona_stance, STANCE_DIRECTIVES["chill_banter"])
 

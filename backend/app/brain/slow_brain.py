@@ -17,6 +17,7 @@ from typing import Any
 import httpx
 from openai import AsyncOpenAI
 
+from ..roadbook.weather import weather_brief
 from ..blackboard import WorldStateBlackboard
 from ..config import Settings
 from ..memory import CapsuleService, MemoryRecallEngine, WorkingMemory
@@ -322,14 +323,13 @@ class SlowBrain:
         确保半小时后驶入 L3 无信号大峡谷时，快脑黑板依然握有前方情报！
         """
         now = time.monotonic()
-        if not force:
-            if self.blackboard.network_tier == "L3":
-                cached = self.recall_engine.get_active_prefetch_brief()
-                if cached:
-                    self.blackboard.prefetched_brief = cached
-                return self.blackboard.prefetched_brief
-            if (now - self._last_prefetch_mono) < 600.0 and self.blackboard.current_section == self._last_prefetch_section:
-                return self.blackboard.prefetched_brief
+        if self.blackboard.network_tier == "L3":
+            cached = self.recall_engine.get_active_prefetch_brief()
+            if cached:
+                self.blackboard.prefetched_brief = cached
+            return self.blackboard.prefetched_brief
+        if not force and now - self._last_prefetch_mono < 600 and self.blackboard.current_section == self._last_prefetch_section:
+            return self.blackboard.prefetched_brief
 
         self._last_prefetch_mono = now
         self._last_prefetch_section = self.blackboard.current_section
@@ -337,27 +337,12 @@ class SlowBrain:
         targets = self.blackboard.ahead_milestones[:2]
         for t in targets:
             t_name = t["name"]
-            # 若配置了高德 Web Key 且处于 L1，拉取真实实时天气；否则预编译离线冬季气象与暗冰管制摘要入库
-            weather_note = ""
-            if self.blackboard.network_tier == "L1" and self.cfg.amap_web_key and not self.cfg.amap_web_key.startswith("your-"):
-                try:
-                    t_lat = float(t.get("lat", self.blackboard.lat))
-                    t_lng = float(t.get("lng", self.blackboard.lng))
-                    res = await self.roadbook.query_amap_weather_or_poi("weather", t_name, t_lat, t_lng)
-                    lv = res.get("weather_live") or ((res.get("data") or {}).get("lives") or [None])[0]
-                    if lv:
-                        weather_note = f"高德实况:{lv.get('city','')}{lv.get('weather','晴')} {lv.get('temperature','-5')}°C {lv.get('winddirection','')}风{lv.get('windpower','')}级"
-                except Exception:
-                    weather_note = ""
-
-            if not weather_note:
-                alt = int(t.get("altitude_m", 3800))
-                est_temp = round(6 - (alt / 1000.0) * 5.2)
-                risk_cn = {"extreme": "极高暗冰需备防滑链", "high": "背阴路面结冰", "medium": "垭口横风", "low": "干冷通畅"}.get(
-                    t.get("winter_ice_risk", "low"), "通畅"
-                )
-                weather_note = f"1月预估{est_temp}°C，{risk_cn}"
-
+            if self.blackboard.network_tier != "L1" or t.get("lat") is None or t.get("lng") is None:
+                continue
+            live = await self.roadbook.weather.current(float(t["lat"]), float(t["lng"]), t_name)
+            if not live:
+                continue
+            weather_note = weather_brief(live)
             self.recall_engine.set_prefetch_cache(
                 cache_key=f"ahead_{t_name}",
                 target_name=f"{t_name}({t['direct_dist_km']}km)",

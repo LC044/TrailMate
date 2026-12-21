@@ -30,7 +30,7 @@ flowchart LR
     end
 
     subgraph HUD["副驾零外部 CDN 防眩光大屏 (OLED #090A0F)"]
-        AVATAR["左屏 44%: 11款男女数字人 / MOSS 550W\nWebAudio 0ms 五元音口型驱动"]
+        AVATAR["左屏 44%: 42款Live2D数字人 / MOSS 550W\nWebAudio 0ms 五元音口型驱动"]
         MODES["右屏 56% 四模式自由切换:\n🧭 领航仪表 | 🗺️ 实时足迹 | ⏱️ 事件时间轴 | 📸 影像手账墙"]
         DASH["📊 独立全屏《全景旅途数据与足迹看板》\n离线矢量地图 + 海拔车速联动剖面 + 原话检查器 + ZIP/GPX导出"]
     end
@@ -73,7 +73,7 @@ flowchart LR
   - **📦 一键 `.zip` 完整归档包下载**：包含 `旅途手账.md`、`朋友圈文案速览.txt`、`每日事件时间轴.md`、`旅途花费账单.md / .csv`、`photos/`、`voices/` 与标准 `gps_track.gpx`。
 
 ### 4. 数字人右侧四模式面板 + 独立全屏《📊 全景旅途数据与足迹看板》
-- **右侧四模式同屏切换**：在保持左侧数字人（11 款男女 Live2D 角色 + 《流浪地球》MOSS 550W 形态）实时免提语音陪伴的同时，右侧可一键切换 **`🧭 领航仪表` / `🗺️ 实时足迹` / `⏱️ 事件时间轴` / `📸 影像·账本`**。
+- **右侧四模式同屏切换**：在保持左侧数字人（42 款男女 Live2D 角色 + 《流浪地球》MOSS 550W 形态）实时免提语音陪伴的同时，右侧可一键切换 **`🧭 领航仪表` / `🗺️ 实时足迹` / `⏱️ 事件时间轴` / `📸 影像·账本`**。
 - **100% 离线中国地理底图 + 高德真实公路导航线本地缓存**：内置纯本地离线中国自驾省界轮廓、高原湖泊江河与八大自驾国高速走廊（零外部 CDN），并在有网时自动抓取并经 `GCJ-02 -> WGS-84` 纠偏缓存高德真实公路弯道折线、精确公路里程与预计车程（ETA），断网进无人区依然完整渲染真实公路曲线。
 
 ### 表情状态与语音换装
@@ -222,7 +222,7 @@ TrailMate/
 │   │   └── main.py         # FastAPI + /ws/hud 全双工音画/遥测/时间轴/看板网关
 │   └── tests/              # V4 通用自驾五大支柱 + 看板 + V2 双脑语音全套自动化测试
 ├── frontend/
-│   ├── public/             # 全离线打包 Live2D Cubism Core、Silero-VAD v5 WASM 与 11 套角色模型
+│   ├── public/             # 全离线打包 Live2D Cubism Core、Silero-VAD v5 WASM 与 42 套角色模型
 │   └── src/
 │       ├── components/     # 数字人舞台、右侧四模式视图、离线矢量足迹地图、全屏全景看板、三标签设置抽屉
 │       └── composables/    # WebRTC AEC3 口型同步总线、两段式压音防回声 VAD、平板 GPS 与常亮锁
@@ -237,5 +237,5 @@ TrailMate/
 ## 隐私隔离与开源许可
 
 - **密钥与个人足迹本地隔离**：`.env`、`data/trips/`（含热保存的模型路由密钥、主驾声纹向量、高密 GPS 日志、实拍与延时 EXIF 照片）及 `data/certs/` 局域网证书均已通过 [`.gitignore`](.gitignore) 严格隔离，全部仅存储于本地磁盘。
-- **第三方资源说明**：内置示例 Live2D 运行时与角色模型遵循各自官方 Free Material / SDK 许可条款，仅供个人学习与非商业演示。
+- **第三方资源说明**：内置示例 Live2D 运行时与角色模型遵循各自官方 Free Material / SDK 许可条款（官方示例 Ren/Rice、碧蓝航线公开合集 donjuanplatinum/AzurLane-Live2D 与 imuncle/live2d、同人免费模型 Linaqruf/kurisu-04、hhjk21/Firefly-Companion-AI-、HoshiKurea/live2d_modules 等），仅供个人学习与非商业演示；可通过 scripts/fetch_live2d_models.ps1 一键补齐或重新拉取角色模型。
 - **License**：核心源码基于 [MIT License](LICENSE) 开源。

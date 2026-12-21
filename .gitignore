@@ -84,3 +84,19 @@ Thumbs.db
 *.log
 data/
 /frontend/public/asr/
+
+# ==============================================================================
+# 7. Large Locally-Fetched Live2D Character Packs (re-download via scripts/fetch_live2d_models.ps1)
+# ==============================================================================
+frontend/public/models/live2d/*
+!frontend/public/models/live2d/gongzi/
+!frontend/public/models/live2d/haru/
+!frontend/public/models/live2d/hiyori/
+!frontend/public/models/live2d/hoshino_ai/
+!frontend/public/models/live2d/mao_pro/
+!frontend/public/models/live2d/mark/
+!frontend/public/models/live2d/natori/
+!frontend/public/models/live2d/senko/
+!frontend/public/models/live2d/wanko/
+!frontend/public/models/live2d/zhongli/
+frontend/public/models/previews/

@@ -1,7 +1,7 @@
 """
 TrailMate 座舱具身控制工具集 (Cockpit AI Tool Registry)：
 向云端 DeepSeek-V3 与本地 Ollama Qwen3.5 统一暴露标准 OpenAI Function Calling 工具，实现全程零触屏语音控制：
-1. switch_avatar_model: 切换 11 款离线 Live2D 男女角色 / 萌宠 / 流浪地球 MOSS 550W 核心
+1. switch_avatar_model: 切换 43 款离线 Live2D 男女角色 / 萌宠 / 流浪地球 MOSS 550W 核心
 2. switch_voice_preset: 切换 6 款真人级男女声线与 MOSS 科幻滤波男低音
 3. switch_companion_personality: 切换 5 种聊天性格风格 (元气灵动 / 温柔治愈 / 搞笑损友 / 沉稳老司机 / MOSS科幻领航) 及险段自动MOSS开关
 4. trigger_avatar_gesture: 控制屏幕数字人做出挥手打招呼或卖萌/招牌特效动作
@@ -27,7 +27,40 @@ AVATAR_CATALOG: dict[str, dict[str, str]] = {
     "gongzi": {"name": "公子·达达利亚", "gender": "male", "recommended_voice": "yunxi", "desc": "飒爽热血少年武人兄弟"},
     "mark": {"name": "阿凯(Mark)", "gender": "male", "recommended_voice": "yunxi", "desc": "阳光憨萌卡通大男孩"},
     "wanko": {"name": "汪仔(柴犬)", "gender": "special", "recommended_voice": "xiaoni", "desc": "呆萌摇头护航小柴犬"},
-    "moss_core": {"name": "MOSS(550W)", "gender": "moss", "recommended_voice": "moss", "desc": "流浪地球550W量子红眼领航核心"},
+    "moss_core": {"name": "MOSS", "gender": "moss", "recommended_voice": "moss", "desc": "流浪地球550W量子红眼领航核心"},
+    # ---- 2026-12 扩充：官方 Cubism 示例 / 碧蓝航线 / 高人气原创同人模型 ----
+    "ren": {"name": "连(Ren)", "gender": "male", "recommended_voice": "yunjian", "desc": "Live2D官方Cubism5清冷学长"},
+    "rice": {"name": "米娅(Rice)", "gender": "female", "recommended_voice": "xiaoxiao", "desc": "Live2D官方示例呆萌学霸少女"},
+    "enterprise": {"name": "企业(Enterprise)", "gender": "female", "recommended_voice": "xiaoxiao", "desc": "碧蓝航线白鹰传奇航母"},
+    "belfast": {"name": "贝尔法斯特", "gender": "female", "recommended_voice": "xiaoxiao", "desc": "皇家优雅女仆长"},
+    "bismarck": {"name": "俾斯麦", "gender": "female", "recommended_voice": "xiaoxiao", "desc": "铁血冷艳旗舰"},
+    "taihou": {"name": "大凤", "gender": "female", "recommended_voice": "xiaoyi", "desc": "红裙优雅歌姬"},
+    "laffey": {"name": "拉菲", "gender": "female", "recommended_voice": "xiaoni", "desc": "兔耳瞌睡小可爱"},
+    "ayanami": {"name": "绫波", "gender": "female", "recommended_voice": "xiaoyi", "desc": "白毛狐耳三无少女"},
+    "unicorn": {"name": "独角兽", "gender": "female", "recommended_voice": "xiaoni", "desc": "紫发害羞妹妹"},
+    "sirius": {"name": "天狼星", "gender": "female", "recommended_voice": "xiaoxiao", "desc": "银发泳装骑士"},
+    "yukikaze": {"name": "雪风", "gender": "female", "recommended_voice": "xiaoni", "desc": "红白狐耳油纸伞"},
+    "prinz_eugen": {"name": "欧根亲王", "gender": "female", "recommended_voice": "xiaoxiao", "desc": "微醺银发御姐"},
+    "atago": {"name": "爱宕", "gender": "female", "recommended_voice": "xiaoxiao", "desc": "温柔和风御姐"},
+    "akagi": {"name": "赤城", "gender": "female", "recommended_voice": "xiaoyi", "desc": "红黑九尾妖狐"},
+    "shinano": {"name": "信浓", "gender": "female", "recommended_voice": "xiaoxiao", "desc": "月白慵懒狐娘"},
+    "cheshire": {"name": "柴郡", "gender": "female", "recommended_voice": "xiaoni", "desc": "猫耳霓虹偶像"},
+    "formidable": {"name": "可畏", "gender": "female", "recommended_voice": "xiaoxiao", "desc": "皇家黑长直学霸"},
+    "new_jersey": {"name": "新泽西", "gender": "female", "recommended_voice": "xiaoyi", "desc": "阳光沙滩牛仔"},
+    "shimakaze": {"name": "岛风", "gender": "female", "recommended_voice": "xiaoyi", "desc": "兔耳元气酒保"},
+    "friedrich": {"name": "腓特烈大帝", "gender": "female", "recommended_voice": "xiaoxiao", "desc": "铁血女王旗舰"},
+    "roon": {"name": "罗恩", "gender": "female", "recommended_voice": "xiaoxiao", "desc": "红裙钢琴大小姐"},
+    "jean_bart": {"name": "让·巴尔", "gender": "female", "recommended_voice": "xiaoyi", "desc": "海盗风豪爽姐姐"},
+    "richelieu": {"name": "黎塞留", "gender": "female", "recommended_voice": "xiaoxiao", "desc": "鸢尾圣女"},
+    "ulrich": {"name": "乌尔里希", "gender": "female", "recommended_voice": "xiaoxiao", "desc": "银发赛车女王"},
+    "vanguard": {"name": "前卫", "gender": "female", "recommended_voice": "xiaoxiao", "desc": "红沙发皇家淑女"},
+    "helena": {"name": "海伦娜", "gender": "female", "recommended_voice": "xiaoyi", "desc": "蓝发海风少女"},
+    "suruga": {"name": "骏河", "gender": "female", "recommended_voice": "xiaoyi", "desc": "圣诞兔耳战列"},
+    "perseus": {"name": "英仙座", "gender": "female", "recommended_voice": "xiaoxiao", "desc": "樱花和室治愈舰"},
+    "kurisu": {"name": "牧濑红莉栖", "gender": "female", "recommended_voice": "xiaoyi", "desc": "命运石之门天才傲娇助手"},
+    "firefly": {"name": "流萤", "gender": "female", "recommended_voice": "xiaoyi", "desc": "星穹铁道银发机甲少女"},
+    "murasame": {"name": "丛雨", "gender": "female", "recommended_voice": "xiaoxiao", "desc": "千恋万花绿发巫女"},
+    "nahida": {"name": "纳西妲", "gender": "female", "recommended_voice": "xiaoni", "desc": "原神小吉祥草王"},
 }
 
 PERSONALITY_CATALOG: dict[str, dict[str, str]] = {
@@ -50,7 +83,7 @@ PERSONALITY_CATALOG: dict[str, dict[str, str]] = {
     "moss_scifi": {
         "label": "MOSS科幻",
         "directive": (
-            "【性格设定：流浪地球 MOSS (550W) 量子领航核心】严格按【称谓与人设纪律】用第三人称自指（绝不自称“我”）并称呼车主；"
+            "【性格设定：流浪地球 MOSS 量子领航核心】固定称为「MOSS」（不使用数字人昵称），严格按【称谓与人设纪律】用第三人称自指（绝不自称“我”）并称呼车主；"
             "基于物理数据与概率逻辑平直陈述结论，偶带俯视人类感性冲动的克制冷幽默，严禁任何语气助词与温馨客服套话。"
         ),
     },
@@ -62,7 +95,7 @@ COCKPIT_TOOLS_SCHEMA: list[dict[str, Any]] = [
         "function": {
             "name": "switch_avatar_model",
             "description": (
-                "当车主想更换副驾屏幕上的人物形象/角色模型（如换男生、换女生、换小狗柴犬、换钟离/公子/星野爱/仙狐/桃濑日和/名取飒马/MOSS红眼核心）时调用。"
+                "当车主想更换副驾屏幕上的人物形象/角色模型（如换男生、换女生、换小狗柴犬、换钟离/公子/星野爱/仙狐/桃濑日和/名取飒马/企业/贝尔法斯特/可畏/流萤/纳西妲/MOSS红眼核心等）时调用。"
             ),
             "parameters": {
                 "type": "object",
@@ -71,9 +104,15 @@ COCKPIT_TOOLS_SCHEMA: list[dict[str, Any]] = [
                         "type": "string",
                         "enum": list(AVATAR_CATALOG.keys()),
                         "description": (
-                            "目标形象ID: hiyori(小豆/桃濑日和-邻家少女), hoshino_ai(星野爱-偶像少女), senko(仙狐小姐-治愈狐耳), "
+                            "目标形象ID（共43款）: hiyori(小豆/桃濑日和-邻家少女), hoshino_ai(星野爱-偶像少女), senko(仙狐小姐-治愈狐耳), "
                             "mao_pro(星瞳Mao-魔法少女), haru(小春-温柔学姐), natori(名取飒马-西装绅士男), zhongli(钟离-沉稳国风男), "
-                            "gongzi(公子达达利亚-热血少年男), mark(阿凯-阳光卡通男孩), wanko(汪仔-呆萌柴犬小狗), moss_core(流浪地球MOSS红眼核心)"
+                            "gongzi(公子达达利亚-热血少年男), mark(阿凯-阳光卡通男孩), ren(连-官方清冷学长), rice(米娅-官方学霸少女), "
+                            "wanko(汪仔-呆萌柴犬小狗), moss_core(流浪地球MOSS红眼核心), "
+                            "碧蓝航线系列: enterprise(企业), belfast(贝尔法斯特), bismarck(俾斯麦), taihou(大凤), laffey(拉菲), ayanami(绫波), "
+                            "unicorn(独角兽), sirius(天狼星), yukikaze(雪风), prinz_eugen(欧根亲王), atago(爱宕), akagi(赤城), shinano(信浓), "
+                            "cheshire(柴郡), formidable(可畏), new_jersey(新泽西), shimakaze(岛风), friedrich(腓特烈大帝), roon(罗恩), "
+                            "jean_bart(让·巴尔), richelieu(黎塞留), ulrich(乌尔里希), vanguard(前卫), helena(海伦娜), suruga(骏河), perseus(英仙座), "
+                            "同人高人气系列: kurisu(牧濑红莉栖), firefly(流萤), murasame(丛雨), nahida(纳西妲)"
                         ),
                     },
                 },
@@ -184,7 +223,7 @@ COCKPIT_TOOLS_SCHEMA: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "query_live_weather_and_location",
-            "description": "当车主询问当前具体所在街道位置、当地实时天气气温，或查询沿途某城市(如西安、康定、理塘、林芝、拉萨)实时天气时调用高德实况接口。",
+            "description": "当车主询问当前具体所在街道位置、当地实时天气气温，或查询沿途某城市(如西安、康定、理塘、林芝、拉萨)实时天气时调用天气服务，按返回的来源与时间回答，无数据时不要推测。",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -442,13 +481,14 @@ COCKPIT_TOOLS_SCHEMA: list[dict[str, Any]] = [
                 "当车主想给副驾AI起名字或改名字（如“以后叫你小满”“你就叫阿藏吧”），"
                 "或指定/修改AI对主驾的称呼（如“叫我老周就行”“别叫车主了，叫我哥”）、称呼频率与自称方式时调用。"
                 "只传车主本次要改的字段即可，其余字段不传；传空字符串表示恢复默认（名字恢复“小豆”，称呼恢复不强制称呼）。"
+                "注意：MOSS 模式（MOSS 形象/声线/性格）下固定称为「MOSS」，数字人昵称不生效，但自定义称呼仍然生效。"
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "assistant_name": {
                         "type": "string",
-                        "description": "可选：给助手起的新名字（2~8 个中文或英文字母，不能含退下/闭嘴/静音等语音控制词）；空字符串恢复默认",
+                        "description": "可选：给助手起的新名字（2~8 个中文或英文字母，不能含退下/闭嘴/静音等语音控制词）；空字符串恢复默认；MOSS 模式下不生效",
                     },
                     "driver_address": {
                         "type": "string",

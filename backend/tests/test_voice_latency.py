@@ -49,6 +49,9 @@ async def test_fast_voice_preserves_sentence_tail(monkeypatch):
     packets = [item async for item in tts.synthesize_sentence_stream(text)]
     assert b"".join(item[0] for item in packets).decode() == text
     assert [item[1] for item in packets] == ["audio/wav;part=1", "audio/wav"]
+    tts.cosyvoice_ready = True
+    assert not tts._prefer_fast_voice("xiaoyi")
+    tts.cosyvoice_ready = False
     assert not tts._prefer_fast_voice("moss")
     tts.preferred_engine = "remote_cosyvoice"
     assert not tts._prefer_fast_voice("xiaoyi")

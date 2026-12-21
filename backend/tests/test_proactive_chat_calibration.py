@@ -232,7 +232,8 @@ async def test_tunnel_exit_reveal_fog_wakeup_and_unified_backoff(tmp_path: Path)
     assert ev_fog["priority"] == "P1"
     assert ev_fog["category"] == "dense_fog_cloud"
     assert dispatched[-1][0] == "scout_weather_fog_care"
-    assert "雾灯" in dispatched[-1][2]
+    assert "视野受限" in dispatched[-1][2]
+    assert "浓雾" in dispatched[-1][2] and "双闪" not in dispatched[-1][2]
 
     # 4. 车主开口回应一句话 -> 未回应指数退避立即清零
     gk.mark_user_active(now_mono=170.0)

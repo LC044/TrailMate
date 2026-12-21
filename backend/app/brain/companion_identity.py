@@ -27,7 +27,7 @@ from .expression import STATES
 
 DEFAULT_ASSISTANT_NAME = "小豆"
 DEFAULT_MOSS_NAME = "MOSS"
-DEFAULT_AVATAR_ID = "hiyori"
+DEFAULT_AVATAR_ID = "mao_pro"
 DEFAULT_PERSONALITY = "lively_cute"
 
 MAX_ASSISTANT_NAME_LEN = 8
@@ -132,7 +132,8 @@ def resolve_identity(
     """
     单一身份解析器：输入档案 + 当前形象/性格/声线，输出全系统统一使用的身份视图。
 
-    优先级：自定义名字/称呼 > 形象与性格默认（MOSS 模式默认「MOSS」+「驾驶员」）> 兜底「小豆」。
+    优先级：MOSS 模式固定为「MOSS」+「驾驶员」（忽略数字人自定义昵称与派生唤醒词）
+    > 自定义名字/称呼 > 兜底「小豆」。
     """
     prof = profile if isinstance(profile, dict) else {}
     aid = str(avatar_id or prof.get("avatar_id") or DEFAULT_AVATAR_ID).strip() or DEFAULT_AVATAR_ID
@@ -144,10 +145,17 @@ def resolve_identity(
         or str(voice_preset or "").strip() == "moss"
     )
 
-    custom_name = normalize_assistant_name(prof.get("assistant_name"))
+    stored_name = normalize_assistant_name(prof.get("assistant_name"))
     custom_addr = normalize_driver_address(prof.get("driver_address"))
 
-    name = custom_name or (DEFAULT_MOSS_NAME if moss else DEFAULT_ASSISTANT_NAME)
+    # MOSS 模式只称为「MOSS」：不启用数字人自定义昵称，也不派生自定义名字唤醒词；
+    # 档案里的 assistant_name 会保留，切回其他形象/声线后自动恢复生效。
+    if moss:
+        name = DEFAULT_MOSS_NAME
+        custom_name = ""
+    else:
+        custom_name = stored_name
+        name = custom_name or DEFAULT_ASSISTANT_NAME
     driver_address = custom_addr or ("驾驶员" if moss else "")
 
     addr_mode = str(prof.get("driver_address_mode") or "rare").strip()
@@ -171,6 +179,7 @@ def resolve_identity(
         "assistant_self_ref_mode": self_ref_mode,
         "moss_mode": moss,
         "display_name": name,
+        # MOSS 模式不使用自定义昵称唤醒词（改用内置 MOSS 唤醒词表）
         "wake_words": derive_name_wake_words(custom_name) if custom_name else [],
     }
 

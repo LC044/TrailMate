@@ -1,6 +1,6 @@
 """
 TrailMate G318 旅游陪伴业务标准 MCP Server (基于官方 Model Context Protocol SDK v2 `MCPServer`)：
-- 将川藏南线 (G318) 离线路书检索、高德沿途实况天气与周边加油站/医院 POI、跨天共同记忆写入、
+- 将川藏南线 (G318) 离线路书检索、沿途天气与周边加油站/医院 POI、跨天共同记忆写入、
   发车自检与 11 款数字人/声线/MOSS 险段切换彻底解耦为标准 MCP 工具；
 - 既可作为独立 stdio / Streamable-HTTP MCP Server 直接挂载至 Open-LLM-VTuber (`conf.yaml`) 等任意开源 Agent 底座，
   亦可由车载主进程零序列化开销直接调用 (`<1ms`)。
@@ -8,6 +8,7 @@ TrailMate G318 旅游陪伴业务标准 MCP Server (基于官方 Model Context P
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from mcp.server.mcpserver import MCPServer
@@ -21,15 +22,22 @@ from .roadbook import RoadbookRepository
 def create_g318_mcp_server(orchestrator: Any | None = None) -> MCPServer:
     if orchestrator is None:
         migrate_database(settings.db_path)
+        repo_default = RoadbookRepository(settings.db_path, amap_key=settings.amap_web_key)
+        try:
+            ext = json.loads((settings.trips_dir / "engine_settings.json").read_text(encoding="utf8"))["external_apis"]
+            repo_default.amap_key = ext.get("amap_web_key", settings.amap_web_key)
+            repo_default.weather = repo_default.weather.updated(ext)
+        except (OSError, KeyError, TypeError, ValueError, AttributeError):
+            pass
     mcp = MCPServer(
         "trailmate-g318-travel-companion",
-        instructions="冬季西安自驾川藏南线(G318)至拉萨车载旅游陪伴专属 MCP 工具集（离线SQLite路书 + 高德实时气象/POI + 跨天旅途记忆 + 座舱数字人操控）。",
+        instructions="冬季西安自驾川藏南线(G318)至拉萨车载旅游陪伴专属 MCP 工具集（离线SQLite路书 + 多源天气/高德POI + 跨天旅途记忆 + 座舱数字人操控）。",
     )
 
     def _repo() -> RoadbookRepository:
         if orchestrator is not None:
             return orchestrator.roadbook
-        return RoadbookRepository(settings.db_path, amap_key=settings.amap_web_key)
+        return repo_default
 
     def _coords() -> tuple[float, float, int]:
         if orchestrator is not None:
@@ -70,7 +78,9 @@ def create_g318_mcp_server(orchestrator: Any | None = None) -> MCPServer:
         repo = _repo()
         city = (target_city or "").strip()
         action = "weather" if (city and city not in ("当前", "这里", "本地", "附近")) else "regeo"
-        res = await repo.query_amap_weather_or_poi(action, city, lat, lng)
+        res = await repo.query_amap_weather_or_poi(
+            action, city, lat, lng, online=orchestrator is None or orchestrator.blackboard.network_tier != "L3"
+        )
         return {
             "current_street_address": res.get("formatted_address") or "",
             "live_weather": res.get("weather_live"),
@@ -91,7 +101,7 @@ def create_g318_mcp_server(orchestrator: Any | None = None) -> MCPServer:
 
     @mcp.tool()
     async def switch_avatar_model(avatar_id: str, voice_preset: str = "") -> dict[str, Any]:
-        """切换副驾屏幕上的数字人角色模型(hiyori/hoshino_ai/senko/mao_pro/haru/natori/zhongli/gongzi/mark/wanko/moss_core)。"""
+        """切换副驾屏幕上的数字人角色模型(共43款: hiyori/hoshino_ai/senko/mao_pro/haru/natori/zhongli/gongzi/mark/ren/rice/wanko/moss_core/enterprise/belfast/bismarck/taihou/laffey/ayanami/unicorn/sirius/yukikaze/prinz_eugen/atago/akagi/shinano/cheshire/formidable/new_jersey/shimakaze/friedrich/roon/jean_bart/richelieu/ulrich/vanguard/helena/suruga/perseus/kurisu/firefly/murasame/nahida)。"""
         if orchestrator is None:
             return {"ok": False, "error": "orchestrator_not_attached"}
         args: dict[str, Any] = {"avatar_id": avatar_id}

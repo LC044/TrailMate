@@ -72,7 +72,7 @@ const NAV_ITEMS = computed<
       sub: '多 AI 连接池 · 5 场景分配',
       badge: connections.value.length > 0 ? `${connections.value.length}` : undefined,
     },
-    { id: 'engines', icon: 'radio', title: '语音与地图引擎', sub: 'TTS / ASR 模型 · 高德 API' },
+    { id: 'engines', icon: 'radio', title: '语音与地图引擎', sub: 'TTS / ASR · 地图与天气' },
     { id: 'vocab', icon: 'mic', title: '语音词库', sub: '识别热词 · 错词纠正 · 读音' },
     { id: 'archive', icon: 'film', title: '黑匣子存储', sub: '轨迹延时 · 发车初始化' },
     {
@@ -206,7 +206,9 @@ const companionSelfRefOptions: Array<{ id: 'auto' | 'first_person' | 'name' | 't
 ]
 
 const companionPreview = computed(() => {
-  const name = (companionForm.assistant_name || '').trim() || (companionIdentity.moss_mode ? 'MOSS' : '小豆')
+  const name = companionIdentity.moss_mode
+    ? 'MOSS'
+    : (companionForm.assistant_name || '').trim() || '小豆'
   const addr = (companionForm.driver_address || '').trim()
   return addr
     ? `${name}：${addr}，前面就是折多山垭口啦，慢点开～`
@@ -339,7 +341,7 @@ async function prefetchRouteCorridorPack() {
       const onlineTag =
         data.amap_online_pois > 0
           ? `含高德实测站点 ${data.amap_online_pois} 处 + ${data.weather_cities_cached || 0} 城天气`
-          : '已生成沿途离线市县补给底座'
+          : `已生成沿途离线市县补给底座，缓存 ${data.weather_cities_cached || 0} 城天气`
       tripBanner.value = {
         ok: true,
         msg: `已缓存离线补给包：共 ${data.total_pois} 处油站/快充/医院（${onlineTag}）`,
@@ -1340,6 +1342,28 @@ async function removeTtsPron(word: string) {
 }
 
 // ==================== 语音引擎 (ASR / TTS) 与高德气象 API 热更新状态 ====================
+const weatherNames: Record<string, string> = { qweather: '和风天气', open_meteo: 'Open-Meteo', amap: '高德天气' }
+const weatherTest = reactive({ busy: false, text: '' })
+function moveWeather(index: number, step: number) {
+  const order = enginesForm.external_apis.weather_priority
+  order.splice(index + step, 0, ...order.splice(index, 1))
+}
+async function testWeather() {
+  weatherTest.busy = true
+  weatherTest.text = '正在按顺序查询康定天气…'
+  try {
+    const response = await fetch('/api/engines/weather/test', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(enginesForm.external_apis),
+    })
+    const result = await response.json()
+    weatherTest.text = result.summary || result.error || '天气服务暂不可用'
+  } catch {
+    weatherTest.text = '暂时无法连接天气服务'
+  } finally {
+    weatherTest.busy = false
+  }
+}
 const savingEngines = ref<boolean>(false)
 const enginesBanner = ref<{ ok: boolean; msg: string } | null>(null)
 const ttsTestState = reactive<SlotTestResult>({ testing: false, text: '' })
@@ -1384,6 +1408,13 @@ const enginesForm = reactive({
     volc_voice_type: 'zh_female_vv_uranus_bigtts',
   },
   external_apis: {
+    weather_priority: Object.keys(weatherNames),
+    weather_disabled: [] as string[],
+    weather_status: '',
+    qweather_host: '',
+    qweather_key: '',
+    clear_qweather_key: false,
+    has_qweather_key: false,
     amap_web_key: '',
     has_amap_key: false,
     amap_key_masked: '',
@@ -1419,6 +1450,14 @@ function applyEnginesPayload(data: any) {
     enginesForm.tts.volc_voice_type = data.tts.volc_voice_type || 'zh_female_vv_uranus_bigtts'
   }
   if (data.external_apis) {
+    const api = enginesForm.external_apis
+    api.weather_priority = data.external_apis.weather_priority || Object.keys(weatherNames)
+    api.weather_disabled = data.external_apis.weather_disabled || []
+    api.weather_status = data.external_apis.weather_status || '尚未查询'
+    api.qweather_host = data.external_apis.qweather_host || ''
+    api.has_qweather_key = Boolean(data.external_apis.has_qweather_key)
+    api.qweather_key = ''
+    api.clear_qweather_key = false
     enginesForm.external_apis.has_amap_key = Boolean(data.external_apis.has_amap_key)
     enginesForm.external_apis.amap_key_masked = data.external_apis.amap_key_masked || ''
     enginesForm.external_apis.amap_web_key = ''
@@ -1468,6 +1507,11 @@ async function saveEnginesConfig() {
         external_apis: {
           amap_web_key: enginesForm.external_apis.amap_web_key,
           clear_amap_key: enginesForm.external_apis.clear_amap_key,
+          weather_priority: enginesForm.external_apis.weather_priority,
+          weather_disabled: enginesForm.external_apis.weather_disabled,
+          qweather_host: enginesForm.external_apis.qweather_host,
+          qweather_key: enginesForm.external_apis.qweather_key,
+          clear_qweather_key: enginesForm.external_apis.clear_qweather_key,
         },
       }),
     })
@@ -1480,7 +1524,7 @@ async function saveEnginesConfig() {
         if (enginesBanner.value?.ok) enginesBanner.value = null
       }, 3600)
     } else {
-      enginesBanner.value = { ok: false, msg: '保存引擎配置失败' }
+      enginesBanner.value = { ok: false, msg: data.error || '保存引擎配置失败' }
     }
   } catch {
     enginesBanner.value = { ok: false, msg: '保存请求异常' }
@@ -1962,7 +2006,10 @@ onUnmounted(() => {
                 <div class="form-grid one">
                   <div class="form-field">
                     <div class="field-head-row">
-                      <span>给副驾起个名字（2~8 个字，留空恢复默认「小豆」/ MOSS）</span>
+                      <span>
+                        给副驾起个名字（2~8 个字，留空恢复默认「小豆」/ MOSS）
+                        <template v-if="companionIdentity.moss_mode"> · 当前 MOSS 模式固定称为「MOSS」，昵称不生效</template>
+                      </span>
                       <div class="inline-actions">
                         <button
                           v-for="preset in companionNamePresets"
@@ -1970,6 +2017,7 @@ onUnmounted(() => {
                           type="button"
                           class="btn-ghost-sm"
                           :class="{ active: companionForm.assistant_name === preset }"
+                          :disabled="companionIdentity.moss_mode"
                           @click="companionForm.assistant_name = preset"
                         >
                           {{ preset }}
@@ -1980,7 +2028,8 @@ onUnmounted(() => {
                       v-model.trim="companionForm.assistant_name"
                       type="text"
                       maxlength="8"
-                      placeholder="例如：小满、阿藏、Luna（不能含退下/闭嘴/静音等语音控制词）"
+                      :disabled="companionIdentity.moss_mode"
+                      :placeholder="companionIdentity.moss_mode ? 'MOSS 模式下只称为 MOSS，切回其他形象/声线后恢复自定义昵称' : '例如：小满、阿藏、Luna（不能含退下/闭嘴/静音等语音控制词）'"
                     />
                   </div>
 
@@ -2060,7 +2109,7 @@ onUnmounted(() => {
                   <b v-for="w in companionIdentity.wake_words" :key="w">「{{ w }}」</b>
                 </div>
                 <div v-else-if="companionIdentity.moss_mode" class="companion-wake-hint">
-                  当前为 MOSS 模式：默认自称 MOSS、称呼「驾驶员」；自定义名字与称呼仍会优先生效。
+                  当前为 MOSS 模式：固定称为 MOSS（数字人昵称不生效）、默认称呼「驾驶员」；自定义称呼仍会优先生效，切回其他形象/声线后自定义昵称自动恢复。
                 </div>
 
                 <div class="companion-actions">
@@ -3453,7 +3502,7 @@ onUnmounted(() => {
                 <div class="cfg-card-head">
                   <div>
                     <h3>文字转语音 (TTS) 引擎与 API 选择</h3>
-                    <p>支持在线神经语音、火山豆包流式语音、局域网独显 CosyVoice2 与本机离线 Kokoro 热切换并实时试听</p>
+                    <p>支持在线神经语音、火山豆包流式语音、局域网独显 CosyVoice 与本机离线 Kokoro 热切换并实时试听</p>
                   </div>
                   <span class="pill-tag" :class="enginesForm.tts.sherpa_tts_ready ? 'emerald' : 'cyan'">
                     {{
@@ -3468,11 +3517,11 @@ onUnmounted(() => {
                   <label class="form-field">
                     <span>语音合成主力路由策略</span>
                     <select v-model="enginesForm.tts.preferred_engine">
-                      <option value="auto">自动（默认晓伊优先本地 Kokoro 极速回复，其他音色优先 CosyVoice2）</option>
+                      <option value="auto">自动（默认优先 CosyVoice3 RL，离线备用 Kokoro）</option>
                       <option value="local_offline">纯本地离线直出（0 网络等待 · NAS / 弱网极速稳定推荐）</option>
                       <option value="edge_neural">微软 Edge Neural 优先（免 Key 神经语音，超时自动回退本地）</option>
                       <option value="volc_bigtts">火山引擎豆包 BigTTS 优先（超低延迟流式语音，断网回退本地）</option>
-                      <option value="remote_cosyvoice">远程 / 局域网独显 CosyVoice2 优先（离线自动回退本地）</option>
+                      <option value="remote_cosyvoice">远程 / 局域网独显 CosyVoice 优先（离线自动回退本地）</option>
                     </select>
                   </label>
 
@@ -3511,7 +3560,7 @@ onUnmounted(() => {
                   </label>
 
                   <label class="form-field full">
-                    <span>局域网独显主机 CosyVoice2-0.5B / 自定义远程 TTS 接口地址（可选）</span>
+                    <span>局域网独显主机 CosyVoice / 自定义远程 TTS 接口地址（可选）</span>
                     <input
                       v-model.trim="enginesForm.tts.custom_remote_tts_url"
                       type="text"
@@ -3672,15 +3721,49 @@ onUnmounted(() => {
                 </div>
               </section>
 
-              <!-- 分组 C: 高德开放平台地图与沿途实时气象 API -->
               <section class="cfg-card">
                 <div class="cfg-card-head">
                   <div>
-                    <h3>高德开放平台地图与前方 150km 实时气象 API</h3>
+                    <h3>天气服务优先级</h3>
+                    <p>从上到下依次尝试，跳过未配置或已停用的服务。失败后自动切换，冷却结束后重试优先服务。</p>
+                  </div>
+                  <span class="pill-tag">{{ enginesForm.external_apis.weather_status }}</span>
+                </div>
+                <div v-for="(id, i) in enginesForm.external_apis.weather_priority" :key="id" class="vocab-input-bar">
+                  <strong style="flex:1">{{ i + 1 }} · {{ weatherNames[id] }}</strong>
+                  <label><input v-model="enginesForm.external_apis.weather_disabled" type="checkbox" :value="id" /> 停用</label>
+                  <button type="button" class="btn-secondary" :disabled="i === 0" @click="moveWeather(i, -1)">上移</button>
+                  <button type="button" class="btn-secondary" :disabled="i === 2" @click="moveWeather(i, 1)">下移</button>
+                </div>
+                <div class="vocab-input-bar">
+                  <input v-model.trim="enginesForm.external_apis.qweather_host" class="vocab-flex-input"
+                    aria-label="和风天气 API Host" placeholder="和风 API Host，例如 abcxyz.qweatherapi.com" />
+                </div>
+                <div class="vocab-input-bar">
+                  <input v-model.trim="enginesForm.external_apis.qweather_key" type="password" autocomplete="off"
+                    aria-label="和风天气 API Key" class="vocab-flex-input"
+                    :placeholder="enginesForm.external_apis.clear_qweather_key ? '保存后清空和风密钥' : enginesForm.external_apis.has_qweather_key ? '和风密钥已保存，留空保留' : '和风天气 API Key'"
+                    @input="enginesForm.external_apis.clear_qweather_key = false" />
+                  <button v-if="enginesForm.external_apis.has_qweather_key" type="button" class="btn-secondary"
+                    @click="enginesForm.external_apis.clear_qweather_key = true; enginesForm.external_apis.qweather_key = ''">清空</button>
+                </div>
+                <div class="cfg-card-head">
+                  <div>
+                    <p>Open-Meteo 免费接口仅限非商业用途，免密钥。停用高德天气不影响地图与搜索。</p>
+                    <p>数据来源 · <a href="https://open-meteo.com/" target="_blank" rel="noopener" style="color:inherit">Open-Meteo</a> · <a href="https://developer.qweather.com/attribution.html" target="_blank" rel="noopener" style="color:inherit">和风天气</a> · 高德</p>
+                    <p v-if="weatherTest.text" aria-live="polite">{{ weatherTest.text }}</p>
+                  </div>
+                  <button type="button" class="btn-secondary" :disabled="weatherTest.busy" @click="testWeather">按顺序测试</button>
+                </div>
+              </section>
+              <section class="cfg-card">
+                <div class="cfg-card-head">
+                  <div>
+                    <h3>高德地图与天气密钥</h3>
                     <p>配置 Web 服务 Key 后，支持沿途垭口县城当日实时气温预囤、精确公路导航折线与真实加油站/充电桩/医院检索</p>
                   </div>
                   <span class="pill-tag" :class="enginesForm.external_apis.has_amap_key ? 'emerald' : 'warn-pill'">
-                    {{ enginesForm.external_apis.has_amap_key ? '高德实时在线' : '未配置 (使用静态离线库)' }}
+                    {{ enginesForm.external_apis.has_amap_key ? '高德已配置' : '未配置 (使用静态离线库)' }}
                   </span>
                 </div>
 
@@ -3714,7 +3797,7 @@ onUnmounted(() => {
                     @click="testAmapKey"
                   >
                     <HudIcon name="zap" :size="14" />
-                    <span>{{ amapTestState.testing ? '校验中…' : '测试气象连通' }}</span>
+                    <span>{{ amapTestState.testing ? '校验中…' : '仅测试高德天气' }}</span>
                   </button>
                 </div>
 
@@ -4439,6 +4522,12 @@ onUnmounted(() => {
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
+}
+
+.btn-ghost-sm:disabled,
+.form-field input:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .text-danger-btn {

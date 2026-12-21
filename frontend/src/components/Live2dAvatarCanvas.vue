@@ -11,6 +11,38 @@ export type AvatarModelId =
   | 'mark'
   | 'wanko'
   | 'moss_core'
+  | 'ren'
+  | 'rice'
+  | 'enterprise'
+  | 'belfast'
+  | 'bismarck'
+  | 'taihou'
+  | 'laffey'
+  | 'ayanami'
+  | 'unicorn'
+  | 'sirius'
+  | 'yukikaze'
+  | 'prinz_eugen'
+  | 'atago'
+  | 'akagi'
+  | 'shinano'
+  | 'cheshire'
+  | 'formidable'
+  | 'new_jersey'
+  | 'shimakaze'
+  | 'friedrich'
+  | 'roon'
+  | 'jean_bart'
+  | 'richelieu'
+  | 'ulrich'
+  | 'vanguard'
+  | 'helena'
+  | 'suruga'
+  | 'perseus'
+  | 'kurisu'
+  | 'firefly'
+  | 'murasame'
+  | 'nahida'
 
 export type VoiceChoiceId = 'xiaoyi' | 'xiaoxiao' | 'xiaoni' | 'yunxi' | 'yunjian' | 'moss'
 export type GestureName = 'greeting' | 'special'
@@ -89,6 +121,19 @@ export const AVATAR_PRESETS: AvatarPreset[] = [
     recommendedVoice: 'yunxi',
   },
   {
+    id: 'ren',
+    name: '连(Ren)',
+    badge: '官方清冷学长',
+    desc: 'Live2D 官方 Cubism 5 旗舰男模 · 5 套表情＋绅士动作',
+    icon: '❄️',
+    category: 'male',
+    kind: 'live2d',
+    url: '/models/live2d/ren/Ren.model3.json',
+    portraitRatio: 0.55,
+    topOffsetRatio: 0.03,
+    recommendedVoice: 'yunjian',
+  },
+  {
     id: 'hiyori',
     name: '小豆 (桃濑日和)',
     badge: '邻家元气少女',
@@ -154,6 +199,413 @@ export const AVATAR_PRESETS: AvatarPreset[] = [
     recommendedVoice: 'xiaoxiao',
   },
   {
+    id: 'rice',
+    name: '米娅(Rice)',
+    badge: '官方呆萌学霸',
+    desc: 'Live2D 官方示例少女 · 蓝帽水手服书卷气',
+    icon: '📘',
+    category: 'female',
+    kind: 'live2d',
+    url: '/models/live2d/rice/Rice.model3.json',
+    portraitRatio: 0.55,
+    topOffsetRatio: 0.1,
+    maxWidthFactor: 1.6,
+    forcePortraitZoom: true,
+    recommendedVoice: 'xiaoxiao',
+  },
+  {
+    id: 'enterprise',
+    name: '企业 (Enterprise)',
+    badge: '白鹰传奇航母',
+    desc: '碧蓝航线超人气角色 · 银发配白头鹰相伴',
+    icon: '🦅',
+    category: 'female',
+    kind: 'live2d',
+    url: '/models/live2d/enterprise/qiye_9.model3.json',
+    portraitRatio: 0.55,
+    topOffsetRatio: 0.03,
+    recommendedVoice: 'xiaoxiao',
+  },
+  {
+    id: 'belfast',
+    name: '贝尔法斯特',
+    badge: '皇家优雅女仆长',
+    desc: '银发女仆长 · 碧蓝航线人气顶流',
+    icon: '🍵',
+    category: 'female',
+    kind: 'live2d',
+    url: '/models/live2d/belfast/beierfasite_2.model3.json',
+    portraitRatio: 0.55,
+    topOffsetRatio: 0.03,
+    recommendedVoice: 'xiaoxiao',
+  },
+  {
+    id: 'bismarck',
+    name: '俾斯麦',
+    badge: '铁血冷艳旗舰',
+    desc: '金发铁血领袖 · 气场全开的女王范',
+    icon: '⚓',
+    category: 'female',
+    kind: 'live2d',
+    url: '/models/live2d/bismarck/bisimai_2.model3.json',
+    portraitRatio: 0.55,
+    topOffsetRatio: 0.03,
+    recommendedVoice: 'xiaoxiao',
+  },
+  {
+    id: 'taihou',
+    name: '大凤',
+    badge: '红裙优雅歌姬',
+    desc: '黑长直红裙美人 · 留声机旁的复古舞台',
+    icon: '🌺',
+    category: 'female',
+    kind: 'live2d',
+    url: '/models/live2d/taihou/dafeng_2.model3.json',
+    portraitRatio: 0.55,
+    topOffsetRatio: 0.03,
+    recommendedVoice: 'xiaoyi',
+  },
+  {
+    id: 'laffey',
+    name: '拉菲',
+    badge: '兔耳瞌睡小可爱',
+    desc: '兔耳白发小萝莉 · 软萌治愈系',
+    icon: '🐰',
+    category: 'female',
+    kind: 'live2d',
+    url: '/models/live2d/laffey/lafei_4.model3.json',
+    portraitRatio: 0.55,
+    topOffsetRatio: 0.03,
+    recommendedVoice: 'xiaoni',
+  },
+  {
+    id: 'ayanami',
+    name: '绫波',
+    badge: '白毛狐耳三无少女',
+    desc: '白金长发狐耳 · 碧蓝航线御三家',
+    icon: '⚡',
+    category: 'female',
+    kind: 'live2d',
+    url: '/models/live2d/ayanami/lingbo.model3.json',
+    portraitRatio: 0.55,
+    topOffsetRatio: 0.03,
+    recommendedVoice: 'xiaoyi',
+  },
+  {
+    id: 'unicorn',
+    name: '独角兽',
+    badge: '紫发害羞妹妹',
+    desc: '紫色双马尾 · 碧蓝航线人气小可爱',
+    icon: '🦄',
+    category: 'female',
+    kind: 'live2d',
+    url: '/models/live2d/unicorn/dujiaoshou_4.model3.json',
+    portraitRatio: 0.55,
+    topOffsetRatio: 0.03,
+    recommendedVoice: 'xiaoni',
+  },
+  {
+    id: 'sirius',
+    name: '天狼星',
+    badge: '银发泳装骑士',
+    desc: '银发赤瞳 · 皇家女仆骑士',
+    icon: '🏖️',
+    category: 'female',
+    kind: 'live2d',
+    url: '/models/live2d/sirius/tianlangxing_3.model3.json',
+    portraitRatio: 0.55,
+    topOffsetRatio: 0.03,
+    recommendedVoice: 'xiaoxiao',
+  },
+  {
+    id: 'yukikaze',
+    name: '雪风',
+    badge: '红白狐耳瑞兽',
+    desc: '丹凤眼＋油纸伞 · 幸运驱逐舰',
+    icon: '🎐',
+    category: 'female',
+    kind: 'live2d',
+    url: '/models/live2d/yukikaze/xuefeng_3.model3.json',
+    portraitRatio: 0.55,
+    topOffsetRatio: 0.03,
+    recommendedVoice: 'xiaoni',
+  },
+  {
+    id: 'prinz_eugen',
+    name: '欧根亲王',
+    badge: '微醺银发御姐',
+    desc: '铁血重巡 · 慵懒迷人的酒窖场景',
+    icon: '🍷',
+    category: 'female',
+    kind: 'live2d',
+    url: '/models/live2d/prinz_eugen/ougen_6.model3.json',
+    portraitRatio: 0.55,
+    topOffsetRatio: 0.03,
+    recommendedVoice: 'xiaoxiao',
+  },
+  {
+    id: 'atago',
+    name: '爱宕',
+    badge: '温柔和风御姐',
+    desc: '黑发兽耳 · 甜美姐姐系',
+    icon: '🌸',
+    category: 'female',
+    kind: 'live2d',
+    url: '/models/live2d/atago/aidang_2.model3.json',
+    portraitRatio: 0.55,
+    topOffsetRatio: 0.03,
+    recommendedVoice: 'xiaoxiao',
+  },
+  {
+    id: 'akagi',
+    name: '赤城',
+    badge: '红黑九尾妖狐',
+    desc: '黑长直狐耳 · 重樱旗舰航母',
+    icon: '🦊',
+    category: 'female',
+    kind: 'live2d',
+    url: '/models/live2d/akagi/chicheng_5.model3.json',
+    portraitRatio: 0.55,
+    topOffsetRatio: 0.03,
+    recommendedVoice: 'xiaoyi',
+  },
+  {
+    id: 'shinano',
+    name: '信浓',
+    badge: '月白慵懒狐娘',
+    desc: '银发大狐尾 · 碧蓝航线人气航母',
+    icon: '🌙',
+    category: 'female',
+    kind: 'live2d',
+    url: '/models/live2d/shinano/xinnong_3.model3.json',
+    portraitRatio: 0.55,
+    topOffsetRatio: 0.03,
+    recommendedVoice: 'xiaoxiao',
+  },
+  {
+    id: 'cheshire',
+    name: '柴郡',
+    badge: '猫耳霓虹偶像',
+    desc: '黑丝猫耳 · 霓虹舞台风',
+    icon: '🐱',
+    category: 'female',
+    kind: 'live2d',
+    url: '/models/live2d/cheshire/chaijun_3.model3.json',
+    portraitRatio: 0.55,
+    topOffsetRatio: 0.03,
+    recommendedVoice: 'xiaoni',
+  },
+  {
+    id: 'formidable',
+    name: '可畏',
+    badge: '皇家黑长直学霸',
+    desc: '教室黑丝御姐 · 碧蓝航线超人气角色',
+    icon: '📐',
+    category: 'female',
+    kind: 'live2d',
+    url: '/models/live2d/formidable/kewei_4.model3.json',
+    portraitRatio: 0.55,
+    topOffsetRatio: 0.03,
+    recommendedVoice: 'xiaoxiao',
+  },
+  {
+    id: 'new_jersey',
+    name: '新泽西',
+    badge: '阳光沙滩牛仔',
+    desc: '蓝发兔耳 · 海滩度假风',
+    icon: '🏝️',
+    category: 'female',
+    kind: 'live2d',
+    url: '/models/live2d/new_jersey/xinzexi_3.model3.json',
+    portraitRatio: 0.55,
+    topOffsetRatio: 0.03,
+    recommendedVoice: 'xiaoyi',
+  },
+  {
+    id: 'shimakaze',
+    name: '岛风',
+    badge: '兔耳元气酒保',
+    desc: '超人气兔耳少女 · 霓虹酒吧场景',
+    icon: '🐇',
+    category: 'female',
+    kind: 'live2d',
+    url: '/models/live2d/shimakaze/daofeng_4.model3.json',
+    portraitRatio: 0.55,
+    topOffsetRatio: 0.03,
+    recommendedVoice: 'xiaoyi',
+  },
+  {
+    id: 'friedrich',
+    name: '腓特烈大帝',
+    badge: '铁血女王陛下',
+    desc: '黑色舰装 · 霸气御姐旗舰',
+    icon: '👑',
+    category: 'female',
+    kind: 'live2d',
+    url: '/models/live2d/friedrich/feiteliedadi_3.model3.json',
+    portraitRatio: 0.55,
+    topOffsetRatio: 0.03,
+    recommendedVoice: 'xiaoxiao',
+  },
+  {
+    id: 'roon',
+    name: '罗恩',
+    badge: '红裙钢琴大小姐',
+    desc: '铁血重巡 · 优雅钢琴场景',
+    icon: '🎹',
+    category: 'female',
+    kind: 'live2d',
+    url: '/models/live2d/roon/luoen_4.model3.json',
+    portraitRatio: 0.55,
+    topOffsetRatio: 0.03,
+    recommendedVoice: 'xiaoxiao',
+  },
+  {
+    id: 'jean_bart',
+    name: '让·巴尔',
+    badge: '海盗风豪爽姐姐',
+    desc: '棕发牛仔帽 · 自由鸢尾战列舰',
+    icon: '🏴‍☠️',
+    category: 'female',
+    kind: 'live2d',
+    url: '/models/live2d/jean_bart/rangbaer_3.model3.json',
+    portraitRatio: 0.55,
+    topOffsetRatio: 0.03,
+    recommendedVoice: 'xiaoyi',
+  },
+  {
+    id: 'richelieu',
+    name: '黎塞留',
+    badge: '鸢尾圣女',
+    desc: '金发圣洁主教 · 自由鸢尾旗舰',
+    icon: '🕊️',
+    category: 'female',
+    kind: 'live2d',
+    url: '/models/live2d/richelieu/lisailiu_2.model3.json',
+    portraitRatio: 0.55,
+    topOffsetRatio: 0.03,
+    recommendedVoice: 'xiaoxiao',
+  },
+  {
+    id: 'ulrich',
+    name: '乌尔里希',
+    badge: '银发赛车女王',
+    desc: '铁血 UR · 赛车场霸气御姐',
+    icon: '🏎️',
+    category: 'female',
+    kind: 'live2d',
+    url: '/models/live2d/ulrich/wuerlixi_3.model3.json',
+    portraitRatio: 0.55,
+    topOffsetRatio: 0.03,
+    recommendedVoice: 'xiaoxiao',
+  },
+  {
+    id: 'vanguard',
+    name: '前卫',
+    badge: '红沙发皇家淑女',
+    desc: '白发骑士 · 皇家优雅下午茶',
+    icon: '🛋️',
+    category: 'female',
+    kind: 'live2d',
+    url: '/models/live2d/vanguard/qianwei_2.model3.json',
+    portraitRatio: 0.55,
+    topOffsetRatio: 0.03,
+    recommendedVoice: 'xiaoxiao',
+  },
+  {
+    id: 'helena',
+    name: '海伦娜',
+    badge: '蓝发海风少女',
+    desc: '白裙蓝发 · 碧蓝航线人气轻巡',
+    icon: '🌊',
+    category: 'female',
+    kind: 'live2d',
+    url: '/models/live2d/helena/hailunna_4.model3.json',
+    portraitRatio: 0.55,
+    topOffsetRatio: 0.03,
+    recommendedVoice: 'xiaoyi',
+  },
+  {
+    id: 'suruga',
+    name: '骏河',
+    badge: '圣诞兔耳战列',
+    desc: '圣诞红裙 · 重樱战列舰',
+    icon: '🎄',
+    category: 'female',
+    kind: 'live2d',
+    url: '/models/live2d/suruga/junhe_4.model3.json',
+    portraitRatio: 0.55,
+    topOffsetRatio: 0.03,
+    recommendedVoice: 'xiaoyi',
+  },
+  {
+    id: 'perseus',
+    name: '英仙座',
+    badge: '樱花和室治愈舰',
+    desc: '粉发护士 · 皇家轻航',
+    icon: '🌿',
+    category: 'female',
+    kind: 'live2d',
+    url: '/models/live2d/perseus/yingxianzuo_3.model3.json',
+    portraitRatio: 0.55,
+    topOffsetRatio: 0.03,
+    recommendedVoice: 'xiaoxiao',
+  },
+  {
+    id: 'kurisu',
+    name: '牧濑红莉栖',
+    badge: '天才傲娇助手',
+    desc: '《命运石之门》助手 · 10 表情＋20 动作',
+    icon: '🧪',
+    category: 'female',
+    kind: 'live2d',
+    url: '/models/live2d/kurisu/Kurisu04.model3.json',
+    portraitRatio: 0.55,
+    topOffsetRatio: 0.03,
+    recommendedVoice: 'xiaoyi',
+  },
+  {
+    id: 'firefly',
+    name: '流萤',
+    badge: '星穹铁道美少女',
+    desc: '银发机甲少女 · 11 表情＋Q 版萌态',
+    icon: '🔥',
+    category: 'female',
+    kind: 'live2d',
+    url: '/models/live2d/firefly/firefly.model3.json',
+    portraitRatio: 0.55,
+    topOffsetRatio: 0.05,
+    maxWidthFactor: 1.4,
+    forcePortraitZoom: true,
+    recommendedVoice: 'xiaoyi',
+  },
+  {
+    id: 'murasame',
+    name: '丛雨',
+    badge: '千恋万花绿发巫女',
+    desc: '薄荷长直发 · 8 套细腻表情',
+    icon: '🌱',
+    category: 'female',
+    kind: 'live2d',
+    url: '/models/live2d/murasame/Murasame_Yukata.model3.json',
+    portraitRatio: 0.55,
+    topOffsetRatio: 0.03,
+    recommendedVoice: 'xiaoxiao',
+  },
+  {
+    id: 'nahida',
+    name: '纳西妲',
+    badge: '小吉祥草王',
+    desc: '白绿双马尾 · 10 套表情＋姿势切换',
+    icon: '🍀',
+    category: 'female',
+    kind: 'live2d',
+    url: '/models/live2d/nahida/nahida.model3.json',
+    portraitRatio: 0.55,
+    topOffsetRatio: 0.03,
+    recommendedVoice: 'xiaoni',
+  },
+  {
     id: 'wanko',
     name: '汪仔 (柴犬)',
     badge: '呆萌护航柴犬',
@@ -168,7 +620,7 @@ export const AVATAR_PRESETS: AvatarPreset[] = [
   },
   {
     id: 'moss_core',
-    name: 'MOSS (550W)',
+    name: 'MOSS',
     badge: '量子领航核心',
     desc: '《流浪地球》红眼光学镜头 · 严寒险段护航',
     icon: '🔴',
@@ -185,7 +637,7 @@ export const AVATAR_PRESETS: AvatarPreset[] = [
 <script setup lang="ts">
 /**
  * PixiJS v7 + pixi-live2d-display (Cubism 4) 多角色原画级 2D 数字人渲染引擎：
- * - 100% 本地静态打包 6 款高颜值 Live2D 角色 (日和 / 星野爱 / 仙狐 / Mao / 小春 / 柴犬汪仔)；
+ * - 100% 本地静态打包 42 款高颜值 Live2D 角色（官方 Cubism 示例 / 碧蓝航线 / 高人气原创同人）；
  * - 智能长宽比自适应半身构图 (同时适配全身立绘与半身/萌宠立绘，绝不裁脸或压扁)；
  * - 兼容标准口型 (ParamMouthOpenY)、大写参数 (PARAM_MOUTH_OPEN_Y) 与 Cubism Pro 五元音口型 (ParamA/I/U/E/O) 0ms 频谱同步。
  */
@@ -298,10 +750,53 @@ function applyEmotionExpression(emotion: string) {
         calm: 'Normal',
       }
       currentModel.expression(natMap[emotion] || 'Normal')
+    } else if (props.avatarId === 'ren') {
+      const renMap: Record<string, number> = { happy: 1, excited: 1, care: 4, warn: 3, thinking: 4, calm: 0 }
+      currentModel.expression(renMap[emotion] ?? 0)
+    } else if (props.avatarId === 'kurisu') {
+      // 0 calm / 1 pleased / 2 thinking / 3 annoyed / 4 flustered / 5 working / 6 waiting / 7 alert / 8 soft / 9 proud
+      const kMap: Record<string, number> = { happy: 1, excited: 9, care: 8, warn: 3, thinking: 2, calm: 0 }
+      currentModel.expression(kMap[emotion] ?? 0)
+    } else if (props.avatarId === 'firefly') {
+      // 0 默认 / 4 笑眼 / 5 担忧 / 7 生气 / 8 大笑 / 10 害羞
+      const fMap: Record<string, number> = { happy: 4, excited: 8, care: 10, warn: 7, thinking: 5, calm: 0 }
+      currentModel.expression(fMap[emotion] ?? 0)
+    } else if (props.avatarId === 'murasame') {
+      // 0 脸黑 / 1 脸黑2 / 2 高光 / 3 流汗 / 4 脸红 / 5 苦眉 / 6 横眼 / 7 斜眼
+      const mMap: Record<string, number> = { happy: 2, excited: 4, care: 5, warn: 6, thinking: 7, calm: 1 }
+      currentModel.expression(mMap[emotion] ?? 1)
+    } else if (props.avatarId === 'nahida') {
+      // 0 发光 / 1 叶子 / 2-4 姿势 / 5 星星 / 6 泪 / 7 生气 / 8 脸红 / 9 黑
+      const nMap: Record<string, number> = { happy: 5, excited: 0, care: 8, warn: 7, thinking: 9, calm: 1 }
+      currentModel.expression(nMap[emotion] ?? 1)
     } else if (emotion === 'excited') {
       playGesture('special')
     }
   } catch {}
+}
+
+function pickMotionGroup(candidates: string[]): { group: string; index: number } | null {
+  const defs = currentModel?.internalModel?.motionManager?.definitions || {}
+  const groups = Object.keys(defs)
+  for (const c of candidates) {
+    if (!groups.includes(c)) continue
+    const motions = defs[c] || []
+    // 跳过空壳动作（如部分移植模型存在无文件占位项）
+    const validIdx = motions.findIndex((m: any) => !!m)
+    if (validIdx >= 0 && motions[validIdx]) return { group: c, index: validIdx }
+  }
+  return null
+}
+
+/** 新版 Cubism Core 6 将 renderOrders 移到了 Model 根节点，这里兼容老版 SDK 封装读取路径 */
+function patchCubismCore6RenderOrders(model: any) {
+  const proto = model?.internalModel?.coreModel?.constructor?.prototype
+  if (!proto || proto.__tmRenderOrdersPatched) return
+  const orig = proto.getDrawableRenderOrders
+  proto.getDrawableRenderOrders = function () {
+    return this._model?.drawables?.renderOrders ?? this._model?.renderOrders ?? orig.call(this)
+  }
+  proto.__tmRenderOrdersPatched = true
 }
 
 async function playGesture(kind: GestureName) {
@@ -360,12 +855,50 @@ async function playGesture(kind: GestureName) {
         await currentModel.motion('Idle', Math.floor(Math.random() * 6))
         break
       }
+      case 'ren': {
+        currentModel.expression(kind === 'special' ? 1 : 2)
+        await currentModel.motion('TapBody', kind === 'special' ? 1 : 0)
+        setTimeout(() => applyEmotionExpression(props.emotion), 1800)
+        break
+      }
+      case 'kurisu': {
+        if (kind === 'special') {
+          currentModel.expression(9)
+          await currentModel.motion('Pleased', 0)
+        } else {
+          currentModel.expression(1)
+          await currentModel.motion('hello', 0)
+        }
+        setTimeout(() => applyEmotionExpression(props.emotion), 1800)
+        break
+      }
+      case 'firefly': {
+        if (kind === 'special') {
+          currentModel.expression(8)
+          await currentModel.motion('表情组', 1)
+        } else {
+          currentModel.expression(4)
+          await currentModel.motion('Tick2', 0)
+        }
+        setTimeout(() => applyEmotionExpression(props.emotion), 1800)
+        break
+      }
+      case 'murasame':
+      case 'nahida': {
+        // 无骨骼动作组，用表情做可感知的招呼/卖萌反馈
+        applyEmotionExpression(kind === 'special' ? 'excited' : 'happy')
+        setTimeout(() => applyEmotionExpression(props.emotion), 1600)
+        break
+      }
       case 'hiyori':
       default: {
-        if (kind === 'special') {
-          await currentModel.motion('TapBody', 0)
-        } else {
-          await currentModel.motion('Idle', Math.floor(Math.random() * 5) + 1)
+        const preferred =
+          kind === 'special'
+            ? ['TapBody', 'touch_special', 'touch_body', 'expression', '表情组', 'Pleased', 'giggle', 'hello', 'touch_head', 'main_1', 'Tick2', 'Idle', 'idle']
+            : ['Idle', 'idle', 'Tick2', 'Posture', 'nod', 'TapBody', 'touch_body', 'main_1', 'login', 'home']
+        const picked = pickMotionGroup(preferred)
+        if (picked) {
+          await currentModel.motion(picked.group, kind === 'special' ? 0 : Math.floor(Math.random() * 4))
         }
         break
       }
@@ -519,6 +1052,7 @@ async function loadLive2dPreset(presetId: Exclude<AvatarModelId, 'moss_core'>) {
       currentModel = null
     }
 
+    patchCubismCore6RenderOrders(model)
     currentModel = model
     app.stage.addChild(model as any)
     fitModelHalfBody()

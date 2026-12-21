@@ -483,7 +483,7 @@ class FastBrain:
             ):
                 state = prompt_state_getter() if prompt_state_getter else {}
                 moss = state.get("moss_mode",moss_mode) or state.get("personality",personality)=="moss_scifi"
-                name = str(state.get("assistant_name",assistant_name) or "").strip() or ("MOSS" if moss else "小豆")
+                name = "MOSS" if moss else (str(state.get("assistant_name",assistant_name) or "").strip() or "小豆")
                 return name, "local_identity"
             if sys_prompt.startswith(QWEN_CHAT_STYLE) and (fact := simple_explanation(user_text)):
                 if on_emotion:
@@ -806,7 +806,7 @@ class FastBrain:
             action = "weather" if (target_city and target_city not in ("当前", "这里", "本地", "附近")) else "regeo"
             try:
                 res = await self.roadbook.query_amap_weather_or_poi(
-                    action, target_city, blackboard.lat, blackboard.lng
+                    action, target_city, blackboard.lat, blackboard.lng, online=blackboard.network_tier != "L3"
                 )
                 return {
                     "current_street_address": res.get("formatted_address") or "",
@@ -857,14 +857,14 @@ class FastBrain:
                 return (
                     "calm",
                     [
-                        f"550W光学阵列已完成{slots_str}视角采样，实时海拔{alt}米坐标已封存至Day{blackboard.trip_day}航行黑匣子。",
+                        f"MOSS光学阵列已完成{slots_str}视角采样，实时海拔{alt}米坐标已封存至Day{blackboard.trip_day}航行黑匣子。",
                         f"当前位于{blackboard.current_section}，前方{ahead.get('direct_dist_km', 5)}公里抵达{ahead.get('name', '下一航路点')}。",
                     ],
                 )
             return (
                 emo,
                 [
-                    f"外部通信链路受限，MOSS已切换至550W本地离线领航协议：当前位于{blackboard.current_section}，实时海拔{alt}米。",
+                    f"外部通信链路受限，MOSS已切换至本地离线领航协议：当前位于{blackboard.current_section}，实时海拔{alt}米。",
                     f"距离前方{ahead.get('name', '下一航路点')}还有{ahead.get('direct_dist_km', 5)}公里，{tip}",
                 ],
             )

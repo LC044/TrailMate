@@ -73,6 +73,12 @@ const { tabletGpsActive, tabletGpsNote, toggleTabletGps } = useTabletGps()
 const showPreflightDrawer = ref(false)
 const drawerInitialTab = ref<'trip' | 'vocab' | 'models' | 'preflight'>('trip')
 const showFullDashboard = ref(false)
+const portraitTabs = [
+  { id: 'companion', label: '旅伴', icon: 'sparkles' },
+  { id: 'chat', label: '对话', icon: 'mic' },
+  { id: 'trip', label: '行程', icon: 'compass' },
+] as const
+const portraitTab = ref<(typeof portraitTabs)[number]['id']>('companion')
 
 watch(
   () => [tripProfile.trip_title, companionIdentity.assistant_name] as const,
@@ -205,9 +211,11 @@ async function toggleQuiet() {
     @trip-switched="refreshMemoryOverview"
   />
 
-  <main v-else class="cockpit-grid" :class="{ resting: parking.pose === 'rest' }" @pointerdown="ensureAudioContext">
+  <main v-else class="cockpit-grid" :class="{ resting: parking.pose === 'rest' }"
+    :data-tab="portraitTab" @pointerdown="ensureAudioContext">
     <!-- 左屏 44%: 纯净数字人舞台 + 底部语音对讲坞 (支持独立滚动，绝不裁切) -->
     <AvatarStage
+      :class="{ immersive: portraitTab === 'companion' }"
       :camera-status="connected ? capabilities.camera_status : null"
       :available-slots="blackboard.available_cameras"
       :parking-pose="parking.pose"
@@ -379,6 +387,14 @@ async function toggleQuiet() {
         />
       </div>
     </section>
+    <nav class="portrait-nav" aria-label="座舱导航">
+      <button v-for="tab in portraitTabs" :key="tab.id" type="button"
+        :aria-current="portraitTab === tab.id ? 'page' : undefined"
+        @click="portraitTab = tab.id">
+        <HudIcon :name="tab.icon" :size="20" />
+        {{ tab.label }}
+      </button>
+    </nav>
   </main>
 
   <!-- 公网访问密码闸门：仅当服务端配置 ACCESS_PASSWORD 时出现，输入密码即可进入 -->
@@ -521,7 +537,9 @@ async function toggleQuiet() {
   .status-right { padding-left: 0; }
 }
 
-@media (max-width: 860px) {
+.portrait-nav { display: none; }
+
+@media (max-width: 860px) and (orientation: landscape) {
   .cockpit-grid {
     display: flex;
     flex-direction: column;
@@ -551,6 +569,44 @@ async function toggleQuiet() {
     flex: 0 0 auto;
     min-height: 0;
     gap: 10px;
+  }
+}
+
+@media (orientation: portrait) {
+  .cockpit-grid {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+    padding-top: env(safe-area-inset-top);
+  }
+  .cockpit-grid[data-tab="trip"] > .avatar-pane,
+  .cockpit-grid:not([data-tab="trip"]) > .hud-pane { display: none; }
+  .hud-pane { padding: 10px 12px 18px; gap: 10px; }
+  .cards-stack { flex: none; gap: 10px; }
+  .portrait-nav {
+    display: flex;
+    gap: 6px;
+    padding: 6px 12px calc(6px + env(safe-area-inset-bottom));
+    border-top: 1px solid var(--border-subtle);
+    background: var(--bg-obsidian);
+  }
+  .portrait-nav button {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    min-height: 46px;
+    border: 0;
+    border-radius: 14px;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .portrait-nav button[aria-current] {
+    color: #5eead4;
+    background: rgba(45, 212, 191, .12);
   }
 }
 

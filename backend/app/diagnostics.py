@@ -1,6 +1,6 @@
 """
 发车前全栈模块就绪度自动自检引擎 (Startup Pre-Flight Diagnostics) 与 AI 语音缺项提醒生成器：
-- 启动及运行期实时核查 8 大软硬件模块 (北斗/手机GPS、多视角UVC相机、本地VAD/ASR、离线Kokoro语音、本地Ollama大脑、日常对话主模型、车窗视觉多模态路由、高德实时天气路况)；
+- 启动及运行期实时核查 8 大软硬件模块 (北斗/手机GPS、多视角UVC相机、本地VAD/ASR、离线Kokoro语音、本地Ollama大脑、日常对话主模型、车窗视觉多模态路由、沿途天气)；
 - 自动探测主机局域网 IPv4 地址并生成手机 GPSLogger / Traccar 免公网一键直推地址；
 - 根据当前搭档人格 (女旅伴 / 男搭档 / 流浪地球 MOSS 550W) 生成简明口语提醒，避免走川藏线半路才发现某项接口未配好。
 """
@@ -220,7 +220,7 @@ def build_preflight_report(orchestrator: Any, port: int = 8000) -> dict[str, Any
                 "id": "offline_tts",
                 "name": "无人区离线语音",
                 "status": "ready",
-                "badge": "CosyVoice2-0.5B (GPU)",
+                "badge": f"{getattr(tts, 'cosyvoice_engine', 'CosyVoice')} (GPU)",
                 "detail": "本机显卡 FP16 超拟真呼吸感多音色大模型在线（Kokoro v1.0 双重热备）",
                 "fix_hint": "",
                 "short_gap": "",
@@ -288,32 +288,17 @@ def build_preflight_report(orchestrator: Any, port: int = 8000) -> dict[str, Any
         }
     )
 
-    # 8. 高德开放平台前方 150km 实时天气与路况预囤
-    amap_ok = bool(cfg.amap_web_key and not cfg.amap_web_key.startswith("your-"))
-    if amap_ok:
-        items.append(
-            {
-                "id": "amap_live",
-                "name": "前方150km实时天气预囤",
-                "status": "ready",
-                "badge": "高德实时气象在线",
-                "detail": "慢脑经过有网城镇自动预拉取前方垭口县城实时气温缓存备荒",
-                "fix_hint": "",
-                "short_gap": "",
-            }
-        )
-    else:
-        items.append(
-            {
-                "id": "amap_live",
-                "name": "前方150km实时天气预囤",
-                "status": "degraded",
-                "badge": "未配 Key (静态气候库)",
-                "detail": "未配置高德 AMAP_WEB_KEY，无法拉取沿途县城当日实时气温",
-                "fix_hint": "免费申请高德开放平台『Web服务』Key 填入 .env 的 AMAP_WEB_KEY",
-                "short_gap": "高德实时天气Key未填",
-            }
-        )
+    # 8. 沿途天气
+    weather = orchestrator.roadbook.weather
+    available = any(weather.enabled(p) for p in weather.order)
+    items.append({
+        "id": "amap_live", "name": "沿途天气预取",
+        "status": "ready" if available and "不可用" not in weather.status else "degraded",
+        "badge": weather.status if available else "无可用配置",
+        "detail": "联网时按设置顺序查询前方天气，断网时保留有时间标记的缓存",
+        "fix_hint": "" if available else "在语音与地图引擎中启用天气服务",
+        "short_gap": "" if available else "未启用天气服务",
+    })
 
     ready_count = sum(1 for x in items if x["status"] == "ready")
     total_count = len(items)
@@ -359,7 +344,7 @@ def build_ai_startup_briefing(
     """生成简短、自然、不啰嗦的开机发车自检口语提醒。"""
     if not gaps:
         if persona_style == "moss":
-            return f"550W发车自检完成：{total_count}项核心模块全部满血在线，卫星遥测与双脑链路正常，准许向拉萨出发。"
+            return f"MOSS发车自检完成：{total_count}项核心模块全部满血在线，卫星遥测与双脑链路正常，准许向拉萨出发。"
         if persona_style == "male":
             return f"兄弟，发车自检全绿通过！{total_count}大模块和真实定位全部满血在线，咱随时可以点火进藏！"
         return f"发车自检满分通过啦！{total_count}大模块和真实定位全部满血就绪，咱们随时向拉萨出发！"

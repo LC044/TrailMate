@@ -1,0 +1,101 @@
+{
+  "2": {
+    "start": 120,
+    "count": 50,
+    "slot": "front",
+    "bytes": 2549960440,
+    "expected": {
+      "0": "dense_fog_cloud",
+      "29": "dense_fog_cloud"
+    }
+  },
+  "3": {
+    "start": 32,
+    "count": 45,
+    "slot": "front",
+    "bytes": 1034595737,
+    "expected": {
+      "0": "prayer_flags_pass",
+      "18": "quiet",
+      "35": "quiet",
+      "44": "quiet"
+    }
+  },
+  "4": {
+    "start": 30,
+    "count": 44,
+    "slot": "front",
+    "bytes": 828000345,
+    "expected": {
+      "0": "quiet",
+      "16": "quiet",
+      "25": "quiet",
+      "36": "quiet",
+      "43": "quiet"
+    }
+  },
+  "1": {
+    "start": 170,
+    "count": 40,
+    "slot": "front",
+    "bytes": 4417910108,
+    "expected": {
+      "12": "quiet",
+      "25": "quiet"
+    }
+  },
+  "23": {
+    "start": 0,
+    "count": 20,
+    "slot": "front",
+    "bytes": 539005694,
+    "expected": {
+      "0": "quiet",
+      "15": "quiet"
+    }
+  },
+  "22": {
+    "start": 90,
+    "count": 45,
+    "slot": "front",
+    "bytes": 3312824760,
+    "expected": {
+      "0": "quiet",
+      "15": "quiet",
+      "37": "quiet"
+    },
+    "timelapse": true
+  },
+  "0": {
+    "start": 460,
+    "count": 45,
+    "slot": "front",
+    "bytes": 12273387301,
+    "expected": {
+      "0": "quiet",
+      "22": "quiet",
+      "42": "quiet"
+    },
+    "timelapse": true
+  },
+  "25": {
+    "start": 0,
+    "count": 6,
+    "slot": "left",
+    "bytes": 189013399,
+    "expected": {
+      "1": "scenery",
+      "4": "scenery"
+    }
+  },
+  "26": {
+    "start": 0,
+    "count": 6,
+    "slot": "left",
+    "bytes": 155796957,
+    "expected": {
+      "1": "scenery",
+      "4": "quiet"
+    }
+  }
+}

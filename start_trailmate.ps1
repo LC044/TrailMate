@@ -6,16 +6,27 @@
 
 param(
     [switch]$TtsOnly,
-    [int]$TtsPort = 9880
+    [int]$TtsPort = 9880,
+    [string]$CosyV3RLDir = $env:COSY_V3_RL_DIR
 )
 
 $ErrorActionPreference = "Stop"
 $RootDir = $PSScriptRoot
+if ($CosyV3RLDir) {
+    $CosyV3RLDir = (Resolve-Path -LiteralPath $CosyV3RLDir).Path
+}
 
 if ($TtsOnly) {
     $CosyPython = Join-Path $RootDir "data\models\cosyvoice_engine\.venv\Scripts\python.exe"
     $CosyScript = Join-Path $RootDir "scripts\cosyvoice_server.py"
     $CosyModel = Join-Path $RootDir "data\models\CosyVoice2-0.5B\cosyvoice2.yaml"
+    $DefaultRL = Join-Path $RootDir "data\models\Fun-CosyVoice3-0.5B\llm.rl.pt"
+    if (Test-Path -LiteralPath $DefaultRL) { $CosyModel = $DefaultRL }
+    $ModelArgs = @()
+    if ($CosyV3RLDir) {
+        $CosyModel = Join-Path $CosyV3RLDir "llm.rl.pt"
+        $ModelArgs = @("--model-dir", $CosyV3RLDir, "--rl")
+    }
     $Missing = @($CosyPython, $CosyScript, $CosyModel) | Where-Object { -not (Test-Path -LiteralPath $_) }
     if ($Missing) {
         throw "缺少 CosyVoice 运行文件: $($Missing -join ', ')"
@@ -26,7 +37,7 @@ if ($TtsOnly) {
     }
     Write-Host "[CosyVoice TTS] http://127.0.0.1:$TtsPort (首次加载模型与预热需等待片刻)" -ForegroundColor Green
     Set-Location -LiteralPath $RootDir
-    & $CosyPython -u $CosyScript --port $TtsPort
+    & $CosyPython -u $CosyScript --port $TtsPort @ModelArgs
     exit $LASTEXITCODE
 }
 
@@ -68,8 +79,11 @@ if ((Test-Path $CertPem) -and (Test-Path $KeyPem) -and -not (Get-NetTCPConnectio
     Write-Host "TrailMate HTTPS https://<LAN-IP>:$HttpsPort/?autogps=1" -ForegroundColor Cyan
 }
 Push-Location (Join-Path $RootDir "backend")
+$previousCosyDir = $env:COSY_V3_RL_DIR
 try {
+    if ($CosyV3RLDir) { $env:COSY_V3_RL_DIR = $CosyV3RLDir }
     uv @serveArgs
 } finally {
+    $env:COSY_V3_RL_DIR = $previousCosyDir
     Pop-Location
 }

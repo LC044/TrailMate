@@ -15,7 +15,7 @@ from typing import Any
 
 import httpx
 
-from ..memory.trip_state import connect_memory_db, ensure_trip
+from .weather import weather_brief
 
 # (lat, lng, altitude_m) - WGS-84 坐标与典型海拔（米）
 NATIONWIDE_CHINA_GEO_DICT: dict[str, tuple[float, float, int]] = {
@@ -495,8 +495,11 @@ class CorridorPrefetchService:
 
     def __init__(self, db_path: Path) -> None:
         self.db_path = db_path
+        self.roadbook = None
 
     def count_cached_pois(self, trip_id: str) -> dict[str, Any]:
+        from ..memory.trip_state import connect_memory_db, ensure_trip
+
         ensure_trip(self.db_path, trip_id)
         with connect_memory_db(self.db_path) as conn:
             rows = conn.execute(
@@ -532,6 +535,8 @@ class CorridorPrefetchService:
         corridor_half_width_km: float = 42.0,
     ) -> int:
         """纯本地零网络沿途城镇补给底座构建：提取路线 42km 走廊内的全国市县节点生成加油/充电/医院离线锚点。"""
+        from ..memory.trip_state import connect_memory_db, ensure_trip
+
         ensure_trip(self.db_path, trip_id)
         poly = polyline if len(polyline) >= 2 else [[float(n["lat"]), float(n["lng"])] for n in route_nodes if n.get("lat")]
         if not poly:
@@ -632,7 +637,9 @@ class CorridorPrefetchService:
         wgs_to_gcj_fn: Any = None,
         gcj_to_wgs_fn: Any = None,
     ) -> dict[str, Any]:
-        """一键执行沿途离线囤粮：先构建确定性离线城镇底座，若配置高德 Key 则并发抓取真实 POI 与沿途天气缓存。"""
+        """一键执行沿途离线囤粮：先构建确定性离线城镇底座，高德 POI 和沿途天气分别按配置拉取。"""
+        from ..memory.trip_state import connect_memory_db
+
         seeded_cnt = self.seed_offline_corridor_supplies(trip_id, route_nodes, polyline)
         poly = polyline if len(polyline) >= 2 else [[float(n["lat"]), float(n["lng"])] for n in route_nodes if n.get("lat")]
 
@@ -708,41 +715,6 @@ class CorridorPrefetchService:
                             )
                         await asyncio.sleep(0.36)
 
-                    # 预囤起点、中点与终点 24 小时离线天气简报
-                    city_targets = list(
-                        dict.fromkeys(
-                            [str(n.get("name") or "").strip() for n in route_nodes if n.get("category") in ("city", "town")]
-                        )
-                    )[:4]
-                    for cname in city_targets:
-                        geo_r = await hc.get(
-                            "https://restapi.amap.com/v3/geocode/geo",
-                            params={"key": amap_key, "address": cname},
-                        )
-                        geocodes = (geo_r.json() or {}).get("geocodes") or []
-                        adcode = str(geocodes[0].get("adcode") or "") if geocodes else ""
-                        await asyncio.sleep(0.36)
-                        if not adcode:
-                            continue
-                        w_r = await hc.get(
-                            "https://restapi.amap.com/v3/weather/weatherInfo",
-                            params={"key": amap_key, "city": adcode, "extensions": "base"},
-                        )
-                        lives = (w_r.json() or {}).get("lives") or []
-                        if lives:
-                            lv = lives[0]
-                            brief = f"{lv.get('weather','')} {lv.get('temperature','')}°C {lv.get('winddirection','')}风{lv.get('windpower','')}级"
-                            with connect_memory_db(self.db_path) as conn:
-                                conn.execute(
-                                    """
-                                    INSERT OR REPLACE INTO prefetch_cache (cache_key, target_name, payload_text, fetched_at, expires_at)
-                                    VALUES (?, ?, ?, datetime('now', 'localtime'), datetime('now', 'localtime', '+1440 minutes'))
-                                    """,
-                                    (f"corridor:{trip_id}:{cname}", cname, brief),
-                                )
-                                conn.commit()
-                            weather_cached += 1
-                        await asyncio.sleep(0.36)
             except Exception:
                 pass
 
@@ -763,6 +735,21 @@ class CorridorPrefetchService:
                     )
                     conn.commit()
                 online_pois = len(fetched_rows)
+
+        if self.roadbook is not None:
+            cities = {n["name"]: n for n in route_nodes if n.get("category") in ("city", "town")
+                      and n.get("name") and n.get("lat") is not None and n.get("lng") is not None}
+            for name, node in list(cities.items())[:4]:
+                live = await self.roadbook.weather.current(float(node["lat"]), float(node["lng"]), name)
+                if live:
+                    with connect_memory_db(self.db_path) as conn:
+                        conn.execute("""
+                            INSERT OR REPLACE INTO prefetch_cache
+                            (cache_key, target_name, payload_text, fetched_at, expires_at)
+                            VALUES (?, ?, ?, datetime('now', 'localtime'), datetime('now', 'localtime', '+4 hours'))
+                        """, (f"corridor:{trip_id}:{name}", name, weather_brief(live)))
+                        conn.commit()
+                    weather_cached += 1
 
         stats = self.count_cached_pois(trip_id)
         return {

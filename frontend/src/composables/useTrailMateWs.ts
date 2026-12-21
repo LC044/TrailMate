@@ -241,7 +241,7 @@ export function useTrailMateWs() {
   const activeBrain = ref('ready')
   const activeTts = ref('ready')
   const avatarModelId = ref<string>(
-    (typeof localStorage !== 'undefined' && (localStorage.getItem('trailmate_live2d') ?? localStorage.getItem('tibet_copilot_live2d'))) || 'hiyori',
+    (typeof localStorage !== 'undefined' && (localStorage.getItem('trailmate_live2d') ?? localStorage.getItem('tibet_copilot_live2d'))) || 'mao_pro',
   )
   const personalityPreset = ref<PersonalityId>('lively_cute')
   const voicePreset = ref<'xiaoyi' | 'xiaoxiao' | 'xiaoni' | 'yunxi' | 'yunjian' | 'moss'>('xiaoyi')

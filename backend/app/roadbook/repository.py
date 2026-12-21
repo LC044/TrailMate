@@ -16,7 +16,8 @@ from typing import Any
 import httpx
 
 from ..memory.trip_state import connect_memory_db
-from .china_geo_catalog import UNIVERSAL_SAFETY_KB, point_to_polyline_min_dist_km
+from .weather import WeatherRouter
+from .china_geo_catalog import NATIONWIDE_CHINA_GEO_DICT, UNIVERSAL_SAFETY_KB, point_to_polyline_min_dist_km
 from .daylight_planner import evaluate_daylight_and_pass_window
 
 
@@ -62,6 +63,7 @@ class RoadbookRepository:
     ) -> None:
         self.db_path = db_path
         self.amap_key = amap_key
+        self.weather = WeatherRouter(self)
         self.active_trip_id: str = active_trip_id
         self.route_mode: str = "preset_g318"
         self.destination_name: str = "拉萨"
@@ -594,6 +596,36 @@ class RoadbookRepository:
             self._adcode_cache[grid_key] = (adcode, addr)
         return adcode, addr
 
+    @property
+    def has_amap(self):
+        return bool(self.amap_key and not self.amap_key.startswith("your-"))
+
+    async def _weather_location(self, city, online):
+        name = city[:-1] if city.endswith(("市", "县", "区")) else city
+        coords = NATIONWIDE_CHINA_GEO_DICT.get(city) or NATIONWIDE_CHINA_GEO_DICT.get(name)
+        if coords:
+            return coords[:2]
+        if not online:
+            return None
+        async with httpx.AsyncClient(timeout=2.0) as client:
+            if self.has_amap:
+                try:
+                    data = await self._amap_get(client, "https://restapi.amap.com/v3/geocode/geo",
+                                                {"key": self.amap_key, "address": city})
+                    lng, lat = data["geocodes"][0]["location"].split(",")
+                    return float(lat), float(lng)
+                except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, AttributeError):
+                    pass
+            if "open_meteo" not in self.weather.disabled:
+                try:
+                    r = await client.get("https://geocoding-api.open-meteo.com/v1/search",
+                                         params={"name": name, "language": "zh", "count": 1})
+                    place = r.json()["results"][0]
+                    return float(place["latitude"]), float(place["longitude"])
+                except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError):
+                    pass
+        return None
+
     async def query_amap_weather_or_poi(
         self,
         action: str,
@@ -601,8 +633,29 @@ class RoadbookRepository:
         lat: float,
         lng: float,
         radius_m: int = 30000,
+        *, online: bool = True,
     ) -> dict[str, Any]:
-        """L1/L2 在线时调用高德 Web 服务 API 查询实时天气、精准逆地理街道地址或周边 POI；无 Key 或断网时静默降级本地库。"""
+        """地图搜索仍使用高德，天气独立按优先级切换。"""
+        if action in ("weather", "regeo"):
+            city = keyword.strip() if action == "weather" else ""
+            addr = adcode = ""
+            if city and city not in ("当前", "这里", "本地", "附近"):
+                coords = await self._weather_location(city, online)
+                if not coords:
+                    return {"source": "location_unresolved", "weather_live": None}
+                lat, lng = coords
+            elif self.has_amap and online:
+                try:
+                    async with httpx.AsyncClient(timeout=2.0) as client:
+                        adcode, addr = await self._resolve_adcode_and_address(client, lat, lng)
+                except (httpx.HTTPError, ValueError, TypeError, AttributeError):
+                    pass
+            live = await self.weather.current(lat, lng, city, online=online, adcode=adcode)
+            return {
+                "source": live["provider"] if live else "offline_weather_unavailable",
+                "formatted_address": addr, "weather_live": live,
+                "data": {"lives": [live] if live else [], "formatted_address": addr},
+            }
         if not self.amap_key or self.amap_key.startswith("your-"):
             return {
                 "source": "offline_roadbook_fallback",
@@ -611,36 +664,6 @@ class RoadbookRepository:
             }
 
         async with httpx.AsyncClient(timeout=4.5) as client:
-            if action in ("weather", "regeo"):
-                lives: list[dict[str, Any]] = []
-                addr = ""
-                kw = (keyword or "").strip()
-                if action == "weather" and kw and kw not in ("当前", "这里", "本地", "附近"):
-                    w_data = await self._amap_get(
-                        client,
-                        "https://restapi.amap.com/v3/weather/weatherInfo",
-                        {"key": self.amap_key, "city": kw, "extensions": "base"},
-                    )
-                    lives = w_data.get("lives") or []
-
-                # 若传入的是“折多山垭口”/“秦岭服务区”等非行政区名，或请求当前所在位置逆地理+实况天气：自动经纬度转 adcode 查实况
-                if not lives or action == "regeo":
-                    adcode, addr = await self._resolve_adcode_and_address(client, lat, lng)
-                    if adcode and not lives:
-                        w_data = await self._amap_get(
-                            client,
-                            "https://restapi.amap.com/v3/weather/weatherInfo",
-                            {"key": self.amap_key, "city": adcode, "extensions": "base"},
-                        )
-                        lives = w_data.get("lives") or []
-
-                return {
-                    "source": "amap_online",
-                    "formatted_address": addr,
-                    "weather_live": lives[0] if lives else None,
-                    "data": {"lives": lives, "formatted_address": addr},
-                }
-
             p_data = await self._amap_get(
                 client,
                 "https://restapi.amap.com/v3/place/around",

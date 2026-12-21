@@ -33,6 +33,39 @@ AVATAR_WAKE_WORDS: dict[str, list[str]] = {
     "mark": ["阿凯阿凯", "你好阿凯"],
     "wanko": ["汪仔汪仔", "你好汪仔"],
     "moss_core": ["呼叫莫斯", "你好莫斯", "嘿莫斯", "HEY MOSS", "HELLO MOSS"],
+    # 2026-12 扩充角色唤醒词（与前端 AVATAR_PRESETS 对齐）
+    "ren": ["阿连阿连", "你好阿连"],
+    "rice": ["米娅米娅", "你好米娅"],
+    "enterprise": ["企业企业", "你好企业"],
+    "belfast": ["贝尔法斯特", "你好贝法"],
+    "bismarck": ["俾斯麦", "你好俾斯麦"],
+    "taihou": ["大凤大凤", "你好大凤"],
+    "laffey": ["拉菲拉菲", "你好拉菲"],
+    "ayanami": ["绫波绫波", "你好绫波"],
+    "unicorn": ["独角兽", "你好独角兽"],
+    "sirius": ["天狼星", "你好天狼星"],
+    "yukikaze": ["雪风雪风", "你好雪风"],
+    "prinz_eugen": ["欧根亲王", "你好欧根"],
+    "atago": ["爱宕爱宕", "你好爱宕"],
+    "akagi": ["赤城赤城", "你好赤城"],
+    "shinano": ["信浓信浓", "你好信浓"],
+    "cheshire": ["柴郡柴郡", "你好柴郡"],
+    "formidable": ["可畏可畏", "你好可畏"],
+    "new_jersey": ["新泽西", "你好新泽西"],
+    "shimakaze": ["岛风岛风", "你好岛风"],
+    "friedrich": ["腓特烈大帝", "你好腓特烈"],
+    "roon": ["罗恩罗恩", "你好罗恩"],
+    "jean_bart": ["让巴尔", "你好让巴尔"],
+    "richelieu": ["黎塞留", "你好黎塞留"],
+    "ulrich": ["乌尔里希", "你好乌尔里希"],
+    "vanguard": ["前卫前卫", "你好前卫"],
+    "helena": ["海伦娜", "你好海伦娜"],
+    "suruga": ["骏河骏河", "你好骏河"],
+    "perseus": ["英仙座", "你好英仙座"],
+    "kurisu": ["红莉栖", "你好助手"],
+    "firefly": ["流萤流萤", "你好流萤"],
+    "murasame": ["丛雨丛雨", "你好丛雨"],
+    "nahida": ["纳西妲", "小吉祥草王"],
 }
 
 DEFAULT_CUSTOM_WAKE_WORDS: list[str] = ["小爱同学", "小豆同学"]
@@ -171,7 +204,7 @@ class WakeWordKWSManager:
         self.awake_window_sec: float = 25.0
         self.sensitivity: str = "standard"
 
-        self._active_avatar_id: str = "hiyori"
+        self._active_avatar_id: str = "mao_pro"
         self._force_moss: bool = False
         # 用户为副驾自定义的名字（非空时角色联动唤醒词自动改为按名字派生，如「小满」->「小满小满 / 你好小满」）
         self._custom_name: str = ""
@@ -307,9 +340,10 @@ class WakeWordKWSManager:
 
     def sync_avatar_context(self, avatar_id: str, force_moss: bool = False, custom_name: str = "") -> None:
         """当副驾切换角色 / 进入 MOSS 模式 / 自定义改名时，毫秒级动态同步唤醒词图（热重编译，无需重启）。"""
-        aid = (avatar_id or "hiyori").strip()
+        aid = (avatar_id or "mao_pro").strip()
         moss = bool(force_moss or aid == "moss_core")
-        cname = display_wake_phrase((custom_name or "").strip()) if custom_name else ""
+        # MOSS 模式只称为「MOSS」：不使用数字人自定义昵称派生唤醒词
+        cname = "" if moss else (display_wake_phrase((custom_name or "").strip()) if custom_name else "")
         if (
             aid == self._active_avatar_id
             and moss == self._force_moss
@@ -329,10 +363,10 @@ class WakeWordKWSManager:
         phrases: list[str] = []
         if self._force_moss:
             phrases.extend(AVATAR_WAKE_WORDS["moss_core"])
-        for w in AVATAR_WAKE_WORDS.get(self._active_avatar_id, AVATAR_WAKE_WORDS["hiyori"]):
+        for w in AVATAR_WAKE_WORDS.get(self._active_avatar_id, AVATAR_WAKE_WORDS["mao_pro"]):
             if w not in phrases:
                 phrases.append(w)
-        return phrases or ["小豆小豆", "你好小豆"]
+        return phrases or ["星瞳星瞳", "你好星瞳"]
 
     def _collect_candidate_phrases(self) -> list[str]:
         phrases: list[str] = []
@@ -541,7 +575,7 @@ class WakeWordKWSManager:
             "primary_keyword": (
                 self._active_keywords[0]
                 if self._active_keywords
-                else (self._default_role_phrases()[0] if self._default_role_phrases() else "小豆小豆")
+                else (self._default_role_phrases()[0] if self._default_role_phrases() else "星瞳星瞳")
             ),
             "invalid_keywords": list(self._invalid_keywords),
             "last_woken_keyword": self._last_woken_keyword,

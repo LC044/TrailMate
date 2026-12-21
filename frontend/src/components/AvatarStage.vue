@@ -59,9 +59,9 @@ const VALID_IDS = AVATAR_PRESETS.map((p) => p.id)
 const rawSaved =
   props.avatarModelId ||
   (typeof localStorage !== 'undefined' && (localStorage.getItem('trailmate_live2d') ?? localStorage.getItem('tibet_copilot_live2d'))) ||
-  'hiyori'
+  'mao_pro'
 const activeAvatarId = ref<AvatarModelId>(
-  VALID_IDS.includes(rawSaved as AvatarModelId) ? (rawSaved as AvatarModelId) : 'hiyori',
+  VALID_IDS.includes(rawSaved as AvatarModelId) ? (rawSaved as AvatarModelId) : 'mao_pro',
 )
 
 // 统一收敛为清爽三标签「角色·声线·收音」抽屉 + 可选「快捷指令」微菜单
@@ -506,7 +506,7 @@ const statusLabel = computed(() => {
     case 'listening':
       return '正在倾听…'
     case 'thinking':
-      return isMossVisualOrVoice.value ? '550W 推演中…' : '思考中…'
+      return isMossVisualOrVoice.value ? 'MOSS 推演中…' : '思考中…'
     case 'speaking':
       return '播报中·轻触打断'
     default:
@@ -725,7 +725,7 @@ function runQuickPrompt(text: string, withPhoto = false, slots?: string[]) {
         <!-- 分页 1: 副驾形象选择 -->
         <div v-if="studioTab === 'avatar'" class="studio-body">
           <div class="sec-head">
-            <span class="sec-label">内置离线模型（共 11 款）</span>
+            <span class="sec-label">内置离线模型（共 {{ AVATAR_PRESETS.length }} 款）</span>
             <div class="filter-tabs">
               <button class="ftab" :class="{ active: drawerFilter === 'all' }" @click="drawerFilter = 'all'">全部</button>
               <button class="ftab" :class="{ active: drawerFilter === 'female' }" @click="drawerFilter = 'female'">女生</button>
@@ -745,12 +745,23 @@ function runQuickPrompt(text: string, withPhoto = false, slots?: string[]) {
               }"
               @click="selectAvatarModel(item)"
             >
-              <div class="card-top">
-                <HudIcon :name="item.id === 'moss_core' ? 'eye' : 'user'" :size="13" />
-                <span class="card-title">{{ item.name }}</span>
+              <div class="card-thumb">
+                <img
+                  :src="`/models/previews/${item.id}.webp`"
+                  :alt="item.name"
+                  loading="lazy"
+                  decoding="async"
+                  draggable="false"
+                />
                 <span class="card-tag">{{ item.badge }}</span>
               </div>
-              <div class="card-desc">{{ item.desc }}</div>
+              <div class="card-info">
+                <div class="card-top">
+                  <HudIcon :name="item.id === 'moss_core' ? 'eye' : 'user'" :size="13" />
+                  <span class="card-title">{{ item.name }}</span>
+                </div>
+                <div class="card-desc">{{ item.desc }}</div>
+              </div>
             </button>
           </div>
         </div>
@@ -1242,7 +1253,7 @@ function runQuickPrompt(text: string, withPhoto = false, slots?: string[]) {
           语音换男搭档 + 搞笑损友性格
         </button>
         <button class="p-item moss" @click="runQuickPrompt('切换成流浪地球MOSS模型和科幻音色，汇报当前海拔与前方路况！')">
-          语音变身流浪地球 MOSS 550W
+          语音变身流浪地球 MOSS
         </button>
         <button class="p-item" @click="runQuickPrompt('帮我跑一遍发车自检，看看还有哪些接口没配好？')">
           语音播报系统自检
@@ -1611,9 +1622,12 @@ function runQuickPrompt(text: string, withPhoto = false, slots?: string[]) {
   background: #101622;
   border: 1px solid rgba(148, 163, 184, 0.16);
   border-radius: 11px;
-  padding: 9px 11px;
+  padding: 0;
+  overflow: hidden;
   cursor: pointer;
   transition: all 0.14s ease;
+  display: flex;
+  flex-direction: column;
 }
 
 .model-card:hover {
@@ -1631,11 +1645,46 @@ function runQuickPrompt(text: string, withPhoto = false, slots?: string[]) {
   background: rgba(69, 10, 10, 0.32);
 }
 
+.card-thumb {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  background: radial-gradient(circle at 50% 35%, #162032 0%, #0a0d15 72%);
+}
+
+.card-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 30%;
+  display: block;
+  transition: transform 0.18s ease;
+}
+
+.model-card:hover .card-thumb img {
+  transform: scale(1.045);
+}
+
+.moss-card .card-thumb {
+  aspect-ratio: 16 / 7;
+}
+
+.moss-card .card-thumb img {
+  object-position: center 52%;
+}
+
+.card-info {
+  padding: 8px 10px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
 .card-top {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin-bottom: 4px;
 }
 
 .card-title {
@@ -1645,12 +1694,20 @@ function runQuickPrompt(text: string, withPhoto = false, slots?: string[]) {
 }
 
 .card-tag {
-  margin-left: auto;
+  position: absolute;
+  right: 6px;
+  top: 6px;
   font-size: 10.5px;
-  padding: 1px 7px;
+  padding: 2px 7px;
   border-radius: 99px;
-  background: rgba(15, 23, 42, 0.75);
-  color: #94a3b8;
+  background: rgba(6, 10, 18, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  color: #cbd5e1;
+  backdrop-filter: blur(4px);
+  max-width: calc(100% - 12px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .card-desc {
@@ -2150,7 +2207,6 @@ function runQuickPrompt(text: string, withPhoto = false, slots?: string[]) {
 @media (max-width: 860px) {
   .avatar-pane {
     height: auto;
-    min-height: clamp(420px, 56dvh, 520px);
     width: 100%;
     overflow: visible;
     padding: 10px 12px;
@@ -2169,12 +2225,6 @@ function runQuickPrompt(text: string, withPhoto = false, slots?: string[]) {
   .studio-drawer {
     inset: 0;
   }
-  .dock-bar {
-    position: sticky;
-    bottom: 0;
-    z-index: 6;
-    padding-bottom: env(safe-area-inset-bottom);
-  }
   .keyboard-bar {
     flex-wrap: wrap;
   }
@@ -2191,5 +2241,38 @@ function runQuickPrompt(text: string, withPhoto = false, slots?: string[]) {
   .wake-input {
     font-size: 16px;
   }
+}
+@media (max-width: 860px) and (orientation: landscape) {
+  .character-stage {
+    flex: none;
+    height: calc(100dvh - 130px);
+    min-height: 200px;
+  }
+  .drawer-open .character-stage { min-height: 360px; }
+}
+@media (max-width: 460px) {
+  .dock-bar { gap: 5px; }
+  .dock-bar button { padding-inline: 6px; gap: 4px; }
+  .dock-bar .kbd-toggle { width: 44px; justify-content: center; }
+}
+@media (orientation: portrait) {
+  .avatar-pane, .avatar-pane.drawer-open {
+    height: 100%;
+    min-height: 0;
+    overflow-y: auto;
+    border-right: 0;
+  }
+  .avatar-pane.immersive {
+    padding: 0;
+    overflow: hidden;
+  }
+  .immersive .avatar-header,
+  .immersive .studio-drawer,
+  .immersive .subtitle-box,
+  .immersive .subtitle-restore-chip,
+  .immersive .prompts-popover,
+  .immersive .keyboard-bar,
+  .immersive .dock-bar { display: none; }
+  .immersive .character-stage { min-height: 0; }
 }
 </style>

@@ -47,17 +47,18 @@ def test_resolve_identity_precedence_and_moss_defaults() -> None:
     assert moss["driver_address"] == "驾驶员"
     assert moss["assistant_self_ref"] == "third_person"
 
-    # 4) MOSS 模式下自定义名字/称呼仍优先生效，但保留第三人称自指
+    # 4) MOSS 模式固定称为 MOSS：数字人自定义昵称与派生唤醒词不生效，自定义称呼仍生效
     moss_custom = resolve_identity(
         {"assistant_name": "小满", "driver_address": "老周"},
         avatar_id="moss_core",
         personality="moss_scifi",
         voice_preset="moss",
     )
-    assert moss_custom["assistant_name"] == "小满"
+    assert moss_custom["assistant_name"] == "MOSS"
+    assert moss_custom["custom_assistant_name"] == ""
     assert moss_custom["driver_address"] == "老周"
     assert moss_custom["assistant_self_ref"] == "third_person"
-    assert moss_custom["wake_words"] == ["小满小满", "你好小满"]
+    assert moss_custom["wake_words"] == []
 
     # 5) 显式 force_moss（险段自动接管）即时切换为 MOSS 默认视图
     forced = resolve_identity(None, avatar_id="hiyori", personality="lively_cute", voice_preset="xiaoyi", force_moss=True)
@@ -93,7 +94,7 @@ def test_profile_store_roundtrip_and_invalid_update_keeps_state(tmp_path: Path) 
     store_path = tmp_path / "companion_profile.json"
     store = CompanionProfileStore(store_path)
     assert store.get()["assistant_name"] == ""
-    assert store.get()["avatar_id"] == "hiyori"
+    assert store.get()["avatar_id"] == "mao_pro"
 
     ok, errors, prof = store.update(
         {"assistant_name": "小满", "driver_address": "老周", "driver_address_mode": "often"}
@@ -164,9 +165,10 @@ def test_system_prompt_injects_identity_and_overrides_defaults() -> None:
         assistant_name="小满",
         driver_address="老周",
     )
-    assert "你是「小满」" in p_moss_custom
+    assert "你是「MOSS」" in p_moss_custom
     assert "称呼车主为「老周」" in p_moss_custom
-    assert "第三人称「小满」" in p_moss_custom
+    assert "第三人称「MOSS」" in p_moss_custom
+    assert "小满" not in p_moss_custom
 
 
 def test_wakeword_follows_custom_name_and_hot_recompiles(tmp_path: Path) -> None:
@@ -200,6 +202,12 @@ def test_wakeword_follows_custom_name_and_hot_recompiles(tmp_path: Path) -> None
     st_back = mgr.get_status()
     assert "小豆小豆" in st_back["active_keywords"]
     assert "小满小满" not in st_back["active_keywords"]
+
+    # MOSS 模式：忽略数字人自定义昵称，只使用内置 MOSS 唤醒词
+    mgr.sync_avatar_context("moss_core", force_moss=True, custom_name="小满")
+    st_moss = mgr.get_status()
+    assert "小满小满" not in st_moss["active_keywords"]
+    assert any("莫斯" in w or "MOSS" in w.upper() for w in st_moss["active_keywords"])
 
 
 def test_asr_vocab_and_capsule_follow_custom_name_hot(tmp_path: Path) -> None:
