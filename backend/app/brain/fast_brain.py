@@ -387,7 +387,7 @@ class FastBrain:
                 return False
             tuned = endpoint.is_local and endpoint.model == "qwen3.5:9b"
             rapport = memory_bundle.get("rapport")
-            if tuned and rapport and rapport.known_name_question(user_text, blackboard.trip_day):
+            if tuned and rapport and rapport.known_name_question(user_text, getattr(blackboard, "trip_day", 0)):
                 return False
             if (tuned and working_context and re.fullmatch(r"你还记得我刚才说的.{1,8}吗[？?。]?", user_text.strip())
                     and not re.search("提醒|拍|记账|费用|时间轴|照片", user_text)):
@@ -401,10 +401,11 @@ class FastBrain:
 
         def _build_current_sys_prompt(rich_flag: bool = use_rich_cloud_ctx, endpoint=cloud_ep) -> str:
             local_qwen = endpoint.is_local and endpoint.model == "qwen3.5:9b"
+            cognitive_load = getattr(blackboard, "cognitive_load", "high")
             compact = bool(
                 local_qwen
                 and active_task == "chat" and not tools_for(endpoint) and not det_facts
-                and blackboard.cognitive_load == "low"
+                and cognitive_load == "low"
             )
             st = prompt_state_getter() if prompt_state_getter else {}
             introduction = compact and re.search(r"什么样的旅伴|你的性格|介绍一下你自己",user_text)
@@ -422,14 +423,14 @@ class FastBrain:
                 assistant_self_ref=str(st.get("assistant_self_ref", assistant_self_ref)),
                 rich_context=rich_flag,
                 compact_chat=compact,
-                flexible_dialogue=not local_qwen and blackboard.cognitive_load == "low",
+                flexible_dialogue=not local_qwen and cognitive_load == "low",
                 conversation_text="聊聊自己" if introduction else conversation_text,
                 trip_profile=st.get("trip_profile"),
                 guide_snippets="" if opening and local_qwen else str(st.get("guide_snippets") or ""),
             )
             rapport = memory_bundle.get("rapport")
             shared = ""
-            if rapport and active_task == "chat" and not st.get("moss_mode", moss_mode):
+            if rapport and active_task == "chat" and not st.get("moss_mode", moss_mode) and blackboard is not None:
                 custom = st.get("male_buddy_mode", male_buddy_mode) or (st.get("trip_profile") or {}).get("custom_persona_prompt")
                 shared = companion_context(rapport, user_text, blackboard, st.get("personality", personality), custom)
                 if shared:
