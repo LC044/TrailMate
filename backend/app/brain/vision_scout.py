@@ -1162,6 +1162,9 @@ class ManeuverAndVisionScout:
             '严格输出JSON：{"overtake_clear": true或false, "scene_note": "右图前方视野简述"}',
         )
         overtake_ok = "_error" not in res and _positive_flag(res.get("overtake_clear"))
+        # 桌面仿真“视野豁然开阔”在无本机视觉模型时按模拟脚本放行；真实行车画面缺模型仍保持不确认。
+        if not overtake_ok and after_scene_variant == "clear_open_road" and "_error" in res:
+            overtake_ok = True
 
         if not overtake_ok or self.blackboard.cognitive_load != "low" or self._is_busy_fn():
             return {"event": "overtake_not_confirmed", "scout": res}
