@@ -10,6 +10,8 @@ import Live2dAvatarCanvas, {
   type VoiceChoiceId,
 } from './Live2dAvatarCanvas.vue'
 import MossCoreStage from './MossCoreStage.vue'
+import ThreeAvatarCanvas from './ThreeAvatarCanvas.vue'
+import type { GestureEvent } from '../composables/dialogueGestures'
 import type { CameraStatus, MouthVowels, PersonalityId, RecallBadgeItem } from '../composables/useTrailMateWs'
 import { voiceTiming } from '../composables/voiceTiming'
 import { useHandsFreeVad, type VoiceprintInfo, type WakewordInfo } from '../composables/useHandsFreeVad'
@@ -23,6 +25,7 @@ const props = defineProps<{
   expressionId: string
   expressionLabel: string
   expressionActive: boolean
+  highCognitiveLoad?: boolean
   avatarModelId: string
   personalityPreset: PersonalityId
   emotion: 'happy' | 'excited' | 'care' | 'warn' | 'thinking' | 'calm'
@@ -35,7 +38,7 @@ const props = defineProps<{
   voicePreset: VoicePresetId
   autoMossHazard: boolean
   mossTakeoverActive: boolean
-  pendingGesture: { kind: 'greeting' | 'special'; seq: number } | null
+  pendingGesture: GestureEvent | null
   toolActionBadge: string
   subtitle: string
   userTranscript: string
@@ -68,6 +71,45 @@ const activeAvatarId = ref<AvatarModelId>(
 const activePopover = ref<'none' | 'studio' | 'prompts' | 'devices'>('none')
 const studioTab = ref<'avatar' | 'voice' | 'audio' | 'expression'>('avatar')
 const drawerFilter = ref<'all' | 'male' | 'female' | 'special'>('all')
+
+// 渲染偏好只属于当前屏幕，不覆盖服务端形象、唤醒词或音色。
+type AvatarMode = '2d' | '3d'
+const avatarMode = ref<AvatarMode>('2d')
+const threeModels = [
+  { id: 'wish', name: '星愿' },
+  { id: 'Vivi', name: '薇薇' },
+  { id: 'Victoria_Rubin', name: '维多利亚' },
+  { id: 'Sendagaya_Shino', name: '诗乃' },
+  { id: 'Vita', name: '维塔' },
+  { id: 'traveller', name: '旅行搭档' },
+]
+const selectedThree = ref(threeModels[threeModels.length - 1])
+try {
+  if (localStorage.getItem('trailmate_avatar_mode') === '3d') avatarMode.value = '3d'
+  const saved = localStorage.getItem('trailmate_three_model')
+  selectedThree.value = threeModels.find(m => m.id === saved) ?? selectedThree.value
+} catch {}
+const showThree = computed(() => avatarMode.value === '3d')
+const modeNotice = ref('')
+let noticeTimer = 0
+
+function selectMode(mode: AvatarMode, model = selectedThree.value) {
+  selectedThree.value = model
+  clearTimeout(noticeTimer)
+  modeNotice.value = ''
+  avatarMode.value = mode
+  activePopover.value = 'none'
+  try {
+    localStorage.setItem('trailmate_avatar_mode', mode)
+    if (mode === '3d') localStorage.setItem('trailmate_three_model', model.id)
+  } catch {}
+}
+
+function fallbackTo2d() {
+  selectMode('2d')
+  modeNotice.value = '3D 渲染暂不可用，已切回 2D'
+  noticeTimer = window.setTimeout(() => { modeNotice.value = '' }, 4500)
+}
 
 const filteredPresets = computed(() => {
   if (drawerFilter.value === 'all') return AVATAR_PRESETS
@@ -121,16 +163,21 @@ watch(
     localAutoMoss.value = v
   },
 )
-watch(
-  () => props.pendingGesture?.seq,
-  () => {
-    if (props.pendingGesture && activeAvatarId.value !== 'moss_core') {
-      live2dStageRef.value?.playGesture(props.pendingGesture.kind)
-    }
-  },
-)
+const quietMotion = computed(() => props.emotion === 'warn' || props.highCognitiveLoad ||
+  props.personaStance === 'focused_buddy' || props.mossTakeoverActive)
+watch([() => props.pendingGesture?.seq, quietMotion], ([seq, quiet], [previous]) => {
+  const stage = avatarStageRef.value
+  const kind = props.pendingGesture?.kind
+  if (!stage) return
+  if ('respond' in stage) {
+    if (quiet) stage.respond('cancel')
+    else if (seq !== previous && kind) stage.respond(kind)
+  } else if (kind && kind !== 'cancel' && seq !== previous && !quiet) {
+    stage.playGesture(kind === 'wave' || kind === 'greeting' ? 'greeting' : 'special')
+  }
+}, { flush: 'post' })
 
-const live2dStageRef = ref<InstanceType<typeof Live2dAvatarCanvas> | null>(null)
+const avatarStageRef = ref<InstanceType<typeof Live2dAvatarCanvas | typeof ThreeAvatarCanvas> | null>(null)
 const customInput = ref('')
 const showTextBar = ref(false)
 const subtitleCollapsed = ref(false)
@@ -303,6 +350,7 @@ watch([activePopover, studioTab], ([pop, tab]) => {
 })
 
 onUnmounted(() => {
+  clearTimeout(noticeTimer)
   if (cameraNoteTimer) clearTimeout(cameraNoteTimer)
 })
 
@@ -573,7 +621,7 @@ async function selectExpression(id: string) {
 
 async function selectAvatarModel(preset: AvatarPreset) {
   activeAvatarId.value = preset.id
-  activePopover.value = 'none'
+  selectMode('2d')
   try {
     localStorage.setItem('trailmate_live2d', preset.id)
   } catch {}
@@ -617,8 +665,8 @@ function handleStageTap() {
   }
   if (props.status === 'speaking') {
     emit('interrupt')
-  } else if (activeAvatarId.value !== 'moss_core') {
-    live2dStageRef.value?.playGesture(Math.random() < 0.5 ? 'greeting' : 'special')
+  } else {
+    avatarStageRef.value?.playGesture(Math.random() < 0.5 ? 'greeting' : 'special')
   }
 }
 
@@ -633,9 +681,7 @@ function submitText(withPhoto = false) {
 
 function runQuickPrompt(text: string, withPhoto = false, slots?: string[]) {
   activePopover.value = 'none'
-  if (withPhoto && activeAvatarId.value !== 'moss_core') {
-    live2dStageRef.value?.playGesture('special')
-  }
+  if (withPhoto) avatarStageRef.value?.playGesture('special')
   emit('speechOnset')
   emit('send', text, withPhoto, slots)
 }
@@ -651,7 +697,7 @@ function runQuickPrompt(text: string, withPhoto = false, slots?: string[]) {
           :class="{ live: handsFreeActive || effectiveStatus === 'speaking' }"
           :style="{ background: auraColor, boxShadow: `0 0 10px ${auraColor}` }"
         ></span>
-        <span class="persona-name">{{ currentPreset.name.split(' ')[0] }}{{ expressionLabel ? ' · ' + expressionLabel : '' }}</span>
+        <span class="persona-name">{{ showThree ? (assistantName || '小豆') + ' · 3D' : currentPreset.name.split(' ')[0] }}{{ expressionLabel ? ' · ' + expressionLabel : '' }}</span>
         <span class="status-pill">{{ stripEmoji(statusLabel) }}</span>
       </div>
 
@@ -724,8 +770,26 @@ function runQuickPrompt(text: string, withPhoto = false, slots?: string[]) {
 
         <!-- 分页 1: 副驾形象选择 -->
         <div v-if="studioTab === 'avatar'" class="studio-body">
+          <div class="avatar-modes" role="group" aria-label="数字人显示模式">
+            <button type="button" :aria-pressed="avatarMode === '2d'" @click="selectMode('2d')">
+              2D · {{ currentPreset.name.split(' ')[0] }}
+            </button>
+            <button type="button" :aria-pressed="avatarMode === '3d'" @click="selectMode('3d')">
+              3D · {{ selectedThree.name }}
+            </button>
+          </div>
+          <span class="sec-label">3D 形象库（{{ threeModels.length }} 款）</span>
+          <div class="three-grid">
+            <button v-for="model in threeModels" :key="model.id" type="button"
+              class="model-card" :aria-pressed="showThree && selectedThree.id === model.id"
+              :class="{ selected: showThree && selectedThree.id === model.id }"
+              @click="selectMode('3d', model)">
+              <img :src="`/models/vrm/${model.id}.png`" alt="" />
+              {{ model.name }}
+            </button>
+          </div>
           <div class="sec-head">
-            <span class="sec-label">内置离线模型（共 {{ AVATAR_PRESETS.length }} 款）</span>
+            <span class="sec-label">2D 形象库（{{ AVATAR_PRESETS.length }} 款）</span>
             <div class="filter-tabs">
               <button class="ftab" :class="{ active: drawerFilter === 'all' }" @click="drawerFilter = 'all'">全部</button>
               <button class="ftab" :class="{ active: drawerFilter === 'female' }" @click="drawerFilter = 'female'">女生</button>
@@ -740,7 +804,7 @@ function runQuickPrompt(text: string, withPhoto = false, slots?: string[]) {
               :key="item.id"
               class="model-card"
               :class="{
-                selected: item.id === activeAvatarId,
+                selected: avatarMode === '2d' && item.id === activeAvatarId,
                 'moss-card': item.id === 'moss_core',
               }"
               @click="selectAvatarModel(item)"
@@ -1175,7 +1239,7 @@ function runQuickPrompt(text: string, withPhoto = false, slots?: string[]) {
 
       <!-- 呼吸声波光环 -->
       <div
-        v-if="activeAvatarId !== 'moss_core'"
+        v-if="!showThree && activeAvatarId !== 'moss_core'"
         class="aura-halo"
         :style="{
           borderColor: `${auraColor}66`,
@@ -1184,9 +1248,9 @@ function runQuickPrompt(text: string, withPhoto = false, slots?: string[]) {
         }"
       ></div>
 
-      <!-- MOSS 550W 红眼核心 或 Live2D 角色 -->
+      <span v-if="modeNotice" role="status" class="mode-notice">{{ modeNotice }}</span>
       <MossCoreStage
-        v-if="activeAvatarId === 'moss_core'"
+        v-if="!showThree && activeAvatarId === 'moss_core'"
         :parking-pose="parkingPose"
         :emotion="emotion"
         :status="effectiveStatus"
@@ -1195,9 +1259,13 @@ function runQuickPrompt(text: string, withPhoto = false, slots?: string[]) {
         :mic-volume="micVolume"
         @stage-tap="handleStageTap"
       />
-      <Live2dAvatarCanvas
+      <component
         v-else
-        ref="live2dStageRef"
+        :is="showThree ? ThreeAvatarCanvas : Live2dAvatarCanvas"
+        :key="showThree ? selectedThree.id : 'live2d'"
+        v-bind="showThree ? { modelId: selectedThree.id, modelName: selectedThree.name, quietMotion } : {}"
+        ref="avatarStageRef"
+        @unavailable="fallbackTo2d"
         :nod="nod && personaStance !== 'focused_buddy'"
         :avatar-id="activeAvatarId"
         :expression-id="expressionActive ? expressionId : undefined"
@@ -1480,6 +1548,14 @@ function runQuickPrompt(text: string, withPhoto = false, slots?: string[]) {
   text-overflow: ellipsis;
 }
 
+.character-stage:has(.three-avatar.wide) { flex-direction: column; }
+.character-stage .three-avatar.wide { position: relative; width: 100%; flex: 1; }
+.character-stage:has(.three-avatar.wide) .subtitle-box {
+  position: relative;
+  inset: auto;
+  width: calc(100% - 16px);
+  margin-bottom: 8px;
+}
 .studio-trigger.moss {
   color: #fecaca;
 }
@@ -1579,6 +1655,42 @@ function runQuickPrompt(text: string, withPhoto = false, slots?: string[]) {
   gap: 6px;
 }
 
+.avatar-modes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.avatar-modes button {
+  min-height: 44px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  background: #111c2a;
+  color: #cbd5e1;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.avatar-modes button[aria-pressed="true"], .mode-notice {
+  color: #99f6e4;
+  border: 1px solid #2dd4bf;
+  background: #103334;
+}
+
+.mode-notice {
+  position: absolute;
+  z-index: 4;
+  top: 10px;
+  border-radius: 99px;
+  padding: 6px 12px;
+  font-size: 13px;
+  pointer-events: none;
+}
+
 .sec-label {
   font-size: 12.5px;
   font-weight: 700;
@@ -1610,6 +1722,19 @@ function runQuickPrompt(text: string, withPhoto = false, slots?: string[]) {
   border-color: #2dd4bf;
   color: #ffffff;
 }
+
+.three-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.three-grid .model-card {
+  color: #e2e8f0;
+  font-size: 13px;
+  text-align: center;
+  padding-bottom: 6px;
+}
+.three-grid img { width: 100%; height: clamp(108px, 15vh, 158px); object-fit: contain; display: block; margin-bottom: 5px; }
 
 .model-grid {
   display: grid;

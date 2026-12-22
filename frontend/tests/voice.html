@@ -147,8 +147,8 @@ async function run() {
   }
   try {
     const short = utils.encodeWAV(new Float32Array(1600), 1, 16000, 1, 16)
-    const fragment = (id, tail) => socket.onmessage({ data: JSON.stringify({
-      type:'audio_chunk', turn_id:id, sentence_index:0, text:'测试',
+    const fragment = (id, tail, text = '测试') => socket.onmessage({ data: JSON.stringify({
+      type:'audio_chunk', turn_id:id, sentence_index:0, text,
       tts_provider:'local_cosyvoice2_gpu', is_sentence_tail:tail,
       audio_b64:utils.arrayBufferToBase64(short),
     }) })
@@ -164,6 +164,16 @@ async function run() {
     fragment('resume-buffer', true)
     await wait(320)
     check(starts.length === 2 && sent.at(-1) === 'sentence_ack', 'next turn plays both fragments and acknowledges tail')
+    const greeting = '欢迎回来！'
+    socket.onmessage({ data: JSON.stringify({
+      type:'assistant_sentence', turn_id:'wave', sentence_index:0, text:greeting,
+    }) })
+    check(audio.pendingGesture.value?.kind !== 'wave', 'early subtitle does not wave')
+    fragment('wave', true, greeting)
+    await wait(360)
+    check(starts.length === 3 && audio.pendingGesture.value?.kind === 'wave', 'spoken greeting cues wave')
+    audio.sendInterrupt()
+    check(audio.pendingGesture.value.kind === 'cancel', 'local interrupt clears gesture synchronously')
   } finally {
     AudioBufferSourceNode.prototype.start = originalStart
   }

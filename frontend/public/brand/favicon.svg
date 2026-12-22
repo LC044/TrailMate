@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>TrailMate</title>
+  <rect width="64" height="64" rx="14" fill="#090a0f"/>
+  <path fill="#2dd4bf" d="M8 54C5 54 3 52 3 49C3 43 14 16 22 16C28 16 32 27 36 28C33 31 21 30 21 36C21 41 30 41 30 44C30 47 19 48 14 54Z
+    M37 28C40 26 43 21 47 21C53 21 61 45 61 49C61 52 59 54 56 54H43C45 52 46 50 46 47C46 38 29 39 29 35C29 33 38 32 37 28Z"/>
+  <circle cx="38" cy="15" r="5.5" fill="#ffb541"/>
+</svg>

@@ -128,7 +128,7 @@ export function useTabletGps(acceptFix = () => true) {
   }
 
   /** 优先实时直传；失败（弱网/断连）则落 IndexedDB 持久化队列等待网络恢复后按原始时间戳补传 */
-  async function pushFix(payload: LastFixPayload, isKeepalive = false) {
+  async function pushFix(payload: LastFixPayload) {
     if (!acceptFix()) return
     const ts = Date.now()
     const body = {
@@ -136,8 +136,7 @@ export function useTabletGps(acceptFix = () => true) {
       lng: payload.lng,
       alt: payload.alt,
       accuracy: ts - lastPositionAt < 30000 ? payload.accuracy : undefined,
-      // 静止保活心跳时车速归零
-      spd: isKeepalive ? 0 : payload.spd,
+      spd: payload.spd,
       hdg: payload.hdg,
       ts,
       device: 'MatePad_MRR_W29',
@@ -152,7 +151,7 @@ export function useTabletGps(acceptFix = () => true) {
         lat: payload.lat,
         lng: payload.lng,
         alt: payload.alt,
-        spd: isKeepalive ? 0 : payload.spd,
+        spd: payload.spd,
         hdg: payload.hdg,
         ts,
         device: 'MatePad_MRR_W29',
@@ -185,6 +184,7 @@ export function useTabletGps(acceptFix = () => true) {
   }
 
   function handlePosition(pos: GeolocationPosition, sourceTag: 'gnss' | 'fast') {
+    if (!tabletGpsActive.value || !acceptFix() || pos.timestamp < lastPositionAt) return
     const c = pos.coords
     const acc = Math.round(c.accuracy || 0)
     // 如果已经有更高精度的硬件卫星锁星，不被低精度网络初定位覆盖
@@ -195,7 +195,7 @@ export function useTabletGps(acceptFix = () => true) {
     const hasAlt = c.altitude !== null && !Number.isNaN(c.altitude)
     setNote(hasAlt ? `真GPS (±${acc}m · ${Math.round(c.altitude!)}m)` : `真GPS (±${acc}m)`)
 
-    lastPositionAt = Date.now()
+    lastPositionAt = pos.timestamp
     lastFix = {
       lat: c.latitude,
       lng: c.longitude,
@@ -205,7 +205,7 @@ export function useTabletGps(acceptFix = () => true) {
       hdg: c.heading !== null && !Number.isNaN(c.heading) && c.heading >= 0 ? c.heading : undefined,
       accuracy: acc,
     }
-    void pushFix(lastFix, false)
+    void pushFix(lastFix)
   }
 
   function stopTabletGps() {
@@ -220,6 +220,8 @@ export function useTabletGps(acceptFix = () => true) {
       keepaliveTimer = 0
     }
     tabletGpsActive.value = false
+    lastPositionAt = 0
+    lastFix = null
   }
 
   function startTabletGps() {
@@ -245,7 +247,7 @@ export function useTabletGps(acceptFix = () => true) {
       () => {},
       {
         enableHighAccuracy: false,
-        maximumAge: 120000,
+        maximumAge: 4000,
         timeout: 6000,
       },
     )
@@ -272,11 +274,16 @@ export function useTabletGps(acceptFix = () => true) {
       },
     )
 
-    // 3) 驻车/桌面静止 15s 保活心跳
+    // Stationary devices may stop emitting watchPosition events. Request a new
+    // reading instead of replaying a cached fix with a new timestamp.
     keepaliveTimer = window.setInterval(() => {
-      if (tabletGpsActive.value && lastFix && Date.now() - lastPositionAt < 30000 && Date.now() - lastPositionAt >= 12000 && (lastFix.spd ?? 0) < 0.55) {
-        void pushFix(lastFix, true)
-      }
+      if (!tabletGpsActive.value || !acceptFix()) return
+      if (Date.now() - lastPositionAt < 12000 && lastFix?.alt !== undefined) return
+      navigator.geolocation.getCurrentPosition(
+        pos => handlePosition(pos, 'gnss'),
+        () => {},
+        { enableHighAccuracy: true, maximumAge: 0, timeout: 10000 },
+      )
     }, 15000)
   }
 

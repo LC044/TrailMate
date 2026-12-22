@@ -56,7 +56,7 @@ from .brain.companion import TripCompanion
 from .brain.expression import STATES, custom_command, expression_command
 from .brain.playback import Playback
 from .brain.parking import ParkingStateManager
-from .brain.cockpit_tools import AVATAR_CATALOG, PERSONALITY_CATALOG
+from .brain.cockpit_tools import AVATAR_CATALOG, PERSONALITY_CATALOG, direct_gesture
 from .config import ROOT_DIR, settings
 from .database import migrate_database
 from .mcp_g318 import create_g318_mcp_server
@@ -1149,7 +1149,6 @@ class TrailMateOrchestrator:
             }
         )
         if is_wake_only:
-            await self.broadcast({"type": "cockpit_control", "gesture": "greeting"})
             if matched_kw:
                 await self.broadcast({"type": "user_transcript", "text": matched_kw})
             line, emo = self._build_wake_ack_line()
@@ -1619,7 +1618,11 @@ class TrailMateOrchestrator:
             }
 
         if name == "trigger_avatar_gesture":
-            g = "special" if str(args.get("gesture")) == "special" else "greeting"
+            g = str(args.get("gesture"))
+            if g not in {"greeting", "special", "walk", "wave", "spin", "cancel"}:
+                return {"ok": False, "error": "unknown_gesture"}
+            if g != "cancel" and (self.blackboard.cognitive_load == "high" or self.blackboard.persona_stance == "focused_buddy"):
+                return {"ok": False, "error": "focused_driving"}
             await self.broadcast({"type": "cockpit_control", "gesture": g})
             return {"ok": True, "gesture_played": g}
 
@@ -1821,6 +1824,8 @@ class TrailMateOrchestrator:
         refresh_wake_window: bool = False,
     ) -> None:
         await self.interrupt_speaking()
+        if refresh_wake_window:
+            await self.broadcast({"type": "cockpit_control", "gesture": "greeting"})
         turn_uid = f"preview_{int(asyncio.get_running_loop().time() * 1000)}"
         await self.broadcast(
             {
@@ -1924,7 +1929,12 @@ class TrailMateOrchestrator:
                 return
 
             local_reply = expression_reply
-            if not is_proactive and not expression_reply:
+            gesture = None if is_proactive or force_photo or requested_slots or expression_reply else direct_gesture(user_text)
+            if gesture:
+                kind, reply = gesture
+                result = await self.handle_cockpit_tool("trigger_avatar_gesture", {"gesture": kind})
+                local_reply = reply if result["ok"] else "先专心看路，等会儿再表演。"
+            elif not is_proactive and not expression_reply:
                 if (from_voice and self.blackboard.cognitive_load == "low"
                         and user_text.strip("。！？?， ") in {"你在听吗", "你在听我说吗", "听我说", "我想想", "让我想想"}):
                     local_reply = "嗯，我在听。" if "听" in user_text else "好，慢慢想。"

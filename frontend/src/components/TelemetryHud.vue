@@ -5,6 +5,8 @@ import type { RangeStatusSummary } from '../composables/useTrailMateWs'
 
 const props = defineProps<{
   fixFresh: boolean
+  simulated: boolean
+  lastMeasuredAltitudeM: number | null
   altitudeM: number
   altitudeSource?: string
   climb30m: number
@@ -17,6 +19,19 @@ const props = defineProps<{
   rangeStatus?: RangeStatusSummary | null
   history: Array<{ time: string; altitude_m: number; speed_kmh: number }>
 }>()
+
+const altitude = computed(() => {
+  if (props.simulated && Number.isFinite(props.altitudeM)) {
+    return { label: '仿真海拔', value: props.altitudeM, current: true }
+  }
+  if (props.fixFresh && props.altitudeSource !== 'unknown' && Number.isFinite(props.altitudeM)) {
+    return { label: props.altitudeSource === 'roadbook' ? '估算海拔' : '当前海拔', value: props.altitudeM, current: true }
+  }
+  if (props.lastMeasuredAltitudeM != null && Number.isFinite(props.lastMeasuredAltitudeM)) {
+    return { label: '上次实测', value: props.lastMeasuredAltitudeM, current: false }
+  }
+  return { label: props.fixFresh ? '未提供海拔' : '等待定位', value: null, current: false }
+})
 
 const compassInfo = computed(() => {
   const raw = Number(props.headingDeg ?? 0)
@@ -90,15 +105,15 @@ const formattedDriving = computed(() => {
       <!-- 2. 海拔：高原核心巨字 -->
       <div class="gauge-col">
         <div class="g-label-row">
-          <span class="g-label">{{ altitudeSource === 'roadbook' ? '估算海拔' : '当前海拔' }}</span>
-          <span v-if="fixFresh && hypoxiaAlert" class="hypoxia-tag" :class="hypoxiaAlert.cls">
+          <span class="g-label">{{ altitude.label }}</span>
+          <span v-if="altitude.current && hypoxiaAlert" class="hypoxia-tag" :class="hypoxiaAlert.cls">
             <HudIcon v-if="hypoxiaAlert.hasAlert" name="alert" :size="12" />
             <span>{{ hypoxiaAlert.text }}</span>
           </span>
-          <span v-if="climb30m > 40" class="climb-tag">↑{{ Math.round(climb30m) }}m</span>
+          <span v-if="altitude.current && climb30m > 40" class="climb-tag">↑{{ Math.round(climb30m) }}m</span>
         </div>
         <div class="g-big cyan">
-          {{ !fixFresh || altitudeSource === 'unknown' ? '--' : Math.round(altitudeM).toLocaleString() }}<span class="g-unit">m</span>
+          {{ altitude.value == null ? '--' : Math.round(altitude.value).toLocaleString() }}<span class="g-unit">m</span>
         </div>
       </div>
 

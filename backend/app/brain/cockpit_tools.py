@@ -14,7 +14,24 @@ TrailMate 座舱具身控制工具集 (Cockpit AI Tool Registry)：
 
 from __future__ import annotations
 
+import re
 from typing import Any
+
+
+def direct_gesture(text: str) -> tuple[str, str] | None:
+    """Handle standalone performance requests locally, leaving route questions to dialogue."""
+    line = re.sub(r"[\s，。！？,.!?~～]", "", text.removeprefix("(车主声音略显疲惫)"))
+    line = re.sub(r"^(?:请|麻烦)?你?(?:能不能|能|可以)?(?:给我|给大家)?", "", line)
+    line = re.sub(r"(?:给我看看|给我看|看看)?(?:好不好|可以吗|好吗|吧|呀|吗|呗|啦)?$", "", line)
+    if re.fullmatch(r"转(?:个|一|1)?圈圈?|转个身|原地转圈", line):
+        return "spin", "好呀，看我转一圈！"
+    if re.fullmatch(r"走(?:几|两|2)步|走个秀|走一走|走一圈", line):
+        return "walk", "好嘞，给你走两步。"
+    if re.fullmatch(r"挥(?:一|挥|个)?手|招招手|打个招呼", line):
+        return "wave", "嗨，很高兴和你一起出发！"
+    if re.fullmatch(r"别(?:转圈|挥手|走路)了|停止动作|取消动作", line):
+        return "cancel", "好，我停下了。"
+    return None
 
 AVATAR_CATALOG: dict[str, dict[str, str]] = {
     "hiyori": {"name": "小豆(桃濑日和)", "gender": "female", "recommended_voice": "xiaoyi", "desc": "温暖双马尾邻家少女"},
@@ -172,14 +189,14 @@ COCKPIT_TOOLS_SCHEMA: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "trigger_avatar_gesture",
-            "description": "当车主让副驾角色挥手打招呼、卖个萌、比个心/亮星星眼或做个动作时调用。",
+            "description": "配合对话操控副驾角色。用户明确要求表演时选对应动作，问好或告别可挥手。不要把路线、步行导航或否定句当成表演请求。每轮至多一次。",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "gesture": {
                         "type": "string",
-                        "enum": ["greeting", "special"],
-                        "description": "greeting(挥手微笑打招呼) 或 special(卖萌/星星眼/角色招牌特效动作)",
+                        "enum": ["greeting", "special", "wave", "walk", "spin", "cancel"],
+                        "description": "greeting/wave 挥手问好或告别，walk 走几步，spin 转圈庆祝，special 卖萌，cancel 停止动作",
                     }
                 },
                 "required": ["gesture"],

@@ -11,13 +11,16 @@
     "preview": "vite preview --host 0.0.0.0"
   },
   "dependencies": {
+    "@pixiv/three-vrm": "^3.4.2",
     "@ricky0123/vad-web": "^0.0.31",
     "onnxruntime-web": "^1.31.1",
     "pixi-live2d-display-lipsyncpatch": "^0.5.0-ls-8",
     "pixi.js": "^7.4.2",
+    "three": "^0.180.0",
     "vue": "^3.5.12"
   },
   "devDependencies": {
+    "@types/three": "^0.180.0",
     "@vitejs/plugin-vue": "^5.2.1",
     "typescript": "^5.6.3",
     "vite": "^6.0.1"

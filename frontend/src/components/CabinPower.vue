@@ -70,6 +70,7 @@ onUnmounted(() => {
 <template>
   <App v-if="state === 'running'" />
   <main v-else class="standby" role="status">
+    <img src="/brand/trailmate.svg" alt="TrailMate" width="84" height="60" />
     <h1>{{ state === 'stopped' ? '座舱已停机' : state === 'starting' ? '正在启动座舱…' : state === 'stopping' ? '正在停机…' : '正在连接主控…' }}</h1>
     <p v-if="error">{{ error }}</p>
     <p v-else-if="state === 'stopped'">语音、定位和摄像头已停止。启动后将继续当前旅程。</p>

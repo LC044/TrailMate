@@ -1,0 +1,190 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Avatar regression</title>
+<link rel="icon" href="data:,">
+<style>
+  body { background: #090a0f; color: white }
+  #stage { width: min(480px, 95vw); height: 640px }
+</style>
+<button id="run">Run avatar regression</button>
+<pre></pre>
+<div id="stage"></div>
+<script src="/lib/live2dcubismcore.min.js"></script>
+<script type="module">
+import { createApp, h, nextTick, reactive } from 'vue'
+import '../src/style.css'
+import { useTrailMateWs } from '../src/composables/useTrailMateWs'
+import AvatarStage from '../src/components/AvatarStage.vue'
+
+const log = document.querySelector('pre')
+const key = 'trailmate_avatar_mode'
+const root = document.querySelector('#stage')
+const find = selector => root.querySelector(selector)
+function check(ok, message) {
+  if (!ok) throw Error(message)
+  log.textContent += 'PASS ' + message + '\n'
+}
+async function until(predicate) {
+  const deadline = performance.now() + 8000
+  while (!predicate()) {
+    if (performance.now() > deadline) throw Error('Timed out: ' + predicate)
+    await new Promise(resolve => setTimeout(resolve, 40))
+  }
+}
+async function switchTo(dimension) {
+  find('.studio-trigger').click()
+  await nextTick()
+  const choices = root.querySelectorAll('.avatar-modes button')
+  Array.from(choices).find(button => button.textContent.includes(dimension)).click()
+  await nextTick()
+}
+const threeReady = () => find('.three-avatar canvas') && !find('.three-avatar [role=status]')
+const twoReady = () => find('.live2d-canvas-host canvas') && !find('.loading-pill, .fallback-pill')
+
+// A mounted WebGL canvas can still be blank if the old context's shaders were reused.
+async function checkRendered(message) {
+  const canvas = find('canvas')
+  // Let ResizeObserver schedule the renderer before we sample its frame.
+  await new Promise(requestAnimationFrame)
+  await new Promise(resolve => setTimeout(resolve, 40))
+  const sample = document.createElement('canvas')
+  sample.width = sample.height = 32
+  const ctx = sample.getContext('2d', { willReadFrequently: true })
+  for (let i = 0; i < 60; i++) {
+    await new Promise(requestAnimationFrame)
+    ctx.drawImage(canvas, 0, 0, 32, 32)
+    if (ctx.getImageData(0, 0, 32, 32).data.some(value => value > 32)) return check(true, message)
+  }
+  check(false, message + ' (blank)')
+}
+
+document.querySelector('#run').onclick = async function () {
+  this.disabled = true
+  log.textContent = ''
+  const prior = localStorage.getItem(key)
+  const priorModel = localStorage.getItem('trailmate_three_model')
+  const model = localStorage.getItem('trailmate_live2d')
+  const originalFetch = window.fetch
+  let writes = 0, interrupts = 0, app, socket, audio
+  const originalSocket = window.WebSocket
+  window.WebSocket = class {
+    constructor() { socket = this }
+    close() {}
+  }
+  async function receive(type, payload = {}) {
+    socket.onmessage({ data: JSON.stringify({ type, ...payload }) })
+    await nextTick()
+  }
+  const action = () => find('.three-avatar')?.dataset.action
+  window.fetch = (url, options) => {
+    if (String(url).startsWith('/api/')) {
+      if (options?.method && options.method !== 'GET') writes++
+      return Promise.resolve(Response.json({}))
+    }
+    return originalFetch(url, options)
+  }
+  const props = reactive({
+    avatarModelId: 'wanko', status: 'idle', parkingPose: '', emotion: 'happy',
+    mouthOpen: 0, mouthVowels: { aa: 0, ih: 0, ee: 0, oh: 0, ou: 0 },
+    personalityPreset: 'lively_cute', voicePreset: 'xiaoyi', personaStance: 'shared_awe',
+    tripDay: 1, subtitle: '', userTranscript: '', pendingGesture: null, recallBadge: null,
+    cameraStatus: null, availableSlots: [], expressionId: '', expressionLabel: '',
+    expressionActive: false, autoMossHazard: false, mossTakeoverActive: false, toolActionBadge: '',
+    onInterrupt: () => interrupts++,
+  })
+  function mount() {
+    app = createApp({ setup() {
+      audio = useTrailMateWs()
+      return () => h(AvatarStage, { ...props, pendingGesture: audio.pendingGesture.value })
+    } })
+    app.mount(root)
+  }
+  try {
+    localStorage.removeItem(key)
+    localStorage.removeItem('trailmate_three_model')
+    mount()
+    await until(twoReady)
+    await checkRendered('Live2D pixels')
+    check(!find('.three-avatar'), '2D by default')
+    await switchTo('3D')
+    await until(threeReady)
+    check(!find('.live2d-canvas-host') && localStorage.getItem(key) === '3d', 'exclusive 3D mode')
+    app.unmount()
+    mount()
+    await until(threeReady)
+    check(root.querySelectorAll('canvas').length === 1, 'restored 3D preference')
+    props.status = 'speaking'
+    props.mouthOpen = .75
+    props.mouthVowels.aa = .8
+    await nextTick()
+    await checkRendered('3D pixels while speaking')
+    check(!find('.actions'), 'no manual gesture controls')
+    await receive('user_transcript', { text: '星愿，挥挥手吧！' })
+    check(action() === 'wave' && !interrupts, 'greeting while speaking')
+    const seq = audio.pendingGesture.value.seq
+    await receive('cockpit_control', { gesture: 'greeting' })
+    check(audio.pendingGesture.value.seq === seq, 'no duplicate from tool')
+    await receive('interrupt')
+    check(!action(), 'barge-in cancels movement')
+    await receive('user_transcript', { text: '到停车场还要走几步？' })
+    check(!action(), 'walking directions are not gestures')
+    await receive('user_transcript', { text: '别转圈了' })
+    await receive('cockpit_control', { gesture: 'spin' })
+    check(!action(), 'negative instruction blocks gesture')
+    await receive('interrupt')
+    await receive('assistant_sentence', { turn_id: 'hello', sentence_index: 0, text: '欢迎回来！' })
+    check(!action(), 'early subtitle waits for playout')
+    await receive('turn_complete', { turn_id: 'hello' })
+    check(action() === 'wave', 'silent reply fallback')
+    props.personaStance = 'focused_buddy'
+    await nextTick()
+    check(!action(), 'suppress movement during focused driving')
+    props.personaStance = 'shared_awe'
+    await nextTick()
+    check(!action(), 'no stale gesture after focus')
+    find('.three-avatar canvas').click()
+    check(interrupts === 1, 'tap interrupts speech')
+    for (const id of ['Vivi', 'Vita', 'Sendagaya_Shino', 'Victoria_Rubin', 'wish']) {
+      find('.studio-trigger').click()
+      await nextTick()
+      find('.three-grid img[src$="/' + id + '.png"]').parentElement.click()
+      await nextTick()
+      await until(threeReady)
+      await receive('user_transcript', { text: '你能不能走两步给我看看？' })
+      await nextTick()
+      check(find('.three-avatar.wide') && !find('.fallback-pill'), 'walk opens wide view')
+      await checkRendered(id + ' while speaking')
+      check(localStorage.getItem('trailmate_three_model') === id, 'selected ' + id)
+    }
+    await receive('interrupt')
+    await receive('cockpit_control', { gesture: 'spin' })
+    check(action() === 'spin', 'model tool triggers spin')
+    await until(() => !find('.three-avatar.wide'))
+    check(threeReady() && interrupts === 1, 'spin completes and returns to portrait')
+    await switchTo('2D')
+    await until(twoReady)
+    await checkRendered('Live2D pixels after 3D')
+    check(!find('.three-avatar') && localStorage.getItem(key) === '2d', 'restored Live2D')
+    await switchTo('3D')
+    await until(threeReady)
+    check(find('.three-avatar canvas').getAttribute('aria-label') === '3D 星愿', 'restored VRM')
+    find('.three-avatar canvas').dispatchEvent(new Event('webglcontextlost'))
+    await until(twoReady)
+    await checkRendered('Live2D pixels after fallback')
+    check(localStorage.getItem(key) === '2d' && !find('.three-avatar'), 'context loss fallback')
+    check(!writes && model === localStorage.getItem('trailmate_live2d'), 'no profile or voice changes')
+  } catch (error) {
+    log.textContent += 'FAIL ' + error.message
+    throw error
+  } finally {
+    app?.unmount()
+    window.fetch = originalFetch
+    window.WebSocket = originalSocket
+    if (prior === null) localStorage.removeItem(key)
+    else localStorage.setItem(key, prior)
+    if (priorModel === null) localStorage.removeItem('trailmate_three_model')
+    else localStorage.setItem('trailmate_three_model', priorModel)
+    this.disabled = false
+  }
+}
+</script>

@@ -195,6 +195,7 @@ class GPSService:
         self._gga_mono = 0.0
         self._gsv: dict[tuple[str, int], tuple[float, int]] = {}
         self._accuracy_m: float | None = None
+        self._phone_altitude: tuple[float, float, float, float] | None = None
         self._speed_multiplier: float = 8.0
         self._sim_progress: float = 0.0
         self._hairpin_phase: int = 0
@@ -220,6 +221,7 @@ class GPSService:
         self._serial_fix_mono = self._gga_mono = self._last_phone_push_mono = 0.0
         self._gsv.clear()
         self._accuracy_m = None
+        self._phone_altitude = None
         self.state = TelemetrySnapshot(
             trip_day=self.state.trip_day, scenario_name=self.state.scenario_name,
             gps_source="waiting", simulated=False, lat=0, lng=0, altitude_m=0,
@@ -340,6 +342,7 @@ class GPSService:
         self._speed_multiplier = max(1.0, min(60.0, speed_multiplier))
         self.altitude_history.clear()
         self._last_phone_push_mono = 0.0
+        self._phone_altitude = None
         self.state.simulated = True
         self.state.gps_source = "mock_g318"
         self.state.phone_push_age_sec = -1
@@ -402,10 +405,18 @@ class GPSService:
             self.state.satellites = 0
             self._scenario_net_hint = None
             self.state.forced_network_tier = None
+        if not had_prev_phone or self.state.phone_device != (device_id or "mobile"):
+            self._phone_altitude = None
+        if self._phone_altitude:
+            _, old_lat, old_lng, _ = self._phone_altitude
+            separation_m = 111_320 * math.hypot(lat - old_lat, (lng - old_lng) * math.cos(p2))
+            if separation_m > 50:
+                self._phone_altitude = None
         used_roadbook_alt = False
         if altitude_m is not None and math.isfinite(altitude_m):
             self.state.altitude_source = "sensor"
             self.state.altitude_m = round(float(altitude_m), 1)
+            self._phone_altitude = (now, lat, lng, self.state.altitude_m)
         elif fallback_altitude_m is not None and fallback_altitude_m > 0:
             self.state.altitude_m = round(float(fallback_altitude_m), 1)
             used_roadbook_alt = True
@@ -499,6 +510,12 @@ class GPSService:
 
     def hud_telemetry(self) -> dict[str, Any]:
         tel = self.state.to_dict()
+        # Display-only. Never promote the previous measurement to a live fix or archive it.
+        tel["last_measured_altitude_m"] = None
+        if self.state.gps_source == "phone_push" and self._phone_altitude:
+            measured_at, _, _, altitude = self._phone_altitude
+            if 0 <= time.monotonic() - measured_at <= 120:
+                tel["last_measured_altitude_m"] = altitude
         tel.update(gps_mode=self.mode, gps_snr_db=None, gps_accuracy_m=None, gps_fix_fresh=self.fix_fresh)
         if self.state.gps_source in ("waiting", "usb_serial") and self.serial_connected:
             now = time.monotonic()

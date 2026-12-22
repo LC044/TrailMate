@@ -226,6 +226,7 @@ async function toggleQuiet() {
       :available-slots="blackboard.available_cameras"
       :parking-pose="parking.pose"
       :avatar-model-id="avatarModelId"
+      :high-cognitive-load="blackboard.cognitive_load === 'high'"
       :personality-preset="personalityPreset"
       :expression-id="companionIdentity.expression"
       :expression-label="companionIdentity.expression_label"
@@ -302,6 +303,7 @@ async function toggleQuiet() {
             <span v-if="!connected">重连中</span>
             <span v-else-if="telemetry.simulated">仿真</span>
             <span v-else-if="!telemetry.gps_fix_fresh">等待定位</span>
+            <span v-else>{{ telemetry.gps_mode === 'auto' ? '自动' : '真实' }}</span>
           </button>
         </div>
 
@@ -370,6 +372,8 @@ async function toggleQuiet() {
       <div class="cards-stack">
         <TelemetryHud
           :fix-fresh="telemetry.gps_fix_fresh === true"
+          :simulated="telemetry.simulated"
+          :last-measured-altitude-m="telemetry.last_measured_altitude_m"
           :altitude-m="telemetry.altitude_m"
           :altitude-source="telemetry.altitude_source"
           :climb30m="climb30m"
@@ -411,7 +415,7 @@ async function toggleQuiet() {
   <!-- 公网访问密码闸门：仅当服务端配置 ACCESS_PASSWORD 时出现，输入密码即可进入 -->
   <div v-if="authGateVisible" class="access-gate">
     <form class="access-card" autocomplete="on" @submit.prevent="submitAuthPassword">
-      <div class="access-brand">TrailMate</div>
+      <img class="access-brand" src="/brand/trailmate-horizontal.svg" alt="TrailMate" width="160" height="25" />
       <h1>小周 · 副驾登录</h1>
       <p class="access-sub">请输入访问密码进入车载旅伴控制台</p>
       <input
@@ -642,10 +646,8 @@ async function toggleQuiet() {
   color: #f2f5fa;
 }
 .access-brand {
-  font-size: 12px;
-  letter-spacing: 0.14em;
-  color: #6f7a93;
-  margin-bottom: 8px;
+  display: block;
+  margin-bottom: 18px;
 }
 .access-card h1 {
   margin: 0 0 4px;

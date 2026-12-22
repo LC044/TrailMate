@@ -1,4 +1,5 @@
 import { speechRate, voiceTiming } from './voiceTiming'
+import { isGesture, replyGesture, requestGesture, type Gesture, type GestureEvent } from './dialogueGestures'
 import { onMounted, onUnmounted, reactive, ref } from 'vue'
 
 export interface CameraStatus {
@@ -263,9 +264,23 @@ export function useTrailMateWs() {
     display_name: '小豆',
     wake_words: [] as string[],
   })
-  const pendingGesture = ref<{ kind: 'greeting' | 'special'; seq: number } | null>(null)
+  const pendingGesture = ref<GestureEvent | null>(null)
   const toolActionBadge = ref<string>('')
   let gestureSeq = 0
+  // submit_dialogue sends interrupt before each new turn. Coalesce the transcript,
+  // tool result and spoken confirmation into a single movement for that turn.
+  let performed = false
+  function cue(kind?: Gesture) {
+    if (!kind || (performed && kind !== 'cancel')) return
+    performed = true
+    pendingGesture.value = { kind, seq: ++gestureSeq }
+  }
+
+  function cueSentence(turnId: string, text: string, provider?: string, moss?: boolean) {
+    if (performed || moss || turnId.startsWith('preview_') || provider === 'local_resume' ||
+        isTurnAborted(turnId)) return
+    cue(replyGesture(text))
+  }
   let toolBadgeTimer = 0
 
   const subtitle = ref('哈喽！今天坐你副驾陪你自在出发！沿途想改路线、设提醒、拍风景或记碎碎念随时喊我~')
@@ -287,6 +302,7 @@ export function useTrailMateWs() {
     lng: 0,
     altitude_m: 0,
     altitude_source: 'unknown',
+    last_measured_altitude_m: null as number | null,
     speed_kmh: 0,
     heading_deg: 0,
     satellites: 0,
@@ -508,6 +524,7 @@ export function useTrailMateWs() {
     const key = `${turnId}:${sentenceIndex}`
     const meta = pendingSentences.get(key)
     const nextText = (meta?.text || fallbackText || '').trim()
+    cueSentence(turnId, nextText, meta?.brainProvider, meta?.mossTakeover ?? fallbackMoss)
     if (nextText) {
       subtitle.value = nextText
     }
@@ -532,6 +549,10 @@ export function useTrailMateWs() {
     if (!forTurnId || isTurnAborted(forTurnId)) return
     if (isPlayingQueue || audioQueue.length > 0) return
     clearSilentSubtitleTimer()
+    const first = pendingSentences.get(`${forTurnId}:${currentPlayingSentenceIdx}`)
+    if (first && currentPlayingTurnId === forTurnId) {
+      cueSentence(forTurnId, first.text, first.brainProvider, first.mossTakeover)
+    }
 
     const remaining = Array.from(pendingSentences.values())
       .filter(
@@ -1014,6 +1035,9 @@ export function useTrailMateWs() {
   }
 
   function stopAudioImmediately() {
+    pendingGesture.value = { kind: 'cancel', seq: ++gestureSeq }
+    performed = false
+    mossTakeoverActive.value = false
     held = localHold = false
     peerHolds.clear()
     tired = false
@@ -1216,8 +1240,13 @@ export function useTrailMateWs() {
             }, alignDelayMs)
           }
         } else {
-          playedSentenceKeys.add(`${item.turnId}:${item.sentenceIndex}`)
-          pendingSentences.delete(`${item.turnId}:${item.sentenceIndex}`)
+          const key = `${item.turnId}:${item.sentenceIndex}`
+          const first = pendingSentences.get(key)
+          if (!playedSentenceKeys.has(key)) {
+            cueSentence(item.turnId, first?.text || item.text, first?.brainProvider, item.mossTakeover)
+          }
+          playedSentenceKeys.add(key)
+          pendingSentences.delete(key)
         }
 
         if (item.voiceStyle === 'moss' && item.sentenceIndex === 0 && item.turnId !== lastChimedTurnId) {
@@ -1457,9 +1486,8 @@ export function useTrailMateWs() {
         if (msg.companion_identity) {
           Object.assign(companionIdentity, msg.companion_identity)
         }
-        if (msg.gesture === 'greeting' || msg.gesture === 'special') {
-          gestureSeq += 1
-          pendingGesture.value = { kind: msg.gesture, seq: gestureSeq }
+        if (isGesture(msg.gesture)) {
+          cue(msg.gesture)
           if (notes.length === 0) notes.push('触发互动动作')
         }
         if (notes.length > 0) {
@@ -1493,6 +1521,8 @@ export function useTrailMateWs() {
       }
       case 'user_transcript': {
         userTranscript.value = msg.text || ''
+        performed = false
+        cue(requestGesture(userTranscript.value, companionIdentity.assistant_name))
         tired = msg.voice_emotion === 'tired'
         if (msg.voice_id && msg.voice_id === voiceTiming.id) voiceTiming.accepted = performance.now()
         else voiceTiming.id = ''

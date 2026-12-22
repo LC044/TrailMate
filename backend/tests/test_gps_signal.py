@@ -23,3 +23,27 @@ def test_phone_accuracy_does_not_imply_signal():
     assert gps.hud_telemetry()["gps_snr_db"] is None
     gps.ingest_phone_gps(30, 100)
     assert gps.hud_telemetry()["gps_accuracy_m"] is None
+
+
+def test_altitude_survives_brief_missing_readings_only_on_hud(monkeypatch):
+    gps = GPSService(mode="real")
+    now = 100
+    monkeypatch.setattr("app.sensors.gps_service.time.monotonic", lambda: now)
+    gps.ingest_phone_gps(31, 120, altitude_m=0)
+    now += 10
+    gps.ingest_phone_gps(31.0001, 120)
+    assert gps.hud_telemetry()["last_measured_altitude_m"] == 0
+    assert gps.state.altitude_source == "unknown"
+    now += 111
+    assert gps.hud_telemetry()["last_measured_altitude_m"] is None
+    gps.ingest_phone_gps(31, 120, altitude_m=18)
+    gps.ingest_phone_gps(31.001, 120)
+    assert gps.hud_telemetry()["last_measured_altitude_m"] is None
+    gps.ingest_phone_gps(31, 120, altitude_m=8)
+    gps.set_mode("simulation")
+    tel = gps.hud_telemetry()
+    assert tel["last_measured_altitude_m"] is None
+    assert tel["simulated"] and tel["altitude_source"] == "simulation"
+    assert tel["altitude_m"] == 2560 and tel["gps_fix_fresh"]
+    gps.set_mode("real")
+    assert gps.hud_telemetry()["last_measured_altitude_m"] is None

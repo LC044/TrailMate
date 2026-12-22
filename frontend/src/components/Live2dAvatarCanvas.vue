@@ -1038,7 +1038,8 @@ async function loadLive2dPreset(presetId: Exclude<AvatarModelId, 'moss_core'>) {
 
   try {
     const model = await Live2DModel.from(preset.url, {
-      autoInteract: false,
+      autoHitTest: false,
+      autoFocus: false,
     })
 
     if (token !== loadToken || !app) {
@@ -1147,6 +1148,10 @@ onUnmounted(() => {
     resizeObserver = null
   }
   if (currentModel) {
+    // Cubism 缓存的是当前 WebGL 上下文的着色器。无蒙版模型重新挂载时不会自行清空缓存。
+    try {
+      currentModel.internalModel.renderer.constructor.doStaticRelease()
+    } catch {}
     try {
       if (app) app.stage.removeChild(currentModel)
       currentModel.destroy()
