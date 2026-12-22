@@ -44,7 +44,7 @@ type SectionId = 'trip' | 'persona' | 'models' | 'engines' | 'vocab' | 'archive'
 
 const props = defineProps<{
   report: PreflightReport | null
-  gpsSource: 'phone_push' | 'usb_serial' | 'mock_g318'
+  gpsMode: 'real' | 'simulation' | 'auto'
   initialTab?: 'trip' | 'vocab' | 'models' | 'engines' | 'preflight'
 }>()
 
@@ -79,7 +79,7 @@ const NAV_ITEMS = computed<
       id: 'preflight',
       icon: 'shield',
       title: '发车自检',
-      sub: '模块连通 · 手机定位直推',
+      sub: '定位模式 · 模块连通',
       badge: pf ? `${pf.ready_count}/${pf.total_count}` : undefined,
       badgeWarn: pf ? !pf.all_ready : false,
     },
@@ -1157,16 +1157,35 @@ async function sendSamplePhoneGps() {
   } catch {}
 }
 
-async function resumeSimCruise() {
+const gpsOptions = [
+  { value: 'real', label: '真实模式', hint: '只使用手机、平板或 USB 定位。没有信号时等待定位。' },
+  { value: 'simulation', label: '仿真模式', hint: '仅回放仿真路线，忽略手机和 USB 定位。' },
+  { value: 'auto', label: '自动模式', hint: '先回放仿真路线，收到真实定位后自动接管。断流时保留最后位置。' },
+] as const
+const gpsSaving = ref(false)
+const gpsNotice = ref('')
+
+async function selectGpsMode(mode: typeof props.gpsMode) {
+  if (gpsSaving.value || mode === props.gpsMode) return
+  gpsSaving.value = true
+  gpsNotice.value = ''
+  const abort = new AbortController()
+  const timer = window.setTimeout(() => abort.abort(), 5000)
   try {
-    await fetch('/api/sim/control', {
+    const res = await fetch('/api/gps/mode', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ scenario: 'zheduoshan', speed_multiplier: 8 }),
+      body: JSON.stringify({ mode }),
+      signal: abort.signal,
     })
-    testNote.value = '已恢复仿真巡航轨迹'
-    setTimeout(() => (testNote.value = ''), 2400)
-  } catch {}
+    const data = await res.json()
+    if (!res.ok || !data.ok) gpsNotice.value = data.note || '切换失败，请重试'
+  } catch {
+    gpsNotice.value = '未收到主机确认，请检查连接'
+  } finally {
+    clearTimeout(timer)
+    gpsSaving.value = false
+  }
 }
 
 function handleKeydown(ev: KeyboardEvent) {
@@ -3814,6 +3833,25 @@ onUnmounted(() => {
             <!-- ==================== 分页 5: 系统发车自检 ==================== -->
             <template v-else-if="activeSection === 'preflight'">
               <template v-if="report">
+                <section class="cfg-card gps-mode">
+                  <div class="cfg-card-head">
+                    <h3>定位模式</h3>
+                    <span role="status" :class="{ warning: gpsNotice }">
+                      {{ gpsNotice || (gpsSaving ? '正在保存…' : '所有屏幕同步 · 重启后保留') }}
+                    </span>
+                  </div>
+                  <div class="gps-options" role="group" aria-label="定位模式">
+                    <button
+                      v-for="option in gpsOptions" :key="option.value" type="button"
+                      :aria-pressed="gpsMode === option.value" :disabled="gpsSaving"
+                      @click="selectGpsMode(option.value)"
+                    >
+                      <span>{{ option.label }}</span>
+                      <HudIcon v-if="gpsMode === option.value" name="check" :size="16" />
+                    </button>
+                  </div>
+                  <p>{{ gpsOptions.find(option => option.value === gpsMode)?.hint }}</p>
+                </section>
                 <div class="pf-grid">
                   <div
                     v-for="item in report.items"
@@ -3843,14 +3881,7 @@ onUnmounted(() => {
                         <HudIcon name="satellite" :size="13" />
                         <span>发送测试定位包</span>
                       </button>
-                      <button
-                        v-if="gpsSource === 'phone_push'"
-                        type="button"
-                        class="btn-secondary"
-                        @click="resumeSimCruise"
-                      >
-                        <span>切回仿真轨迹</span>
-                      </button>
+
                     </div>
                   </div>
 
@@ -4908,6 +4939,22 @@ onUnmounted(() => {
 .compact-input {
   width: 170px;
   margin-left: auto;
+}
+
+.gps-mode .cfg-card-head { align-items: center; flex-wrap: wrap; gap: 6px; }
+.gps-mode [role="status"], .gps-mode p { color: #a9b8cf; font-size: 13px; line-height: 1.6; margin: 0; }
+.gps-mode .warning { color: #fbbf24; }
+.gps-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.gps-options button {
+  display: flex; justify-content: center; align-items: center; gap: 5px;
+  min-height: 46px; padding: 6px 2px; border-radius: 10px; cursor: pointer;
+  background: #101622; color: #c9d4e5; border: 1px solid #303c50; font-size: 15px;
+}
+.gps-options button[aria-pressed="true"] { background: #0d2e30; border-color: #43cbb6; color: #76f3dc; }
+.gps-options button:disabled { opacity: .65; }
+@media (max-width: 520px) {
+  .gps-options { gap: 4px; }
+  .gps-options button { font-size: 13px; gap: 1px; }
 }
 
 /* 发车自检网格 */

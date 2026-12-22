@@ -104,6 +104,15 @@ def build_preflight_report(orchestrator: Any, port: int = 8000) -> dict[str, Any
                 "short_gap": "",
             }
         )
+    elif gps.state.gps_source == "waiting" or gps.mode == "simulation":
+        waiting = gps.state.gps_source == "waiting"
+        items.append({
+            "id": "gps_source", "name": "真实定位与海拔", "status": "degraded",
+            "badge": "等待真实定位" if waiting else "仿真模式",
+            "detail": "尚未收到有效定位，不生成仿真轨迹。" if waiting else "正在回放仿真路线，已忽略手机与串口定位。",
+            "fix_hint": "点击顶部定位图标授权，或连接 USB 北斗设备。" if waiting else "实车出发前请切换为真实模式。",
+            "short_gap": "等待真实定位" if waiting else "正在使用仿真定位",
+        })
     else:
         stale_note = (
             f"手机定位已断流 {gps.state.phone_push_age_sec}s"
@@ -117,7 +126,7 @@ def build_preflight_report(orchestrator: Any, port: int = 8000) -> dict[str, Any
                 "status": "degraded",
                 "badge": "仿真轨迹中 (未接真GPS)" if gps.state.simulated else "定位已过期，仅保留上次位置",
                 "detail": f"{stale_note}，实车出发需接入手机局域网直推或 VK-162 模块",
-                "fix_hint": "在手机 GPSLogger 填入下方直推 URL 开启后台推送，或插 USB GPS 设 RUN_MODE=real",
+                "fix_hint": "在手机 GPSLogger 填入下方直推 URL 开启后台推送，或接入 USB GPS",
                 "short_gap": "真实手机GPS定位还没接入" if gps.state.simulated else "定位信号已中断",
             }
         )

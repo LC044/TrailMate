@@ -78,6 +78,7 @@ class Settings(BaseSettings):
     trip_id: str = "g318_winter_trip"
     camera_slots: str = "front:0,left:mock,right:mock"
     save_voice_postcards: bool = True
+    gps_mode: str = "real"
     gps_serial_port: str = "COM3"
     gps_baudrate: int = 9600
     camera_device_index: int = 0

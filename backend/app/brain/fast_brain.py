@@ -368,7 +368,7 @@ class FastBrain:
             for item in kb[:2]:
                 facts.append(f"- {item['topic']}：{item['content']}")
 
-        if any(
+        if not blackboard.gps_unavailable and any(
             k in user_text
             for k in ("油", "加油", "没油", "充电", "快充", "没电", "补能", "续航", "医院", "吸氧", "供氧", "酒店", "住", "修车", "垭口", "镇")
         ):
@@ -453,7 +453,12 @@ class FastBrain:
             st = prompt_state_getter() if prompt_state_getter else {}
             introduction = compact and re.search(r"什么样的旅伴|你的性格|介绍一下你自己",user_text)
             profile = st.get("trip_profile")
-            if live and getattr(blackboard, "off_route", False):
+            if getattr(blackboard, "gps_unavailable", False):
+                profile = {
+                    **(profile or {}), "trip_title": "等待定位", "origin_name": "未知",
+                    "destination_name": "计划目的地", "route_summary": "当前位置未知",
+                }
+            elif live and getattr(blackboard, "off_route", False):
                 profile = {
                     **(profile or {}), "trip_title": "路线外行驶", "origin_name": "未知",
                     "destination_name": "原计划目的地", "route_summary": "偏离规划，当前道路未知",
@@ -480,7 +485,8 @@ class FastBrain:
             rapport = memory_bundle.get("rapport")
             shared = ""
             if live and blackboard is not None:
-                status = ("仿真数据，不能代表真实位置" if blackboard.gps_source == "mock_g318" else
+                status = ("等待真实定位，当前位置未知" if blackboard.gps_source == "waiting" else
+                          "仿真数据，不能代表真实位置" if blackboard.gps_source == "mock_g318" else
                           "定位已过期，只能描述上次记录" if not blackboard.gps_fix_fresh else "定位有效")
                 prompt += (f"\n定位状态：{status}。只回答本轮问题，优先一句话说清，依据最新传感器和工具结果。"
                            "不能从规划路线、摄像头状态或旧对话推断当前道路。缺少地名就说明未知。")
@@ -887,6 +893,8 @@ class FastBrain:
         except Exception:
             args = {}
 
+        if name == "search_ahead_places" and blackboard.gps_unavailable:
+            return {"source": "stale_gps", "note": "等待定位，无法确认前方地点"}
         if name == "search_ahead_places":
             cat = str(args.get("category", "all"))
             max_km = float(args.get("max_km", 80))
@@ -912,7 +920,7 @@ class FastBrain:
         if name == "query_live_weather_and_location":
             target_city = str(args.get("target_city") or "").strip()
             action = "weather" if (target_city and target_city not in ("当前", "这里", "本地", "附近")) else "regeo"
-            if action == "regeo" and blackboard.gps_source in ("phone_push", "usb_serial") and not blackboard.gps_fix_fresh:
+            if action == "regeo" and blackboard.gps_unavailable:
                 return {"source": "stale_gps", "current_street_address": "", "note": "定位过期，无法确认当前位置"}
             try:
                 res = await self.roadbook.query_amap_weather_or_poi(
@@ -958,7 +966,9 @@ class FastBrain:
         jokes = memory_bundle.get("inside_jokes") or []
         joke_tail = f"咱们的{jokes[0]['content'][:22]}今天状态依旧拉满！" if jokes else ""
 
-        if blackboard.off_route or (blackboard.gps_source in ("phone_push", "usb_serial") and not blackboard.gps_fix_fresh):
+        if blackboard.gps_source == "waiting":
+            return "calm", ["正在等待真实定位，暂时无法确认当前位置。"]
+        if blackboard.off_route or blackboard.gps_unavailable:
             if not blackboard.gps_fix_fresh:
                 return "calm", ["定位信号已经中断，暂时无法确认当前路段。"]
             return "calm", ["当前坐标在规划路线外，离线路书无法确认这里的道路和前方情况。"]

@@ -14,6 +14,7 @@ services:
     environment:
       TZ: Asia/Shanghai
       RUN_MODE: "${RUN_MODE:-mock_g318}"
+      GPS_MODE: "${GPS_MODE:-real}"
       HOST_LAN_IP: "${HOST_LAN_IP:-}"
       ENABLE_HTTPS: "${ENABLE_HTTPS:-true}"
       AUTO_DOWNLOAD_OFFLINE_MODELS: "${AUTO_DOWNLOAD_OFFLINE_MODELS:-false}"

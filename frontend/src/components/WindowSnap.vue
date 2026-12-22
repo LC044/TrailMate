@@ -27,6 +27,7 @@ const props = defineProps<{
   companionMemories: CompanionMemoryItem[]
   timelineEvents: TimelineEventItem[]
   customTriggers: CustomTriggerItem[]
+  canSimulate: boolean
   scenarios: Record<string, string>
   currentScenario: string
   forcedTier: string | null
@@ -517,7 +518,8 @@ function formatHHMM(ts: string): string {
 
       <!-- 仿真联调视图 (含任务5视觉观察哨跟车/超车/急刹/看景仿真) -->
       <div v-else class="jp-body">
-        <div class="sim-group">
+        <p v-if="!canSimulate" class="status-inline">真实模式已禁用路线仿真，可在发车自检中切换。</p>
+        <div v-if="canSimulate" class="sim-group">
           <span class="sim-label">停留仿真</span>
           <button v-for="s in [30,180,1200,3600,28800,0]" :key="s" class="sim-chip" type="button"
             @click="simulateParking(s)">{{ s === 0 ? '继续行驶' : s === 30 ? '+30 秒' : '+' + s / 60 + ' 分' }}</button>
@@ -557,7 +559,7 @@ function formatHHMM(ts: string): string {
             视觉巡检找话题
           </button>
         </div>
-        <div class="sim-group">
+        <div v-if="canSimulate" class="sim-group">
           <span class="sim-label">路线仿真:</span>
           <button
             v-for="(title, key) in scenarios"
@@ -571,11 +573,13 @@ function formatHHMM(ts: string): string {
           </button>
         </div>
         <div class="sim-group">
+          <template v-if="canSimulate">
           <span class="sim-label">网况/跨天:</span>
           <button class="sim-chip" :class="{ active: forcedTier === null }" type="button" @click="switchScenario(currentScenario, null)">自动</button>
           <button class="sim-chip" :class="{ active: forcedTier === 'L1' }" type="button" @click="switchScenario(currentScenario, 'L1')">L1</button>
           <button class="sim-chip" :class="{ active: forcedTier === 'L2' }" type="button" @click="switchScenario(currentScenario, 'L2')">L2弱网</button>
           <button class="sim-chip" :class="{ active: forcedTier === 'L3' }" type="button" @click="switchScenario(currentScenario, 'L3')">L3断网</button>
+          </template>
           <button class="sim-chip accent" type="button" @click="advanceNextDay">+1天结算</button>
           <button class="sim-chip accent" type="button" @click="triggerProactive('geofence')">测垭口预警</button>
           <button class="sim-chip accent" type="button" @click="triggerProactive('night_pass')">测禁夜翻预警</button>

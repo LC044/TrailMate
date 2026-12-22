@@ -69,7 +69,7 @@ const {
   submitting: authSubmitting,
   submitPassword: submitAuthPassword,
 } = useAccessGuard()
-const { tabletGpsActive, tabletGpsNote, toggleTabletGps } = useTabletGps()
+const { tabletGpsActive, tabletGpsNote, toggleTabletGps } = useTabletGps(() => telemetry.gps_mode !== 'simulation')
 const showPreflightDrawer = ref(false)
 const drawerInitialTab = ref<'trip' | 'vocab' | 'models' | 'preflight'>('trip')
 const showFullDashboard = ref(false)
@@ -135,6 +135,12 @@ const unifiedLinkBadge = computed(() => {
   const netStr =
     networkTier.value === 'L1' ? 'L1' : networkTier.value === 'L2' ? 'L2弱网' : 'L3离线'
 
+  if (telemetry.gps_mode === 'simulation') {
+    return { text: netStr + ' · 仿真', detail: '发车自检中可切换定位模式', cls: 'sim', icon: 'compass' as const }
+  }
+  if (telemetry.gps_source === 'waiting' && !tabletGpsActive.value) {
+    return { text: netStr + ' · 等待定位', detail: tabletGpsNote.value || '点击开启本机定位', cls: 'warn', icon: 'satellite' as const }
+  }
   if (tabletGpsActive.value) {
     const raw = tabletGpsNote.value || ''
     const isLocked = raw.startsWith('真GPS') && telemetry.gps_source === 'phone_push' && telemetry.gps_fix_fresh
@@ -281,7 +287,7 @@ async function toggleQuiet() {
             :class="unifiedLinkBadge.cls"
             :title="linkTitle"
             :aria-label="`${linkTitle}，切换本机定位`"
-            @click="toggleTabletGps"
+            @click="telemetry.gps_mode === 'simulation' ? openSettingsDrawer('preflight') : toggleTabletGps()"
           >
             <HudIcon v-if="connected" :name="signalIcon" :size="18" :class="{ weak: networkTier !== 'L1' }" />
             <HudIcon :name="unifiedLinkBadge.icon" :size="18" />
@@ -294,6 +300,8 @@ async function toggleQuiet() {
             </svg>
             <span v-else-if="gpsReading?.label" class="tabular-nums">{{ gpsReading.label }}</span>
             <span v-if="!connected">重连中</span>
+            <span v-else-if="telemetry.simulated">仿真</span>
+            <span v-else-if="!telemetry.gps_fix_fresh">等待定位</span>
           </button>
         </div>
 
@@ -310,6 +318,7 @@ async function toggleQuiet() {
             :timeline-events="timelineEvents"
             :custom-triggers="customTriggers"
             :scenarios="scenarios"
+            :can-simulate="telemetry.gps_mode !== 'real'"
             :current-scenario="telemetry.scenario_name"
             :forced-tier="telemetry.forced_network_tier"
             @snap-ask="(slots) => { notifySpeechOnset(); sendUserText('帮我拍张照看看现在窗外是什么风景和路况！', true, slots) }"
@@ -351,7 +360,7 @@ async function toggleQuiet() {
         v-if="showPreflightDrawer"
         :key="drawerInitialTab"
         :report="preflight"
-        :gps-source="telemetry.gps_source"
+        :gps-mode="telemetry.gps_mode"
         :initial-tab="drawerInitialTab"
         @close="showPreflightDrawer = false"
         @trip-updated="refreshMemoryOverview"
@@ -360,6 +369,7 @@ async function toggleQuiet() {
       <!-- 极简双卡片领航仪表（海拔车速 / 前方路书；手账与抓拍收进顶栏小按钮） -->
       <div class="cards-stack">
         <TelemetryHud
+          :fix-fresh="telemetry.gps_fix_fresh === true"
           :altitude-m="telemetry.altitude_m"
           :altitude-source="telemetry.altitude_source"
           :climb30m="climb30m"

@@ -322,6 +322,9 @@ class SlowBrain:
         L1 有网自动囤粮：提前把前方 150km 关键垭口与补给镇的天气/冬季路况缓存到本地 SQLite，
         确保半小时后驶入 L3 无信号大峡谷时，快脑黑板依然握有前方情报！
         """
+        if self.blackboard.gps_unavailable or self.blackboard.off_route:
+            self.blackboard.prefetched_brief = ""
+            return ""
         now = time.monotonic()
         if self.blackboard.network_tier == "L3":
             cached = self.recall_engine.get_active_prefetch_brief()

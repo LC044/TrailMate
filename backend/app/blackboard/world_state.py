@@ -199,7 +199,7 @@ class WorldStateBlackboard:
         self.silence_min = round(max(0.0, (mono - last_user_active_mono) / 60.0), 1)
         if available_cameras is not None:
             self.available_cameras = available_cameras
-        if self.off_route:
+        if self.off_route or self.gps_unavailable:
             self.prefetched_brief = ""
         elif prefetched_brief:
             self.prefetched_brief = prefetched_brief
@@ -235,12 +235,19 @@ class WorldStateBlackboard:
             return self.recent_capsule_id
         return None
 
+    @property
+    def gps_unavailable(self) -> bool:
+        return self.gps_source in ("waiting", "phone_push", "usb_serial") and not self.gps_fix_fresh
+
     def to_prompt_block(self, rich: bool = False) -> str:
         """
         生成世界状态黑板快照：
         - `rich=False` (~160 tokens): 供本地小模型或 L2 极弱网紧凑直出；
         - `rich=True` (~550 tokens): 供 L1 高速云端大模型注入完整的前方里程碑人文典故、冬季控车贴士、最佳摄影机位与三类补给点详情，大幅提升导游与陪伴深度！
         """
+        if self.gps_unavailable:
+            return (f"[世界状态黑板] Day{self.trip_day} {self.local_time_str} | {self.current_section}。"
+                    "没有有效实时定位，坐标、道路、海拔和车速未知，不得按路书、仿真或历史位置推断。")
         ahead_limit = 4 if rich else 2
         ahead_desc = "；".join(
             f"{m['name']}({m['direct_dist_km']}km,海拔{m['altitude_m']}m,暗冰:{m['winter_ice_risk']})"

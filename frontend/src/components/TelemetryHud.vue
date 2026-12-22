@@ -4,6 +4,7 @@ import HudIcon from './HudIcon.vue'
 import type { RangeStatusSummary } from '../composables/useTrailMateWs'
 
 const props = defineProps<{
+  fixFresh: boolean
   altitudeM: number
   altitudeSource?: string
   climb30m: number
@@ -80,7 +81,7 @@ const formattedDriving = computed(() => {
       <div class="gauge-col speed-col">
         <span class="g-label">实时车速</span>
         <div class="g-big">
-          {{ Math.round(speedKmh) }}<span class="g-unit">km/h</span>
+          {{ fixFresh ? Math.round(speedKmh) : '--' }}<span class="g-unit">km/h</span>
         </div>
       </div>
 
@@ -90,14 +91,14 @@ const formattedDriving = computed(() => {
       <div class="gauge-col">
         <div class="g-label-row">
           <span class="g-label">{{ altitudeSource === 'roadbook' ? '估算海拔' : '当前海拔' }}</span>
-          <span v-if="hypoxiaAlert" class="hypoxia-tag" :class="hypoxiaAlert.cls">
+          <span v-if="fixFresh && hypoxiaAlert" class="hypoxia-tag" :class="hypoxiaAlert.cls">
             <HudIcon v-if="hypoxiaAlert.hasAlert" name="alert" :size="12" />
             <span>{{ hypoxiaAlert.text }}</span>
           </span>
           <span v-if="climb30m > 40" class="climb-tag">↑{{ Math.round(climb30m) }}m</span>
         </div>
         <div class="g-big cyan">
-          {{ altitudeSource === 'unknown' ? '--' : Math.round(altitudeM).toLocaleString() }}<span class="g-unit">m</span>
+          {{ !fixFresh || altitudeSource === 'unknown' ? '--' : Math.round(altitudeM).toLocaleString() }}<span class="g-unit">m</span>
         </div>
       </div>
 
@@ -116,7 +117,8 @@ const formattedDriving = computed(() => {
             <span>已驾 {{ formattedDriving }}</span>
           </span>
         </div>
-        <div v-if="cruiseMode" class="g-mid cruise-heading">
+        <div v-if="!fixFresh" class="g-mid">--</div>
+        <div v-else-if="cruiseMode" class="g-mid cruise-heading">
           {{ compassInfo.dir }}<span class="g-unit-sm">{{ compassInfo.deg }}°</span>
         </div>
         <div v-else-if="distToLhasaKm == null" class="g-mid">--</div>

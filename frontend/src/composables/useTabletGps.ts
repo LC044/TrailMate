@@ -24,7 +24,7 @@ interface LastFixPayload {
   accuracy: number
 }
 
-export function useTabletGps() {
+export function useTabletGps(acceptFix = () => true) {
   const tabletGpsActive = ref(false)
   const tabletGpsNote = ref('')
   const lastAccuracyM = ref<number | null>(null)
@@ -78,7 +78,7 @@ export function useTabletGps() {
 
   /** 按原始时间戳顺序补传 IndexedDB 离线队列；遇网络错误立即停止，保留剩余点等待下次重试 */
   async function flushQueue() {
-    if (flushing) return
+    if (flushing || !acceptFix()) return
     flushing = true
     let sent = 0
     try {
@@ -88,6 +88,7 @@ export function useTabletGps() {
         const okIds: number[] = []
         let failed = false
         for (const item of batch) {
+          if (!acceptFix()) return
           const ok = await postFixBody({
             lat: item.lat,
             lng: item.lng,
@@ -128,6 +129,7 @@ export function useTabletGps() {
 
   /** 优先实时直传；失败（弱网/断连）则落 IndexedDB 持久化队列等待网络恢复后按原始时间戳补传 */
   async function pushFix(payload: LastFixPayload, isKeepalive = false) {
+    if (!acceptFix()) return
     const ts = Date.now()
     const body = {
       lat: payload.lat,

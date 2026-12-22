@@ -19,7 +19,7 @@ import time
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import quote
 
 # 修复 Windows 注册表默认将 .mjs 识别为 text/plain 导致浏览器拒绝加载 ONNX Runtime Web ES Module 的问题
@@ -83,6 +83,21 @@ class ChatRequest(BaseModel):
     text: str
     capture_photo: bool = False
     camera_slots: list[str] | None = None
+
+
+class GPSModeRequest(BaseModel):
+    mode: Literal["real", "simulation", "auto"]
+
+
+def load_gps_mode() -> str:
+    try:
+        path = settings.trips_dir / "gps_mode.json"
+        mode = json.loads(path.read_text(encoding="utf-8"))["mode"]
+    except FileNotFoundError:
+        mode = settings.gps_mode
+    except (OSError, ValueError, KeyError, TypeError):
+        return "real"
+    return mode if mode in ("real", "simulation", "auto") else "real"
 
 
 class SimControlRequest(BaseModel):
@@ -282,6 +297,7 @@ class TrailMateOrchestrator:
         self.media_studio = TimelapseReelAndImportService(settings.db_path, settings.trips_dir)
 
         self.gps = GPSService(
+            mode=load_gps_mode(),
             run_mode=settings.run_mode,
             serial_port=settings.gps_serial_port,
             baudrate=settings.gps_baudrate,
@@ -776,12 +792,20 @@ class TrailMateOrchestrator:
     def _sync_blackboard(self) -> dict[str, Any]:
         self.gps.state.continuous_driving_min = round(self.parking.state.drive / 60, 1)
         tel = self.gps.hud_telemetry()
-        route_ctx = self.roadbook.get_route_context(tel["lat"], tel["lng"], tel["altitude_m"])
-        climb_30m = self.roadbook.get_altitude_climb_30m(
-            tel["altitude_m"],
-            trip_id=self.active_trip_id,
-            is_simulated=bool(tel.get("simulated", False)),
-        )
+        if tel["gps_fix_fresh"]:
+            route_ctx = self.roadbook.get_route_context(tel["lat"], tel["lng"], tel["altitude_m"])
+            climb_30m = self.roadbook.get_altitude_climb_30m(
+                tel["altitude_m"], trip_id=self.active_trip_id, is_simulated=tel["simulated"],
+            )
+        else:
+            route_ctx = {
+                "current_section": "等待真实定位" if tel["gps_source"] == "waiting" else "定位已过期",
+                "dist_to_lhasa_km": None, "nearest": None, "ahead": [], "nearest_gas": None,
+                "nearest_charger": None, "nearest_hospital": None, "nearest_oxygen_hotel": None,
+                "off_route": False, "off_route_hint": "", "no_photo_zone": False, "daylight_window": {},
+                "cruise_mode": self.roadbook.route_mode == "cruise",
+            }
+            climb_30m = 0.0
         self.blackboard.update_from_sensors(
             telemetry=tel,
             route_ctx=route_ctx,
@@ -791,7 +815,7 @@ class TrailMateOrchestrator:
             quiet_remaining_min=self.gatekeeper.quiet_remaining_min,
             last_user_active_mono=self.gatekeeper.last_user_active_mono,
             available_cameras=self.camera_rig.available_slots,
-            prefetched_brief="" if route_ctx.get("off_route") else self.recall.get_active_prefetch_brief(),
+            prefetched_brief="" if not tel["gps_fix_fresh"] or route_ctx.get("off_route") else self.recall.get_active_prefetch_brief(),
         )
         return route_ctx
 
@@ -953,7 +977,7 @@ class TrailMateOrchestrator:
                 self.trailmate_status = "idle"
 
             # 1. 高密自适应 GPS 轨迹归档 (弯道1s / 巡航2.5s / 停车3min自动休眠)
-            if parking.fresh:
+            if parking.fresh and self.gps.fix_fresh:
                 self.archiver.maybe_log_dense_gps(
                     trip_id=self.active_trip_id,
                     telemetry=tel_dict,
@@ -977,7 +1001,7 @@ class TrailMateOrchestrator:
                     telemetry=tel_dict,
                     nearest_place=nearest_place,
                     archive_dir_override=str(prof["archive_dir"]),
-                    interval_sec=interval,
+                    interval_sec=interval if self.gps.fix_fresh else 0,
                     parking_key=f"{parking.trip}/{v.start}" if v and not v.sunset else "",
                     skip_dark_frames=bool(prof.get("timelapse_skip_dark", True)),
                     no_photo_zone=bool(self.blackboard.no_photo_zone),
@@ -991,6 +1015,9 @@ class TrailMateOrchestrator:
                     parking.photo(frame)
             except Exception:
                 parking.degraded = True
+            if tel_dict["gps_source"] != self.gps.state.gps_source:
+                # A mode switch or a physical fix superseded this in-flight sample.
+                continue
             state_msg = self.build_hud_state(ctx)
             # 3. 车速动力学 + 任务 5 后台视觉观察哨联动检测
             self.spawn(
@@ -1674,6 +1701,8 @@ class TrailMateOrchestrator:
             return self.timeline.recall_moment_detail(query_or_time=q_str, trip_day=t_day)
 
         if name == "query_daylight_and_lodging_plan":
+            if self.blackboard.gps_unavailable:
+                return {"ok": False, "note": "等待真实定位，无法计算当地天光与落脚点"}
             ref_hhmm = str(args.get("reference_hhmm") or "").strip() or None
             r_ctx = self.roadbook.get_route_context(
                 self.blackboard.lat,
@@ -2765,6 +2794,9 @@ async def push_phone_gps(request: Request):
     if device_id == "mobile_gps_test":
         return {"ok": True, "test_only": True, "altitude_m": alt}
 
+    if orchestrator.gps.mode == "simulation":
+        return {"ok": False, "ignored": True, "reason": "simulation"}
+
     # Legacy clients use zero for missing altitude. Only infer near a known waypoint.
     fallback_alt: float | None = None
     if alt is None or (alt == 0 and str(merged.get("altitude_valid")).lower() not in {"true", "1"}):
@@ -2941,7 +2973,7 @@ async def post_camera_snap(req: CameraSnapRequest | None = None) -> dict[str, An
 @app.post("/api/sim/parking")
 async def simulate_parking(seconds: int = 180):
     gps = orchestrator.gps
-    if settings.run_mode != "mock_g318" or gps.state.gps_source != "mock_g318" or gps.is_phone_push_active():
+    if gps.mode == "real" or gps.state.gps_source != "mock_g318" or gps.is_phone_push_active():
         return {"ok": False, "note": "仅桌面仿真可用，真实定位未改变"}
     if seconds not in (0, 30, 180, 1200, 3600, 28800):
         return {"ok": False, "note": "不支持该停留时间"}
@@ -2956,8 +2988,24 @@ async def simulate_parking(seconds: int = 180):
     return {"ok": True, "parking": parking.hud()}
 
 
+@app.post("/api/gps/mode")
+async def set_gps_mode(req: GPSModeRequest) -> dict[str, Any]:
+    try:
+        path = settings.trips_dir / "gps_mode.json"
+        temp = path.with_suffix(".tmp")
+        temp.write_text(req.model_dump_json(), encoding="utf-8")
+        temp.replace(path)
+    except OSError:
+        return {"ok": False, "note": "无法保存定位模式，已保留原设置"}
+    orchestrator.gps.set_mode(req.mode)
+    await orchestrator.broadcast(orchestrator.build_hud_state())
+    return {"ok": True, "mode": req.mode}
+
+
 @app.post("/api/sim/control")
 async def post_sim_control(req: SimControlRequest) -> dict[str, Any]:
+    if orchestrator.gps.mode == "real":
+        return {"ok": False, "note": "请先在发车自检中开启仿真定位"}
     if req.scenario == "active_route":
         orchestrator._sync_gps_active_route(activate=False)
     orchestrator.gps.mock_parked = False

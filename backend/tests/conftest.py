@@ -19,6 +19,7 @@ def pytest_configure(config):
     patch.setattr(Settings, "db_path", property(lambda self: root / "roadtrip.db"))
     patch.setattr(Settings, "trips_dir", property(lambda self: trips))
     patch.setattr(settings, "run_mode", "mock_g318")
+    patch.setattr(settings, "gps_mode", "auto")
     patch.setattr(settings, "trip_id", "202701_xian_lhasa_g318")
     from app.database import migrate_database
 

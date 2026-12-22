@@ -283,20 +283,21 @@ export function useTrailMateWs() {
   })
 
   const telemetry = reactive({
-    lat: 30.0508,
-    lng: 101.9625,
-    altitude_m: 2560,
-    altitude_source: 'simulation',
-    speed_kmh: 52,
-    heading_deg: 275,
-    satellites: 16,
+    lat: 0,
+    lng: 0,
+    altitude_m: 0,
+    altitude_source: 'unknown',
+    speed_kmh: 0,
+    heading_deg: 0,
+    satellites: 0,
     gps_snr_db: null as number | null,
     gps_accuracy_m: null as number | null,
     gps_fix_fresh: undefined as boolean | undefined,
     continuous_driving_min: 0,
     trip_day: 1,
-    simulated: true,
-    gps_source: 'mock_g318' as 'phone_push' | 'usb_serial' | 'mock_g318',
+    simulated: false,
+    gps_mode: 'real' as 'real' | 'simulation' | 'auto',
+    gps_source: 'waiting' as 'waiting' | 'phone_push' | 'usb_serial' | 'mock_g318',
     phone_device: '',
     phone_push_age_sec: -1,
     scenario_name: 'zheduoshan',
@@ -357,10 +358,10 @@ export function useTrailMateWs() {
 
   const climb30m = ref(0)
   const routeContext = reactive({
-    current_section: '康定-新都桥(G318)',
+    current_section: '等待定位',
     destination_name: '拉萨',
     cruise_mode: false,
-    dist_to_lhasa_km: 1825 as number | null,
+    dist_to_lhasa_km: null as number | null,
     nearest: null as MilestoneItem | null,
     ahead: [] as MilestoneItem[],
     nearest_gas: null as any,

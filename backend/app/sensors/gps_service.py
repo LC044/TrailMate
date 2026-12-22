@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import math
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import Any
 
 
@@ -26,7 +26,7 @@ class TelemetrySnapshot:
     trip_day: int = 1
     simulated: bool = True
     altitude_source: str = "sensor"
-    gps_source: str = "mock_g318"  # phone_push | usb_serial | mock_g318
+    gps_source: str = "mock_g318"  # waiting | phone_push | usb_serial | mock_g318
     phone_device: str = ""
     phone_push_age_sec: int = -1
     scenario_name: str = "zheduoshan"
@@ -78,9 +78,10 @@ def parse_nmea_sentence(line: str, state: TelemetrySnapshot) -> bool:
             return False
         lat = _nmea_coord_to_decimal(parts[2], parts[3])
         lng = _nmea_coord_to_decimal(parts[4], parts[5])
-        if lat is not None and lng is not None:
-            state.lat = lat
-            state.lng = lng
+        if lat is None or lng is None:
+            return False
+        state.lat = lat
+        state.lng = lng
         if parts[7]:
             state.satellites = int(parts[7])
         if parts[9]:
@@ -93,9 +94,10 @@ def parse_nmea_sentence(line: str, state: TelemetrySnapshot) -> bool:
             return False
         lat = _nmea_coord_to_decimal(parts[3], parts[4])
         lng = _nmea_coord_to_decimal(parts[5], parts[6])
-        if lat is not None and lng is not None:
-            state.lat = lat
-            state.lng = lng
+        if lat is None or lng is None:
+            return False
+        state.lat = lat
+        state.lng = lng
         if parts[7]:
             state.speed_kmh = round(float(parts[7]) * 1.852, 1)
         if parts[8]:
@@ -177,15 +179,13 @@ class GPSService:
         serial_port: str = "COM3",
         baudrate: int = 9600,
         initial_day: int = 1,
+        mode: str | None = None,
     ) -> None:
         self.run_mode = run_mode
         self.serial_port = serial_port
         self.baudrate = baudrate
-        self.state = TelemetrySnapshot(
-            simulated=(run_mode != "real"),
-            gps_source="usb_serial" if run_mode == "real" else "mock_g318",
-            trip_day=initial_day,
-        )
+        self.state = TelemetrySnapshot(trip_day=initial_day)
+        self.mode = ""
         self.altitude_history: list[dict[str, Any]] = []
         self.serial_connected: bool = False
         self.phone_packets_received: int = 0
@@ -201,6 +201,32 @@ class GPSService:
         self._active_route_scenario: dict[str, Any] | None = None
         self._running = False
         self._task: asyncio.Task[None] | None = None
+
+        self.set_mode(mode or ("auto" if run_mode == "mock_g318" else "real"))
+
+    def set_mode(self, mode: str) -> None:
+        if mode not in ("real", "simulation", "auto"):
+            raise ValueError("invalid GPS mode")
+        if self.mode == mode:
+            return
+        self.mode = mode
+        self.mock_parked = False
+        self.state.forced_network_tier = None
+        self._scenario_net_hint = None
+        # Keep even a stale physical fix when switching between real and auto.
+        if mode != "simulation" and self.state.gps_source in ("phone_push", "usb_serial"):
+            return
+        self.altitude_history.clear()
+        self._serial_fix_mono = self._gga_mono = self._last_phone_push_mono = 0.0
+        self._gsv.clear()
+        self._accuracy_m = None
+        self.state = TelemetrySnapshot(
+            trip_day=self.state.trip_day, scenario_name=self.state.scenario_name,
+            gps_source="waiting", simulated=False, lat=0, lng=0, altitude_m=0,
+            altitude_source="unknown", speed_kmh=0, heading_deg=0, satellites=0,
+        )
+        if mode != "real":
+            self.set_simulation(self.state.scenario_name, self._speed_multiplier)
 
     def get_scenarios_catalog(self) -> dict[str, str]:
         catalog: dict[str, str] = {}
@@ -296,6 +322,8 @@ class GPSService:
         speed_multiplier: float = 8.0,
         sync_default_day: bool = False,
     ) -> dict[str, Any]:
+        if self.mode == "real":
+            raise ValueError("simulation disabled in real GPS mode")
         if scenario == "active_route" and self._active_route_scenario:
             self.state.scenario_name = "active_route"
             self._sim_progress = 0.0
@@ -351,6 +379,8 @@ class GPSService:
         - 无需公网，局域网毫秒级接管 HUD 海拔、路书围栏与发卡弯负荷计算；
         - 若手机未上报航向或车速，自动基于前后坐标点球面位移推算；若深峡谷无海拔则由离线路书平滑兜底。
         """
+        if self.mode == "simulation":
+            return {"ok": False, "ignored": True, "reason": "simulation"}
         now = now_mono if now_mono is not None else time.monotonic()
         had_prev_phone = self.state.gps_source == "phone_push" and self._last_phone_push_mono > 0
         prev_lat, prev_lng = self.state.lat, self.state.lng
@@ -371,6 +401,7 @@ class GPSService:
             self.state.heading_deg = 0.0
             self.state.satellites = 0
             self._scenario_net_hint = None
+            self.state.forced_network_tier = None
         used_roadbook_alt = False
         if altitude_m is not None and math.isfinite(altitude_m):
             self.state.altitude_source = "sensor"
@@ -429,12 +460,16 @@ class GPSService:
         self._running = False
         if self._task:
             self._task.cancel()
+            await asyncio.gather(self._task, return_exceptions=True)
+            self._task = None
 
     async def _loop(self) -> None:
-        if self.run_mode == "real":
-            await self._serial_loop()
-        else:
-            await self._sim_loop()
+        async with asyncio.TaskGroup() as tasks:
+            tasks.create_task(self._sim_loop())
+            while self._running:
+                if self.mode != "simulation":
+                    await self._serial_loop()
+                await asyncio.sleep(1 if self.mode == "simulation" else 5)
 
     def _read_gsv(self, line: str) -> None:
         """GSV 可分多帧发送。仅更新信号，不把它计作定位或轨迹点。"""
@@ -464,10 +499,9 @@ class GPSService:
 
     def hud_telemetry(self) -> dict[str, Any]:
         tel = self.state.to_dict()
-        tel.update(gps_snr_db=None, gps_accuracy_m=None, gps_fix_fresh=self.fix_fresh)
-        if self.state.gps_source == "usb_serial" and self.serial_connected:
+        tel.update(gps_mode=self.mode, gps_snr_db=None, gps_accuracy_m=None, gps_fix_fresh=self.fix_fresh)
+        if self.state.gps_source in ("waiting", "usb_serial") and self.serial_connected:
             now = time.monotonic()
-            tel["gps_fix_fresh"] |= self._gga_mono > 0 and now - self._gga_mono < 10
             cutoff = now - 12
             self._gsv = {k: v for k, v in self._gsv.items() if v[0] >= cutoff}
             strongest = sorted((snr for _, snr in self._gsv.values()), reverse=True)[:4]
@@ -478,6 +512,7 @@ class GPSService:
         return tel
 
     async def _serial_loop(self) -> None:
+        ser = None
         try:
             import serial  # type: ignore
 
@@ -486,48 +521,61 @@ class GPSService:
 
             ser = await asyncio.to_thread(_read_port)
             self.serial_connected = True
-            if not self._last_phone_push_mono:
-                self.state.simulated = False
-                self.state.gps_source = "usb_serial"
-            while self._running:
-                if self.is_phone_push_active():
-                    self.state.phone_push_age_sec = int(time.monotonic() - self._last_phone_push_mono)
-                    await asyncio.sleep(0.5)
-                    continue
+            while self._running and self.mode != "simulation":
                 raw = await asyncio.to_thread(ser.readline)
-                if self.is_phone_push_active():
+                if self.mode == "simulation" or self.is_phone_push_active(stale_sec=30):
                     continue
                 line = raw.decode("ascii", errors="ignore")
                 if "GSV," in line:
                     self._read_gsv(line)
                     continue
-                if parse_nmea_sentence(line, self.state):
-                    if self.state.gps_source != "usb_serial":
-                        self.altitude_history.clear()
-                        if "GGA," not in line:
-                            self.state.altitude_source = "unknown"
-                            self.state.altitude_m = 0.0
-                    if "GGA," in line:
-                        self._gga_mono = time.monotonic()
-                    if "RMC," in line:
-                        self._serial_fix_mono = time.monotonic()
-                    self.state.gps_source = "usb_serial"
-                    self._record_history()
-                await asyncio.sleep(0.05)
+                self._accept_serial_fix(line)
         except Exception:
+            # Retry in the supervisor. An unavailable port never selects mock GPS.
+            pass
+        finally:
             self.serial_connected = False
-            if not self._last_phone_push_mono and not self._serial_fix_mono and not self._gga_mono:
-                self.state.simulated = True
-                self.state.gps_source = "mock_g318"
-            await self._sim_loop()
+            if ser is not None:
+                try:
+                    ser.close()
+                except OSError:
+                    pass
+
+    def _accept_serial_fix(self, line: str) -> None:
+        if self.mode == "simulation" or self.is_phone_push_active(stale_sec=30):
+            return
+        switching = self.state.gps_source != "usb_serial"
+        candidate = replace(self.state)
+        if switching:
+            candidate = TelemetrySnapshot(
+                trip_day=self.state.trip_day, simulated=False, gps_source="usb_serial",
+                altitude_source="unknown", altitude_m=0, speed_kmh=0, heading_deg=0, satellites=0,
+            )
+        if not parse_nmea_sentence(line, candidate):
+            return
+        if not (-90 <= candidate.lat <= 90 and -180 <= candidate.lng <= 180):
+            return
+        if not all(math.isfinite(x) for x in (candidate.speed_kmh, candidate.heading_deg, candidate.altitude_m)):
+            return
+        if switching:
+            self.altitude_history.clear()
+            self._scenario_net_hint = None
+            self._last_phone_push_mono = 0.0
+        self.state = candidate
+        if "GGA," in line:
+            self._gga_mono = time.monotonic()
+        if "RMC," in line:
+            self._serial_fix_mono = time.monotonic()
+        self._record_history()
 
     @property
     def fix_fresh(self) -> bool:
         if self.state.gps_source == "phone_push":
             return self.is_phone_push_active(stale_sec=30)
         if self.state.gps_source == "usb_serial":
-            return self.serial_connected and 0 < self._serial_fix_mono and time.monotonic() - self._serial_fix_mono < 10
-        return self.run_mode == "mock_g318"
+            last = max(self._serial_fix_mono, self._gga_mono)
+            return self.serial_connected and last > 0 and time.monotonic() - last < 10
+        return self.state.simulated and self.mode != "real"
 
     @property
     def driving_clock_scale(self) -> float:
@@ -578,20 +626,12 @@ class GPSService:
         return self.state
 
     async def _sim_loop(self) -> None:
-        tick_sec = 1.0
         while self._running:
-            if self.is_phone_push_active():
+            if self.state.gps_source == "phone_push":
                 self.state.phone_push_age_sec = int(time.monotonic() - self._last_phone_push_mono)
-                await asyncio.sleep(tick_sec)
-                continue
-            elif self._last_phone_push_mono > 0:
-                # 手机曾经接入但超过 60s 未发包：保持最后真实位置并记录断流秒数，不乱跳回假坐标
-                self.state.phone_push_age_sec = int(time.monotonic() - self._last_phone_push_mono)
-                await asyncio.sleep(tick_sec)
-                continue
-
-            self.step_simulation_once(tick_sec=tick_sec)
-            await asyncio.sleep(tick_sec)
+            elif self.state.simulated:
+                self.step_simulation_once()
+            await asyncio.sleep(1)
 
     def get_network_hint(self) -> str | None:
         if self.state.forced_network_tier:

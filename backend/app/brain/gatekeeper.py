@@ -302,7 +302,7 @@ class AttentionGatekeeper:
                 matched = True
             elif kind == "clock_time" and tr["clock_hhmm"] and cur_hhmm == str(tr["clock_hhmm"]).strip():
                 matched = True
-            elif kind == "near_place":
+            elif kind == "near_place" and not self.blackboard.gps_unavailable:
                 t_lat = float(tr["target_lat"] or 0.0)
                 t_lng = float(tr["target_lng"] or 0.0)
                 rad = float(tr["radius_km"] or 12.0)
@@ -315,7 +315,7 @@ class AttentionGatekeeper:
                     or (self.blackboard.nearest_milestone and place in str(self.blackboard.nearest_milestone.get("name", "")) and float(self.blackboard.nearest_milestone.get("direct_dist_km", 99)) <= rad)
                 ):
                     matched = True
-            elif kind == "altitude_cross":
+            elif kind == "altitude_cross" and not self.blackboard.gps_unavailable and self.blackboard.altitude_source != "unknown":
                 th = float(tr["altitude_threshold_m"] or 0.0)
                 if tr["altitude_direction"] == "below" and self.blackboard.altitude_m <= th:
                     matched = True
@@ -471,6 +471,8 @@ class AttentionGatekeeper:
                 if self._is_moss_fn()
                 else f"当前位于{loc_nm}(海拔{int(self.blackboard.altitude_m)}m)，请立刻贴心清晰地兑现这条提醒！"
             )
+            if self.blackboard.gps_unavailable:
+                custom_tail = "请直接播报这条提醒，不附加位置或海拔。"
             cand = ProactiveCandidate(
                 priority="P1",
                 trigger_type="custom_user_trigger",
@@ -580,7 +582,7 @@ class AttentionGatekeeper:
         # ==================== 3.8 P1 冬季单人「禁摸黑翻 4000m 垭口 / 天黑前落脚县城」时间窗护航 ====================
         cur_hhmm = self.blackboard.local_time_str or time.strftime("%H:%M")
         dl_win = self.blackboard.daylight_window
-        if not dl_win or (dl_win.get("solar") or {}).get("now_hhmm") != cur_hhmm:
+        if not self.blackboard.gps_unavailable and (not dl_win or (dl_win.get("solar") or {}).get("now_hhmm") != cur_hhmm):
             r_ctx_dl = self.roadbook.get_route_context(
                 self.blackboard.lat,
                 self.blackboard.lng,
