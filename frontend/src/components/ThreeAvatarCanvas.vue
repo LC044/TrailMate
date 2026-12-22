@@ -3,7 +3,7 @@ import { onBeforeUnmount, onMounted, ref } from 'vue'
 import type { GestureName } from './Live2dAvatarCanvas.vue'
 import type { AvatarMotion, createStage } from './companion3d'
 import type { Action } from './bodyMotion'
-import type { Gesture } from '../composables/dialogueGestures'
+import { isMaoRequest, type Gesture } from '../composables/dialogueGestures'
 
 const props = defineProps<AvatarMotion & { avatarId: string; modelId?: string; modelName?: string }>()
 const emit = defineEmits<{ stageTap: [], unavailable: [] }>()
@@ -19,7 +19,7 @@ function respond(kind: Gesture) {
     stage?.cancelGesture()
     return
   }
-  if (props.quietMotion) return
+  if (props.quietMotion || isMaoRequest(kind)) return
   if (!stage) {
     queued = { kind, at: performance.now() }
     return

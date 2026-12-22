@@ -62,3 +62,67 @@ async def test_state_roundtrip_and_voice_pipeline(tmp_path, monkeypatch):
     assert restored.companion_personality == "witty_roast"
     assert restored.tts.voice_preset == "xiaoxiao"
     assert restored.active_avatar_id == "haru"
+
+
+@pytest.mark.asyncio
+async def test_expression_picker_and_explicit_personality(tmp_path, monkeypatch):
+    from app.brain.expression import STYLES
+    from app.brain.presence import CARDS
+    from app.main import expression_options
+
+    monkeypatch.setattr("app.tts.tts_router.TTSRouter._init_sherpa_tts", lambda self: None)
+    monkeypatch.setattr(TrailMateOrchestrator, "companion_profile_path", property(lambda self: tmp_path / "profile.json"))
+    app = TrailMateOrchestrator()
+    app.broadcast = AsyncMock()
+    assert set(STYLES) == set(STATES)
+    assert {s.personality for s in STATES.values()} == set(CARDS)
+    assert all(item["style"] for item in await expression_options())
+    app.blackboard.cognitive_load = "high"
+    assert "路况" in await app._appearance_command("表情状态选择")
+    app.broadcast.assert_not_awaited()
+    app.blackboard.cognitive_load = "low"
+    await app._appearance_command("表情状态选择")
+    app.broadcast.assert_awaited_with({"type": "expression_picker"})
+    await app._appearance_command("豪爽")
+    state = app.current_prompt_state()
+    assert state["male_buddy_mode"] and state["personality"] == "buddy"
+    assert state["expression_style"] == STYLES["buddy"]
+    await app._appearance_command("表情状态，冷酷")
+    assert app.tts.voice_preset == "yunxi"
+    assert not app.current_prompt_state()["male_buddy_mode"]
+    assert app.companion_personality == "calm_veteran"
+    await app.handle_cockpit_tool("switch_companion_personality", {"auto_moss_hazard": True})
+    assert app.expression == "cool"
+    await app._appearance_command("人格换成直爽搭档")
+    assert app.expression == "auto" and app.companion_personality == "buddy"
+    await app.handle_cockpit_tool("switch_companion_personality", {"personality":"moss_scifi"})
+    await app.handle_cockpit_tool("switch_companion_personality", {"personality":"buddy"})
+    assert not app.current_prompt_state()["moss_mode"]
+
+
+@pytest.mark.asyncio
+async def test_mao_expression_pin_and_restore(tmp_path, monkeypatch):
+    monkeypatch.setattr("app.tts.tts_router.TTSRouter._init_sherpa_tts", lambda self: None)
+    path = tmp_path / "profile.json"
+    monkeypatch.setattr(TrailMateOrchestrator, "companion_profile_path", property(lambda self: path))
+    app = TrailMateOrchestrator()
+    app.broadcast = AsyncMock()
+    app.blackboard.cognitive_load = "low"
+    app.active_avatar_id = "haru"
+    await app._appearance_command("星瞳，表情状态选择")
+    await app._appearance_command("害羞")
+    assert app.active_avatar_id == "mao_pro" and app.expression == "shy"
+    assert app.get_companion_identity()["mao_expression"]
+    restored = TrailMateOrchestrator()
+    restored.broadcast = AsyncMock()
+    assert restored.active_avatar_id == "mao_pro" and restored.expression == "shy"
+    for key, preset in STATES.items():
+        await restored.switch_expression(key)
+        assert restored.active_avatar_id == "mao_pro"
+        assert restored.companion_personality == preset.personality
+    await restored.switch_expression("sad", mao=False)
+    assert restored.active_avatar_id == STATES["sad"].avatar
+    await restored.switch_expression("shy", mao=True)
+    await restored.switch_expression("auto")
+    assert restored.active_avatar_id == "haru"
+    assert not restored.get_companion_identity()["mao_expression"]

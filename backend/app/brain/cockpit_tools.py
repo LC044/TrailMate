@@ -21,15 +21,21 @@ from typing import Any
 def direct_gesture(text: str) -> tuple[str, str] | None:
     """Handle standalone performance requests locally, leaving route questions to dialogue."""
     line = re.sub(r"[\s，。！？,.!?~～]", "", text.removeprefix("(车主声音略显疲惫)"))
+    line = line.removeprefix("星瞳")
     line = re.sub(r"^(?:请|麻烦)?你?(?:能不能|能|可以)?(?:给我|给大家)?", "", line)
     line = re.sub(r"(?:给我看看|给我看|看看)?(?:好不好|可以吗|好吗|吧|呀|吗|呗|啦)?$", "", line)
+    if re.fullmatch(r"(?:害羞地?)?捂(?:一捂|一下|个|住|着)?脸(?:偷看|一下)?", line):
+        return "cover", "哎呀，被你发现了。"
+    glance = re.fullmatch(r"(?:转头|扭头|往|向)?([左右])?(?:边|侧)?看(?:一看|一下|看)?([左右])?(?:边|侧)?(?:车?窗外|窗边)(?:的?风景|的?景色)?", line)
+    if glance:
+        return ("look_left" if "左" in line else "look_right"), "嗯，一起看会儿吧。"
     if re.fullmatch(r"转(?:个|一|1)?圈圈?|转个身|原地转圈", line):
         return "spin", "好呀，看我转一圈！"
     if re.fullmatch(r"走(?:几|两|2)步|走个秀|走一走|走一圈", line):
         return "walk", "好嘞，给你走两步。"
     if re.fullmatch(r"挥(?:一|挥|个)?手|招招手|打个招呼", line):
         return "wave", "嗨，很高兴和你一起出发！"
-    if re.fullmatch(r"别(?:转圈|挥手|走路)了|停止动作|取消动作", line):
+    if re.fullmatch(r"别(?:转圈|挥手|走路|捂脸|看窗外)了|停止动作|取消动作", line):
         return "cancel", "好，我停下了。"
     return None
 
@@ -96,6 +102,10 @@ PERSONALITY_CATALOG: dict[str, dict[str, str]] = {
     "calm_veteran": {
         "label": "沉稳博学",
         "directive": "【性格设定：沉稳博学老司机】淡定从容、见多识广、言简意赅，对川藏地理人文与高原控车胸有成竹，给人满满安全感。",
+    },
+    "buddy": {
+        "label": "直爽搭档",
+        "directive": "像熟悉的公路搭档一样爽快接话，直说自己的看法，不强行套近乎。",
     },
     "moss_scifi": {
         "label": "MOSS科幻",
@@ -174,7 +184,7 @@ COCKPIT_TOOLS_SCHEMA: list[dict[str, Any]] = [
                         "enum": list(PERSONALITY_CATALOG.keys()),
                         "description": (
                             "lively_cute(元气灵动活泼), gentle_healing(温柔治愈知心), witty_roast(搞笑吐槽损友), "
-                            "calm_veteran(沉稳博学老司机), moss_scifi(流浪地球MOSS高冷科幻领航官)"
+                            "calm_veteran(沉稳博学老司机), buddy(直爽搭档), moss_scifi(流浪地球MOSS高冷科幻领航官)"
                         ),
                     },
                     "auto_moss_hazard": {
@@ -195,8 +205,8 @@ COCKPIT_TOOLS_SCHEMA: list[dict[str, Any]] = [
                 "properties": {
                     "gesture": {
                         "type": "string",
-                        "enum": ["greeting", "special", "wave", "walk", "spin", "cancel"],
-                        "description": "greeting/wave 挥手问好或告别，walk 走几步，spin 转圈庆祝，special 卖萌，cancel 停止动作",
+                        "enum": ["greeting", "special", "wave", "walk", "spin", "cover", "look_left", "look_right", "cancel"],
+                        "description": "greeting/wave 挥手问好或告别，walk 走几步，spin 转圈庆祝，special 卖萌，星瞳专属 cover 捂脸、look_left/look_right 转头看左右窗，仅做动作，不代表看到现场，cancel 停止动作",
                     }
                 },
                 "required": ["gesture"],

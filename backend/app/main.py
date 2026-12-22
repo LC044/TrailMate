@@ -53,7 +53,7 @@ from .brain import (
     resolve_identity,
 )
 from .brain.companion import TripCompanion
-from .brain.expression import STATES, custom_command, expression_command
+from .brain.expression import STATES, STYLES, custom_command, expression_command
 from .brain.playback import Playback
 from .brain.parking import ParkingStateManager
 from .brain.cockpit_tools import AVATAR_CATALOG, PERSONALITY_CATALOG, direct_gesture
@@ -367,6 +367,7 @@ class TrailMateOrchestrator:
             resolve_local_model=self.fast_brain.ensure_local_ollama,
             llm_router=self.llm_router,
         )
+        self.slow_brain.companion = self.companion
         self.vision_scout = ManeuverAndVisionScout(
             cfg=settings,
             blackboard=self.blackboard,
@@ -399,6 +400,7 @@ class TrailMateOrchestrator:
         self.active_avatar_id: str = str(_cprof.get("avatar_id") or "mao_pro")
         self.companion_personality: str = str(_cprof.get("personality") or "lively_cute")
         self.expression_until = 0.0
+        self.choosing_mao = False
         self.expression = _cprof["expression"]
         self.auto_moss_hazard: bool = bool(_cprof.get("auto_moss_hazard", False))
         self._explicit_voice_set_in_turn: bool = False
@@ -420,7 +422,7 @@ class TrailMateOrchestrator:
         self.tts.set_voice_preset(_cprof["voice_preset"])
         if self.expression in STATES:
             preset = STATES[self.expression]
-            self.active_avatar_id = preset.avatar
+            self.active_avatar_id = "mao_pro" if _cprof["mao_expression"] else preset.avatar
             self.companion_personality = preset.personality
             self.tts.set_voice_preset(preset.voice)
         self._sync_companion_runtime()
@@ -436,8 +438,9 @@ class TrailMateOrchestrator:
 
     def get_companion_identity(self, force_moss: bool = False) -> dict[str, Any]:
         """全系统唯一的伴侣身份视图（助手名 / 对主驾称呼 / 自称方式 / 唤醒词 / MOSS 状态）。"""
+        profile = self.companion_store.get()
         identity = resolve_identity(
-            self.companion_store.get(),
+            profile,
             avatar_id=self.active_avatar_id,
             personality=self.companion_personality,
             voice_preset=str(getattr(self.tts, "voice_preset", "") or ""),
@@ -445,26 +448,31 @@ class TrailMateOrchestrator:
         )
 
         identity["expression"] = self.expression
+        identity["mao_expression"] = profile["mao_expression"]
         preset = STATES.get(self.expression)
         identity["expression_label"] = preset.label if preset else ""
         identity["expression_emotion"] = preset.emotion if preset else ""
         return identity
 
-    async def switch_expression(self, key: str) -> str:
+    async def switch_expression(self, key: str, mao: bool | None = None) -> str:
         if key != "auto" and key not in STATES:
             return ""
         self.expression_until = 0.0
-        if key == self.expression:
+        was_mao = self.companion_store.get()["mao_expression"]
+        if mao is None:
+            mao = was_mao
+        if key == self.expression and (key == "auto" or mao == was_mao):
+            await self.broadcast({"type": "expression_picker_close"})
             return "已经是当前表情了。"
         if self.expression == "auto":
             self._persist_companion_state()
         state = STATES.get(key)
         base = self.companion_store.get()
-        self.active_avatar_id = state.avatar if state else base["avatar_id"]
+        self.active_avatar_id = ("mao_pro" if mao else state.avatar) if state else base["avatar_id"]
         self.companion_personality = state.personality if state else base["personality"]
         self.tts.set_voice_preset(state.voice if state else base["voice_preset"])
         self.expression = key
-        self.companion_store.update({"expression": key})
+        self.companion_store.update({"expression": key, "mao_expression": mao})
         await self._broadcast_appearance()
         return state.line if state else "已恢复自动表情。"
 
@@ -479,15 +487,19 @@ class TrailMateOrchestrator:
 
     async def _appearance_command(self, text: str) -> str | None:
         name = self.get_companion_identity().get("assistant_name", "")
-        key = expression_command(text, name, choosing=time.monotonic() < self.expression_until)
+        star = text.strip().startswith("星瞳")
+        choosing = time.monotonic() < self.expression_until
+        key = expression_command(text, "星瞳" if star else name, choosing=choosing)
         self.expression_until = 0.0
         if key == "choose":
             if self.blackboard.cognitive_load == "high":
                 return "等路况轻松些再选吧。"
+            self.choosing_mao = star or (self.expression == "auto" and self.active_avatar_id == "mao_pro")
             self.expression_until = time.monotonic() + 20
+            await self.broadcast({"type": "expression_picker"})
             return "有" + "、".join(item.label for item in STATES.values()) + "，选哪一个？"
         if key:
-            return await self.switch_expression(key)
+            return await self.switch_expression(key, True if star or (choosing and self.choosing_mao) else None)
         selected = custom_command(text, name, AVATAR_CATALOG, PERSONALITY_CATALOG)
         if not selected:
             return None
@@ -499,6 +511,8 @@ class TrailMateOrchestrator:
         personality = selected.get("personality", self.companion_personality)
         if "voice" not in selected and ("avatar" in selected or voice == "moss"):
             voice = meta["recommended_voice"]
+        if selected.get("personality") == "buddy" and "voice" not in selected:
+            voice = "yunxi"
         if "personality" not in selected and personality == "moss_scifi":
             personality = "calm_veteran" if meta["gender"] == "male" else "lively_cute"
         if avatar == "moss_core" or personality == "moss_scifi":
@@ -746,6 +760,7 @@ class TrailMateOrchestrator:
         self.blackboard._load_estimator.reset()
         self.companion = TripCompanion(settings.db_path, self.active_trip_id)
         self.gatekeeper.companion = self.companion
+        self.slow_brain.companion = self.companion
         self.parking = ParkingStateManager(settings, self.companion, self.timeline, self.gatekeeper)
 
     def switch_active_trip_context(self, new_trip_id: str) -> dict[str, Any]:
@@ -1389,7 +1404,7 @@ class TrailMateOrchestrator:
             network_tier=self.fast_brain.network_tier,
             voice_override=voice_override,
             tone="" if self.blackboard.cognitive_load == "high" else (
-                STATES[self.expression].emotion if self.expression in STATES and tone != "warn" else tone
+                STATES[self.expression].emotion if self.expression in STATES and tone not in ("warn", "care") else tone
             ),
         ):
             if not sent_count:
@@ -1468,9 +1483,7 @@ class TrailMateOrchestrator:
         meta = AVATAR_CATALOG.get(self.active_avatar_id, AVATAR_CATALOG["mao_pro"])
         ident = self.get_companion_identity(force_moss=force_moss)
         use_moss = bool(ident["moss_mode"])
-        is_male = (not use_moss) and (
-            self.tts.voice_preset in ("yunxi", "yunjian") or meta.get("gender") == "male"
-        )
+        is_male = not use_moss and self.companion_personality == "buddy"
         ahead_names = [m["name"] for m in self.blackboard.ahead_milestones[:2] if m.get("name")]
         guide_snippets = self.trip_manager.retrieve_guide_snippets(
             self.active_trip_id,
@@ -1481,6 +1494,7 @@ class TrailMateOrchestrator:
         return {
             "moss_mode": use_moss,
             "male_buddy_mode": is_male,
+            "expression_style": STYLES.get(self.expression, ""),
             "personality": self.companion_personality,
             "character_name": meta["name"],
             "assistant_name": ident["assistant_name"],
@@ -1556,13 +1570,25 @@ class TrailMateOrchestrator:
                 self.companion_personality = p
                 if p == "moss_scifi" and not self._explicit_voice_set_in_turn:
                     self.tts.set_voice_preset("moss")
+                elif p != "moss_scifi":
+                    if self.active_avatar_id == "moss_core":
+                        self.active_avatar_id = "mark" if p == "buddy" else "hiyori"
+                    if not self._explicit_voice_set_in_turn:
+                        if p == "buddy":
+                            self.tts.set_voice_preset("yunxi")
+                        elif self.tts.voice_preset == "moss":
+                            self.tts.set_voice_preset(AVATAR_CATALOG[self.active_avatar_id]["recommended_voice"])
             if "auto_moss_hazard" in args and args["auto_moss_hazard"] is not None:
                 self.auto_moss_hazard = bool(args["auto_moss_hazard"])
-            self._persist_companion_state()
+            if p in PERSONALITY_CATALOG:
+                self._persist_companion_state()
+            else:
+                self.companion_store.update({"auto_moss_hazard": self.auto_moss_hazard})
             ident = self._sync_companion_runtime()
             await self.broadcast(
                 {
                     "type": "cockpit_control",
+                    "avatar_id": self.active_avatar_id,
                     "personality": self.companion_personality,
                     "personality_label": PERSONALITY_CATALOG[self.companion_personality]["label"],
                     "voice_preset": self.tts.voice_preset,
@@ -1620,7 +1646,10 @@ class TrailMateOrchestrator:
 
         if name == "trigger_avatar_gesture":
             g = str(args.get("gesture"))
-            if g not in {"greeting", "special", "walk", "wave", "spin", "cancel"}:
+            if g in {"cover", "look_left", "look_right"}:
+                if self.active_avatar_id != "mao_pro":
+                    return {"ok": False, "error": "requires_mao"}
+            elif g not in {"greeting", "special", "walk", "wave", "spin", "cancel"}:
                 return {"ok": False, "error": "unknown_gesture"}
             if g != "cancel" and (self.blackboard.cognitive_load == "high" or self.blackboard.persona_stance == "focused_buddy"):
                 return {"ok": False, "error": "focused_driving"}
@@ -1935,6 +1964,8 @@ class TrailMateOrchestrator:
                 kind, reply = gesture
                 result = await self.handle_cockpit_tool("trigger_avatar_gesture", {"gesture": kind})
                 local_reply = reply if result["ok"] else "先专心看路，等会儿再表演。"
+                if result.get("error") == "requires_mao":
+                    local_reply = "这个动作需要切到星瞳的二维形象。"
             elif not is_proactive and not expression_reply:
                 if (from_voice and self.blackboard.cognitive_load == "low"
                         and user_text.strip("。！？?， ") in {"你在听吗", "你在听我说吗", "听我说", "我想想", "让我想想"}):
@@ -1959,17 +1990,20 @@ class TrailMateOrchestrator:
                 else:
                     self.gatekeeper.set_quiet_mode(0)
                     reply = "满血归位啦！这段路视野不错，想唠啥或者拍窗外随时招呼我~"
+                local_emotion = "calm" if intent.is_quiet_cmd or reply == "好。" or use_moss else "happy"
+                if not use_moss and self.blackboard.cognitive_load == "low":
+                    local_emotion = self.companion.rapport.presence.tone(local_emotion)
                 await self.broadcast(
                     {
                         "type": "avatar_emotion",
-                        "emotion": "calm" if intent.is_quiet_cmd else "happy",
+                        "emotion": local_emotion,
                         "brain_provider": "local_fast_intent",
                         "network_tier": self.fast_brain.network_tier,
                     }
                 )
                 s_idx = self.working_memory.add_planned_sentence(turn_uid, reply)
                 await self._stream_sentence_to_hud(turn_uid, s_idx, reply, "local_fast_intent",
-                                                   tone="care" if voice_emotion == "tired" else "")
+                                                   tone="care" if voice_emotion == "tired" else local_emotion)
                 if not self.clients and not is_proactive:
                     self.working_memory.ack_sentence(turn_uid, s_idx, reply)
                 self._generation_finished(is_proactive)
@@ -2149,8 +2183,15 @@ class TrailMateOrchestrator:
             # 5. 快脑流式生成与逐句语音推送
             tone = "care" if voice_emotion == "tired" else ""
 
+            presence = self.companion.rapport.presence
+            expressive = not (use_moss or is_proactive or force_photo or requested_slots) and self.blackboard.cognitive_load == "low"
+            if expressive and not tone and presence.current() != "calm":
+                tone = presence.current()
+
             async def _on_emotion(emotion: str, brain_provider: str) -> None:
                 nonlocal tone
+                if expressive:
+                    emotion = presence.tone(emotion)
                 if emotion == "warn" or voice_emotion != "tired":
                     tone = emotion
                 await self.broadcast(
@@ -3653,13 +3694,13 @@ async def post_quiet(req: QuietModeRequest) -> dict[str, Any]:
 async def expression_options():
     return [{"id": key, "label": state.label, "avatar": AVATAR_CATALOG[state.avatar]["name"].split("(")[0],
              "voice": state.voice, "personality": PERSONALITY_CATALOG[state.personality]["label"],
-             "emotion": state.emotion} for key, state in STATES.items()]
+             "style": STYLES[key], "emotion": state.emotion} for key, state in STATES.items()]
 
 
 @app.post("/api/tts/expressions/{key}")
-async def set_expression(key: str):
-    line = await orchestrator.switch_expression(key)
-    return {"ok": bool(line), "expression": orchestrator.expression}
+async def set_expression(key: str, mao: bool | None = None):
+    line = await orchestrator.switch_expression(key, mao)
+    return {"ok": bool(line), "expression": orchestrator.expression, "line": line}
 
 
 @app.post("/api/tts/voice")

@@ -1,9 +1,13 @@
 import type { Action } from '../components/bodyMotion'
 
-export type Gesture = Action | 'greeting' | 'special' | 'cancel'
+export type MaoRequest = 'cover' | 'look_left' | 'look_right'
+export function isMaoRequest(kind?: Gesture): kind is MaoRequest {
+  return kind === 'cover' || kind === 'look_left' || kind === 'look_right'
+}
+export type Gesture = MaoRequest | Action | 'greeting' | 'special' | 'cancel'
 export interface GestureEvent { kind: Gesture; seq: number }
 
-const gestures = ['walk', 'spin', 'wave', 'greeting', 'special', 'cancel'] as const
+const gestures = ['cover', 'look_left', 'look_right', 'walk', 'spin', 'wave', 'greeting', 'special', 'cancel'] as const
 export function isGesture(value: unknown): value is Gesture {
   return gestures.some(kind => kind === value)
 }
@@ -27,9 +31,11 @@ export function requestGesture(text: string, name: string): Gesture | undefined 
   if (/^(?:挥(?:一|个|挥|一下)?手|招(?:一|个|招)?手|打(?:个|声)?招呼)$/.test(command)) return 'wave'
 }
 
-export function replyGesture(text: string): Action | undefined {
+export function replyGesture(text: string): Action | MaoRequest | undefined {
   const line = clean(text)
   if (/(?:别|不|禁止|注意|小心|危险|建议|提醒|路线|路口|导航|前方|驾驶|车速)/.test(line)) return
+  if (/我(?:都|有点|还真|也)?(?:害羞了|不好意思了|捂住脸|捂脸)/.test(line)) return 'cover'
+  if (/(?:我|一起|咱们)(?:也|去|来|转头)?看(?:看|一眼)?(?:左|右)?(?:边|侧)?(?:车)?窗外/.test(line)) return line.includes('左') ? 'look_left' : 'look_right'
   if (/^(?:你好|哈喽|嗨呀?|早上好|晚上好|欢迎回来|好久不见|再见|拜拜|回头见)/.test(line) ||
       /我(?:来|给你|向你|跟你)?(?:挥挥手|挥个手|招招手|打个招呼)/.test(line)) return 'wave'
   if (/我(?:来|这就|给你|开心得|高兴得|忍不住|要)?(?:原地)?转(?:个|一|两)?圈|(?:太棒啦|耶|太好啦)(?:我们)?(?:终于)?(?:到啦|成功了|做到了)/.test(line)) return 'spin'

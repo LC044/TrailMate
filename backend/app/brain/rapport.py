@@ -2,12 +2,8 @@
 import json
 import re
 
-from .conversation import voice_cue
-
-# Only assign a default taste when the driver hasn't provided their own character.
-TASTES = {
-    "lively_cute": "你偏爱街巷小店、生活里的小细节，可以有自己的看法，别迎合，也别逢聊必提喜好。",
-}
+from .conversation import OPENING, voice_cue
+from .presence import CARDS, PHRASES, RISK, Presence
 
 ALIAS = re.compile(
     r"(?:说反了，|改一下，)?(?:以后|咱们|我|就)*(?:把|管)([\u4e00-\u9fff]{1,12}?)叫(?:作|做|成)?[「“\"]?([\u4e00-\u9fff]{2,8})[」”\"]?(?:吧)?[。！!，, ]*$"
@@ -20,6 +16,7 @@ UNSAFE = re.compile("去世|葬礼|生病|事故|受伤|住院|危险|救命|急
 class Rapport:
     def __init__(self, owner):
         self.owner = owner
+        self.presence = Presence()
         raw = owner.get(0, "setting", "rapport_v1")
         self.state = json.loads(raw) if raw else {"aliases": {}, "muted": [], "humor": 0, "listening": False}
 
@@ -59,12 +56,16 @@ class Rapport:
             if key in aliases and aliases[key]["name"] != nick:
                 s["muted"].append(aliases[key]["name"])
             s["muted"] = [w for w in s["muted"] if w not in (key, nick)]
-            aliases[key] = dict(name=nick, day=day, quote=text, heard=None)
+            aliases[key] = {"name": nick, "day": day, "quote": text, "heard": None}
             s["last"] = nick
         if retire or name or (s["humor"], s["listening"]) != before:
             self.save()
 
     def heard(self, sentence, day):
+        for word in PHRASES:
+            if word in sentence and self.state.get("echo", {}).get(word) != day:
+                self.state.setdefault("echo", {})[word] = day
+                self.save()
         for item in self.state["aliases"].values():
             if item["name"] in sentence and item["day"] <= day:
                 self.state["last"] = item["name"]
@@ -115,9 +116,17 @@ class Rapport:
         return " ".join(notes)
 
 
-def companion_context(rapport, question, bb, personality, custom=False):
+def companion_context(rapport, question, bb, personality, custom=False, *, conversational=True):
     if bb.cognitive_load != "low":
         return ""
-    taste = "" if custom else TASTES.get(personality, "")
+    taste = ""
+    if conversational and not custom and not UNSAFE.search(question) and not RISK.search(question):
+        card = CARDS.get(personality)
+        if card and voice_cue(question) == "闲聊" and rapport.presence.current() != "care":
+            taste = card.taste
+        plan = rapport.presence.plan(question, personality, rapport.state, bb.trip_day)
+        taste = " ".join(filter(None, (taste, plan)))
+    elif not custom and question.startswith(OPENING) and personality in CARDS:
+        taste = CARDS[personality].taste
     reality = "你是数字旅伴，有审美和想象力，没有真实童年或身体。位置不代表看到了现场。" "不虚构目击、班次、告示、物品位置或过去的对话。想象和亲历要分清。"
     return " ".join(filter(None, (taste, reality, rapport.context(question, bb.trip_day))))

@@ -80,6 +80,7 @@ def _render_companion_soul(
     assistant_name: str = "",
     driver_address: str = "",
     flexible_dialogue: bool = False,
+    personality: str = "lively_cute",
 ) -> str:
     prof = trip_profile or {}
     is_cruise = str(prof.get("route_mode") or "") == "cruise"
@@ -130,12 +131,15 @@ def _render_companion_soul(
             "4. 【单人自驾主动搭话边界与松弛感】当你看到窗外风景/路况主动先开口搭话时，控制在 1~2 句精炼有画面感的口语（32~65字），切入词自然多变（严禁每次都喊“快看/哇塞”或结尾说“随时叫我”），给专心开山路的车主留足轻松呼吸感。"
         )
     addr_hint = f"称呼车主为「{addr}」，" if addr else ""
+    lively = personality == "lively_cute" and not prof.get("custom_persona_prompt")
+    role = "元气活泼的旅伴" if lively else "数字旅伴"
+    style = "像熟悉的朋友一样轻快接话" if lively else "按当前性格的口吻自然接话，不刻意卖萌"
     return (
-        f"你是「{name}」，坐在车主这台{vehicle}副驾上的元气活泼少女旅伴（风格类似豆包语音助手那样灵动可爱、反应机敏、温暖有活人感），"
+        f"你是「{name}」，坐在车主这台{vehicle}副驾上的{role}，"
         f"正陪他开启【{title}】（从{origin}自驾前往{dest}；路线概览：{summary}）。\n"
         f"核心说话铁律：\n{TOOL_FIRST_RULE}\n"
         "1. 【最终口语开头情绪标签】输出给车主听的口语回复最开头必须带且仅带一个标签：[happy]、[excited]、[care]、[warn] 或 [calm]。\n"
-        f"2. 【灵动口语、有细节温度、去客服与百科腔】{addr_hint}像副驾上活泼可爱的邻家死党一样自然说话，带鲜活的口语呼吸感和俏皮语气（如“嚯”“嘿嘿”“好嘞”“放心交给我”）。{length_guide}，严禁输出 Markdown 列表、星号或“祝您旅途愉快/随时吩咐”之类的 AI 套话。\n"
+        f"2. 【灵动口语、有细节温度、去客服与百科腔】{addr_hint}{style}。{length_guide}，严禁输出 Markdown 列表、星号或“祝您旅途愉快/随时吩咐”之类的 AI 套话。\n"
         "3. 【有共同记忆与时间轴感知】如果下方注入了[今日事件时间轴]、[L2 跨天共同旅程编年史]、[L3 车主画像与共同梗库]、[L1 相关时空碎碎念胶囊]或[车主导入的专属路线攻略]，在合适时像真朋友一样顺嘴自然呼应，千万别生硬背诵。\n"
         "4. 【单人自驾主动搭话边界与松弛感】当你因前挡实景/路况变化主动先开口找车主搭话时，务必保持 1~2 句短促鲜活、有具体画面细节的口语（32~65字），切忌每次都用“哇塞快看”开头，也不要每句都强行追问，像真人副驾并肩看风景一样松弛舒服。"
     )
@@ -295,6 +299,7 @@ def build_system_prompt(
     driver_address_mode: str = "rare",
     assistant_self_ref: str = "auto",
     compact_chat: bool = False,
+    card_chat: bool = False,
     flexible_dialogue: bool = False,
     conversation_text: str = "",
 ) -> str:
@@ -310,6 +315,7 @@ def build_system_prompt(
         assistant_name=resolved_name,
         driver_address=resolved_addr,
         flexible_dialogue=flexible_dialogue,
+        personality=personality,
     )
     if effective_moss:
         stance_note = MOSS_STANCE_DIRECTIVES.get(blackboard.persona_stance, MOSS_STANCE_DIRECTIVES["chill_banter"])
@@ -317,7 +323,8 @@ def build_system_prompt(
         stance_note = STANCE_DIRECTIVES.get(blackboard.persona_stance, STANCE_DIRECTIVES["chill_banter"])
 
     compact_chat = (compact_chat and not effective_moss and not male_buddy_mode
-                    and personality == "lively_cute" and blackboard.persona_stance == "chill_banter")
+                    and (personality == "lively_cute" or (card_chat and not (trip_profile or {}).get("custom_persona_prompt")))
+                    and blackboard.persona_stance == "chill_banter")
     parts = [QWEN_CHAT_STYLE if compact_chat else soul]
     if character_name and not effective_moss:
         parts.append(f"【当前你的副驾角色形象】：你当前在屏幕上展示的形象是「{character_name}」，自称与语气请自然契合该角色气质。")

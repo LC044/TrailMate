@@ -123,6 +123,8 @@ function locateCar() {
 }
 const companion = ref<{
   day: number; diary: string; radio: boolean; game: boolean; preference: string; pace: number
+  postcard?: { status: string; line: string; evidence: number[] }
+  reflections?: { topic: string; days: number }[]
   wish: { title: string; done: boolean; evidence: number[] }
   badges: { name: string; evidence: string }[]
 } | null>(null)
@@ -899,6 +901,14 @@ onUnmounted(() => {
                 </template>
               </article>
               <article class="chron-box">
+                <template v-if="companion.postcard">
+                  <strong>三日明信片</strong>
+                  <p>{{ companion.postcard.line }}</p>
+                  <span class="kpi-sub" v-if="companion.postcard.status === 'active'">可说「三日明信片进度」或「放弃三日明信片」</span>
+                  <span class="kpi-sub" v-if="companion.postcard.status === 'abandoned'">可说「开始三日明信片」重新收集</span>
+                  <p v-if="companion.postcard.evidence.length">时间轴记录 #{{ companion.postcard.evidence.join('、#') }}</p>
+                </template>
+                <p v-for="r in companion.reflections?.slice(0, 3)" :key="r.topic">有 {{ r.days }} 天聊到了「{{ r.topic }}」</p>
                 <strong>旅途成就 · {{ companion.badges.length }}</strong>
                 <p v-for="badge in companion.badges" :key="badge.name">{{ badge.name }} · {{ badge.evidence }}</p>
                 <p v-if="!companion.badges.length">第一张沿途照片会解锁第一枚徽章。</p>

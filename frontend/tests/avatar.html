@@ -15,6 +15,7 @@ import { createApp, h, nextTick, reactive } from 'vue'
 import '../src/style.css'
 import { useTrailMateWs } from '../src/composables/useTrailMateWs'
 import AvatarStage from '../src/components/AvatarStage.vue'
+import { MaoAttention, MaoMotion, maoStates } from '../src/components/maoMotion'
 
 const log = document.querySelector('pre')
 const key = 'trailmate_avatar_mode'
@@ -89,7 +90,7 @@ document.querySelector('#run').onclick = async function () {
     personalityPreset: 'lively_cute', voicePreset: 'xiaoyi', personaStance: 'shared_awe',
     tripDay: 1, subtitle: '', userTranscript: '', pendingGesture: null, recallBadge: null,
     cameraStatus: null, availableSlots: [], expressionId: '', expressionLabel: '',
-    expressionActive: false, autoMossHazard: false, mossTakeoverActive: false, toolActionBadge: '',
+    maoExpression: false, expressionPicker: 0, expressionActive: false, autoMossHazard: false, mossTakeoverActive: false, toolActionBadge: '',
     onInterrupt: () => interrupts++,
   })
   function mount() {
@@ -100,6 +101,49 @@ document.querySelector('#run').onclick = async function () {
     app.mount(root)
   }
   try {
+    const motion = new MaoMotion()
+    const frame = {}
+    const rig = {
+      setParameterValueById(id, value, weight) { frame[id] = value * weight },
+      setPartOpacityById(id, value) { frame[id] = value },
+    }
+    const silent = new MaoAttention(() => 0)
+    const sample = (time, state, driving = true) => {
+      const pose = {}
+      silent.update({ setParameterValueById(id, value, weight) { pose[id] = value * weight } }, time, state, driving)
+      return pose
+    }
+    for (let t = 0; t < 12000; t += 500) {
+      if (Object.keys(sample(t, 'idle')).length) throw Error('early idle motion')
+    }
+    sample(12000, 'idle')
+    check(sample(13200, 'idle').ParamLeftShoulderUp > 2, 'silent shoulder stretch after idle delay')
+    for (let t = 13500; t <= 46000; t += 500) sample(t, 'idle')
+    check(Math.abs(sample(46100, 'idle').ParamEyeBallX) > .2 && !sample(46120, 'idle').ParamAngleX, 'silent gaze leads head')
+    check(sample(47400, 'idle').ParamAngleX < -20, 'sustained cruising permits a window glance')
+    check(!Object.keys(sample(47500, 'idle', false)).length, 'window glance stops when cruising ends')
+    sample(48000, 'listening')
+    sample(49000, 'listening')
+    check(sample(49690, 'listening').ParamAngleY < -6, 'quiet acknowledgement while listening')
+    sample(50000, 'thinking')
+    check(sample(50900, 'thinking').ParamEyeBallY > .4, 'thinking gaze')
+    check(!Object.keys(sample(51000, undefined)).length, 'blocked motion writes no parameters')
+    check(!Object.keys(sample(95000, 'idle')).length, 'no catch-up after suspend')
+    motion.play(maoStates.shy, 0)
+    motion.update(rig, 800)
+    check(frame.PartArmLB === 1 && frame.PartArmLA === 0 && frame.ParamEyeROpen < .1, 'Mao raises sleeve')
+    motion.update(rig, 1900)
+    check(frame.ParamEyeROpen > .8 && frame.ParamEyeLOpen < .1, 'Mao peeks')
+    motion.play(undefined, 1901)
+    motion.update(rig, 1902)
+    check(frame.PartArmLA === 1 && !frame.PartArmLB, 'cancel restores idle arm')
+    for (const side of ['left', 'right']) {
+      motion.play('look_' + side, 0)
+      motion.update(rig, 90)
+      check(Math.abs(frame.ParamEyeBallX) > .2 && !frame.ParamAngleX, 'eyes lead turn ' + side)
+      motion.update(rig, 1400)
+      check(frame.ParamAngleX * (side === 'left' ? -1 : 1) > 25, 'turn ' + side)
+    }
     localStorage.removeItem(key)
     localStorage.removeItem('trailmate_three_model')
     mount()
@@ -172,6 +216,27 @@ document.querySelector('#run').onclick = async function () {
     await until(twoReady)
     await checkRendered('Live2D pixels after fallback')
     check(localStorage.getItem(key) === '2d' && !find('.three-avatar'), 'context loss fallback')
+    props.avatarModelId = 'mao_pro'
+    props.status = 'idle'
+    props.emotion = 'calm'
+    props.mouthOpen = 0
+    props.allowAttention = true
+    props.expressionActive = true
+    await nextTick()
+    await until(twoReady)
+    props.status = 'thinking'
+    await checkRendered('Mao thinking with silent attention')
+    props.status = 'listening'
+    await checkRendered('Mao listening with silent attention')
+    find('.persona-name').click()
+    await nextTick()
+    const toggle = Array.from(root.querySelectorAll('.star-controls button')).find(b => b.textContent.includes('自主小动作'))
+    const old = toggle.getAttribute('aria-pressed')
+    toggle.click()
+    await nextTick()
+    check(toggle.getAttribute('aria-pressed') !== old, 'silent motion setting')
+    toggle.click()
+    await nextTick()
     check(!writes && model === localStorage.getItem('trailmate_live2d'), 'no profile or voice changes')
   } catch (error) {
     log.textContent += 'FAIL ' + error.message

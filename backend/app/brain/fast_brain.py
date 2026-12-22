@@ -107,7 +107,7 @@ def split_speech_buffer(buf: str, first: bool) -> tuple[list[str], str]:
 # 智能工具按需挂载 + 口语祈使句安全兜底：既保证纯闲聊零工具首包极速，又彻底消除换种口语表达就漏挂工具的盲区！
 TOOL_INTENT_TRIGGER_RE = re.compile(
     r"(换|切|变|改|调|选形象|声音|音色|声线|口音|陕西|男声|女声|moss|550|人物|模型|形象|角色|钟离|公子|星野|仙狐|柴犬|小春|名取|阿凯|星瞳|"
-    r"性格|人设|毒舌|损友|治愈|沉稳|动作|挥挥?手|招招?手|打个招呼|转[个一两几]?圈|转个身|走[几两2]步|走个秀|卖萌|比耶|比心|星星眼|"
+    r"性格|人设|毒舌|损友|治愈|沉稳|动作|捂.{0,3}脸|看.{0,6}窗外|挥挥?手|招招?手|打个招呼|转[个一两几]?圈|转个身|走[几两2]步|走个秀|卖萌|比耶|比心|星星眼|"
     r"自检|检查|体检|就绪|接口|配置|模块|"
     r"天气|气温|几度|多少度|冷不冷|热不热|起雾|下雨|下雪|暴雪|刮风|在哪|位置|什么路|哪条街|实况|"
     r"日落|天黑|日出|天亮|日照金山|黄金光线|夜路|摸黑|夜翻|来得及|来不来得及|赶到|赶去|住哪|落脚|过夜|好睡|"
@@ -130,6 +130,9 @@ def should_mount_cockpit_tools(user_text: str, *, local_tuning: bool = True) -> 
     txt = (user_text or "").strip()
     if not txt or txt.startswith(OPENING):
         return False
+    # Durations like “拍了一下午” do not request a timeline lookup.
+    if voice_cue(txt) == "倾听":
+        txt = re.sub(r"了(?:一|半)个?(?:上午|下午|早上)", "了半天", txt)
     if not local_tuning:
         return bool(TOOL_INTENT_TRIGGER_RE.search(txt) or IMPERATIVE_TOOL_FALLBACK_RE.search(txt))
     # A joke about a notebook or an alarm is not an instruction to modify the ledger.
@@ -420,6 +423,14 @@ class FastBrain:
                 old = [_speech_key(m["content"]) for m in working_context if m["role"] == "assistant"]
                 guard = [s for s in old[-6:] if len(s) >= 18]
             working_context, live = _dialogue_context(user_text, working_context)
+        if not opening and not media_snapshots and re.fullmatch(
+            r"你(?:刚才|刚刚)?(?:有|能|真的)?亲眼(?:看到|看见)(?:了)?我(?:刚才|刚刚)?(?:拍了什么|拍的什么|拍的照片|做了什么)(?:吗|了吗)?[？?。]*",
+            user_text.strip(),
+        ):
+            if on_emotion:
+                await on_emotion("calm", "local_perception")
+            yield "没有，这次没收到画面，没法确认。", "local_perception"
+            return
         det_facts = "" if opening else self._build_deterministic_facts(user_text, blackboard)
         primary_image_url = media_snapshots[0]["data_url"] if media_snapshots else None
         active_task = "vision" if primary_image_url else "chat"
@@ -429,7 +440,7 @@ class FastBrain:
         def tools_for(endpoint):
             if primary_image_url:
                 return False
-            tuned = endpoint.is_local and endpoint.model == "qwen3.5:9b"
+            tuned = endpoint.is_local and endpoint.model in ("qwen3.5:9b", "qwen3.5:4b")
             rapport = memory_bundle.get("rapport")
             if tuned and rapport and rapport.known_name_question(user_text, getattr(blackboard, "trip_day", 0)):
                 return False
@@ -444,7 +455,7 @@ class FastBrain:
         )
 
         def _build_current_sys_prompt(rich_flag: bool = use_rich_cloud_ctx, endpoint=cloud_ep) -> str:
-            local_qwen = endpoint.is_local and endpoint.model == "qwen3.5:9b"
+            local_qwen = endpoint.is_local and endpoint.model in ("qwen3.5:9b", "qwen3.5:4b")
             cognitive_load = getattr(blackboard, "cognitive_load", "high")
             compact = bool(
                 local_qwen
@@ -478,6 +489,7 @@ class FastBrain:
                 assistant_self_ref=str(st.get("assistant_self_ref", assistant_self_ref)),
                 rich_context=rich_flag,
                 compact_chat=compact,
+                card_chat=bool(memory_bundle.get("rapport") and not opening),
                 flexible_dialogue=not local_qwen and cognitive_load == "low",
                 conversation_text="聊聊自己" if introduction else conversation_text,
                 trip_profile=profile,
@@ -492,8 +504,16 @@ class FastBrain:
                 prompt += (f"\n定位状态：{status}。只回答本轮问题，优先一句话说清，依据最新传感器和工具结果。"
                            "不能从规划路线、摄像头状态或旧对话推断当前道路。缺少地名就说明未知。")
             if not live and rapport and active_task == "chat" and not st.get("moss_mode", moss_mode) and blackboard is not None:
-                custom = st.get("male_buddy_mode", male_buddy_mode) or (st.get("trip_profile") or {}).get("custom_persona_prompt")
-                shared = companion_context(rapport, user_text, blackboard, st.get("personality", personality), custom)
+                custom = (st.get("trip_profile") or {}).get("custom_persona_prompt")
+                character = "buddy" if st.get("male_buddy_mode", male_buddy_mode) else st.get("personality", personality)
+                shared = companion_context(
+                    rapport, user_text, blackboard, character, custom,
+                    conversational=not opening and not det_facts and not tools_for(endpoint),
+                )
+                if (st.get("expression_style") and not custom and cognitive_load == "low" and not det_facts
+                        and not tools_for(endpoint) and voice_cue(user_text) != "倾听"
+                        and rapport.presence.current() != "care" and rapport.state["humor"] >= 0):
+                    shared += " 当前表情语气：" + st["expression_style"] + "。"
                 if shared:
                     shared = "\n" + shared
             if opening and not local_qwen:
@@ -510,7 +530,7 @@ class FastBrain:
             if prompt.startswith(QWEN_CHAT_STYLE):
                 heard = [str(m.get("content","")) for m in working_context if m.get("role")=="assistant"]
                 cue = voice_cue(user_text)
-                if cue in {"玩笑","倾听","喜悦"} and not driver_address and not st.get("driver_address") and not st.get("guide_snippets") and not (st.get("trip_profile") or {}).get("custom_persona_prompt") and assistant_self_ref=="auto" and st.get("assistant_self_ref","auto")=="auto":
+                if st.get("personality", personality) == "lively_cute" and cue in {"玩笑","倾听","喜悦"} and not driver_address and not st.get("driver_address") and not st.get("guide_snippets") and not (st.get("trip_profile") or {}).get("custom_persona_prompt") and assistant_self_ref=="auto" and st.get("assistant_self_ref","auto")=="auto":
                     prompt = (QWEN_CHAT_STYLE + "\n直接用我、你。不要报名字、加说话人前缀或复述对方的话。"
                               "没有看到过对方的动作，不扮演司机。"
                               + (("\n有关记忆："+memory_bundle["memory_prompt"]) if memory_bundle.get("memory_prompt") else ""))
@@ -557,7 +577,7 @@ class FastBrain:
             if answer:
                 yield answer
                 return
-            local_qwen = endpoint.is_local and endpoint.model == "qwen3.5:9b"
+            local_qwen = endpoint.is_local and endpoint.model in ("qwen3.5:9b", "qwen3.5:4b")
             kwargs = dict(
                 base_url=endpoint.base_url,
                 api_key=endpoint.api_key,
@@ -684,7 +704,7 @@ class FastBrain:
                 http_client=http_client,
             )
 
-            tuned_chat = (model == "qwen3.5:9b" and not enable_tools and not image_data_url
+            tuned_chat = (model in ("qwen3.5:9b", "qwen3.5:4b") and not enable_tools and not image_data_url
                           and (sys_prompt.startswith(QWEN_CHAT_STYLE) or user_text.startswith(OPENING)))
             if not tuned_chat:
                 sys_prompt += "\n不要复述历史里的打断标记。"
@@ -947,6 +967,10 @@ class FastBrain:
         jokes = memory_bundle.get("inside_jokes") or []
         joke_tail = f"咱们的{jokes[0]['content'][:22]}今天状态依旧拉满！" if jokes else ""
 
+        if (not moss_mode and not media_snapshots and not det_facts and blackboard.cognitive_load == "low"
+                and voice_cue(user_text) == "倾听" and not should_mount_cockpit_tools(user_text)
+                and not re.search("危险|安全|紧急|救|疲劳|犯困|刹车|开车|想死|自杀|自残|伤害|不想活", user_text)):
+            return "care", ["嗯，我在听。"]
         if blackboard.gps_source == "waiting":
             return "calm", ["正在等待真实定位，暂时无法确认当前位置。"]
         if blackboard.off_route or blackboard.gps_unavailable:

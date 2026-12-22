@@ -26,6 +26,7 @@ const {
   autoMossHazard,
   mossTakeoverActive,
   companionIdentity,
+  expressionPicker,
   pendingGesture,
   toolActionBadge,
   subtitle,
@@ -79,6 +80,9 @@ const portraitTabs = [
   { id: 'trip', label: '行程', icon: 'compass' },
 ] as const
 const portraitTab = ref<(typeof portraitTabs)[number]['id']>('companion')
+watch(expressionPicker, request => {
+  if (request && portraitTab.value === 'trip' && blackboard.cognitive_load !== 'high') portraitTab.value = 'companion'
+})
 
 watch(
   () => [tripProfile.trip_title, companionIdentity.assistant_name] as const,
@@ -117,8 +121,8 @@ const gpsReading = computed(() => {
   if (!connected.value) return null
   const { gps_source, gps_snr_db: snr, gps_accuracy_m: accuracy } = telemetry
   if (gps_source === 'phone_push' && accuracy && telemetry.gps_fix_fresh) {
-    const label = `±${Math.ceil(accuracy)}m`
-    return { label, detail: `水平定位精度 ${label}`, level: 0 }
+    // 水平定位精度只保留在悬停提示里，状态栏不再常驻显示 ± 误差。
+    return { detail: `水平定位精度 ±${Math.ceil(accuracy)}m`, level: 0 }
   }
   if (gps_source === 'usb_serial' && !tabletGpsActive.value && snr != null) {
     // 仅用于 HUD 的相对强弱分档，独立于网络和定位有效性。
@@ -226,12 +230,16 @@ async function toggleQuiet() {
       :available-slots="blackboard.available_cameras"
       :parking-pose="parking.pose"
       :avatar-model-id="avatarModelId"
+      :allow-attention="blackboard.cognitive_load === 'low' && quietRemainingMin <= 0 && !showFullDashboard && !showPreflightDrawer"
+      :cruising="connected && telemetry.speed_kmh >= 15 && telemetry.speed_kmh < 95"
       :high-cognitive-load="blackboard.cognitive_load === 'high'"
       :personality-preset="personalityPreset"
+      :mao-expression="companionIdentity.mao_expression"
+      :expression-picker="expressionPicker"
       :expression-id="companionIdentity.expression"
       :expression-label="companionIdentity.expression_label"
       :expression-active="avatarEmotion !== 'warn' && blackboard.cognitive_load !== 'high' && !mossTakeoverActive"
-      :emotion="avatarEmotion === 'warn' || blackboard.cognitive_load === 'high' || mossTakeoverActive
+      :emotion="avatarEmotion === 'warn' || avatarEmotion === 'care' || blackboard.cognitive_load === 'high' || mossTakeoverActive
         ? avatarEmotion : companionIdentity.expression_emotion || avatarEmotion"
       :status="trailMateStatus"
       :ai-speaking-or-tail="aiSpeakingOrTail"
@@ -299,11 +307,10 @@ async function toggleQuiet() {
               <path d="M6 5q5 5 0 10" :opacity="gpsReading.level >= 2 ? 1 : 0.25" />
               <path d="M10 3q7 7 0 14" :opacity="gpsReading.level >= 3 ? 1 : 0.25" />
             </svg>
-            <span v-else-if="gpsReading?.label" class="tabular-nums">{{ gpsReading.label }}</span>
             <span v-if="!connected">重连中</span>
             <span v-else-if="telemetry.simulated">仿真</span>
             <span v-else-if="!telemetry.gps_fix_fresh">等待定位</span>
-            <span v-else>{{ telemetry.gps_mode === 'auto' ? '自动' : '真实' }}</span>
+            <span v-else-if="telemetry.gps_mode === 'auto'">自动</span>
           </button>
         </div>
 

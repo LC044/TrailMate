@@ -65,7 +65,7 @@ def topic_plan(history, day, preference, unanswered, jokes):
 
 
 # Match a specific conversational need rather than labeling the driver's mood.
-LISTEN = re.compile(r"别劝|别.*讲道理|别.*上课|别分析|别替|不想听|不想聊|听我说|吐个槽|陪我待|不需要建议|别给.*方案")
+LISTEN = re.compile(r"还没缓过来|让我缓缓|别劝|别.*讲道理|别.*上课|别分析|别替|不想听|不想聊|听我说|吐个槽|陪我待|不需要建议|别给.*方案")
 HURT = re.compile(
     r"白跑|全糊了|泡汤了|停航了|全说下次|别替.*分析|陪我待|没人想起|没人记得|被忘|拒信|临时加班|没有人记得|没人回|没赶上|落空|泡汤|被放鸽子|没等来|忘了.*我|不重要|算了吧|白忙|没通过|没等到|没来|还真以为|被撤|推翻|没算|没有我|没拆|取消|不理我|被拒|好消息.*群|挺好的[。！]?$|又落选|好失望|难过|空落落"
 )
@@ -189,6 +189,12 @@ def check_short_reply(text, reply, previous):
     line = re.sub(r"^(?:哈哈[，,！! ]*|看来[，, ]*)", "", reply).strip() or reply
     # Mixed feelings: don't let an achievement obscure grief or a lost opportunity.
     if mode == "倾听":
+        if re.search("还没缓过来|让我缓缓", text) and not re.search("怎么|为什么|咋办", text):
+            return "嗯，慢慢来。" if "嗯，慢慢来。" not in previous else "好，我在。"
+        if re.sub(r"[^一-鿿a-zA-Z0-9]", "", reply) == re.sub(r"[^一-鿿a-zA-Z0-9]", "", text) and not LOSS.search(text):
+            if re.search("白跑|全糊了|没等到|泡汤|落空", text):
+                return "花了那么多心思，真替你可惜。"
+            return "嗯，我听着。"
         spent = re.search(r"(?:花了|折腾了|忙了|耗了|拍了|等了)([一二两三四五六七八九十半\d]+个?(?:小时|钟头|分钟|天|周|月))", text)
         if spent and not LOSS.search(text) and re.search("白忙|泡汤|糊了|白跑|推翻|作废|丢了", text):
             if len(reply) < 8 or re.search("没白|至少|搞笑|笑死|哈哈", reply):

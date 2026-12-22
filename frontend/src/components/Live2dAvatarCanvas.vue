@@ -182,6 +182,8 @@ export const AVATAR_PRESETS: AvatarPreset[] = [
     kind: 'live2d',
     url: '/models/live2d/mao_pro/mao_pro.model3.json',
     portraitRatio: 0.56,
+    maxWidthFactor: 1.72,
+    forcePortraitZoom: true,
     topOffsetRatio: 0.03,
     recommendedVoice: 'xiaoyi',
   },
@@ -644,6 +646,7 @@ export const AVATAR_PRESETS: AvatarPreset[] = [
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import * as PIXI from 'pixi.js'
 import { Live2DModel } from 'pixi-live2d-display-lipsyncpatch/cubism4'
+import { MaoAttention, MaoMotion, maoStates, type MaoAction } from './maoMotion'
 import type { MouthVowels } from '../composables/useTrailMateWs'
 
 ;(window as any).PIXI = PIXI
@@ -658,11 +661,14 @@ const props = defineProps<{
   mouthVowels: MouthVowels
   micVolume?: number
   nod?: boolean
+  quietMotion?: boolean
+  allowAttention?: boolean
+  cruising?: boolean
   expressionId?: string
 }>()
 
 const emit = defineEmits<{
-  (e: 'stageTap'): void
+  (e: 'stageTap', position: number): void
 }>()
 
 const hostRef = ref<HTMLDivElement | null>(null)
@@ -804,6 +810,8 @@ async function playGesture(kind: GestureName) {
   try {
     switch (props.avatarId) {
       case 'mao_pro': {
+        if (props.quietMotion) return
+        mao.play()
         if (kind === 'special') {
           currentModel.expression('exp_04')
           await currentModel.motion('', 3 + Math.floor(Math.random() * 3))
@@ -931,7 +939,7 @@ function bindLive2dRealtimeHooks(model: any) {
   internal.on('beforeModelUpdate', () => {
     const speaking = props.status === 'speaking' || props.mouthOpen > 0.03
     const openVal = Math.min(1, props.mouthOpen * 1.32)
-    const mood = props.expressionId
+    const mood = props.quietMotion ? undefined : props.expressionId
     const smile = mood === 'sad' ? -0.45 : mood === 'serious' || mood === 'cool' ? 0 :
       mood === 'shy' ? 0.32 : mood === 'joy' || mood === 'playful' ? 0.95 : 0.72
 
@@ -985,8 +993,9 @@ function bindLive2dRealtimeHooks(model: any) {
       targetY = 6
     } else if (speaking) {
       const t = performance.now() * 0.008
-      targetY = Math.sin(t * 1.2) * openVal * 7
-      targetZ = Math.cos(t * 0.75) * openVal * 5
+      const energy = props.emotion === 'care' ? 0.45 : props.emotion === 'excited' ? 1.2 : 1
+      targetY = Math.sin(t * 1.2) * openVal * 7 * energy
+      targetZ = Math.cos(t * 0.75) * openVal * 5 * energy + (props.emotion === 'care' ? 3 : 0)
     }
 
     if (props.status === 'idle' || speaking) {
@@ -1025,11 +1034,45 @@ function bindLive2dRealtimeHooks(model: any) {
       const curY = core.getParameterValueById(angleYParam) || 0
       core.setParameterValueById(angleYParam, Math.max(-30, Math.min(30, curY + smoothNodY)))
     }
+    if (model === currentModel && props.avatarId === 'mao_pro') {
+      const now = performance.now()
+      const blocked = !props.allowAttention || props.quietMotion || props.emotion === 'warn' ||
+        props.parkingPose || document.hidden || speaking || mao.active ||
+        internal.motionManager.state.currentGroup === '' || now < pointerUntil
+      attention.update(core, now, blocked || props.status === 'speaking' ? undefined : props.status, !!props.cruising)
+      mao.update(core, now)
+    }
   })
+}
+
+const mao = new MaoMotion()
+const attention = new MaoAttention()
+function playMao(action?: MaoAction) {
+  attention.reset()
+  if (!action || props.quietMotion || props.emotion === 'warn' || props.parkingPose === 'rest') {
+    mao.play()
+    return
+  }
+  if (props.avatarId !== 'mao_pro' || !currentModel || isLoading.value) return
+  currentModel.internalModel.motionManager.stopAllMotions()
+  applyEmotionExpression(props.emotion)
+  mao.play(action)
+}
+watch(() => props.expressionId, id => playMao(maoStates[id || '']))
+watch(() => props.quietMotion || props.emotion === 'warn' || props.parkingPose === 'rest', blocked => {
+  if (blocked) mao.play()
+})
+
+function disposeLive2d(model: any) {
+  // The bundled Cubism renderer releases a clipping manager even for maskless models.
+  const renderer = model.internalModel?.renderer
+  if (renderer && !renderer._clippingManager) renderer._clippingManager = { release() {} }
+  model.destroy()
 }
 
 async function loadLive2dPreset(presetId: Exclude<AvatarModelId, 'moss_core'>) {
   if (!app) return
+  mao.play()
   const token = ++loadToken
   const preset = AVATAR_PRESETS.find((p) => p.id === presetId) || AVATAR_PRESETS[0]
 
@@ -1043,13 +1086,13 @@ async function loadLive2dPreset(presetId: Exclude<AvatarModelId, 'moss_core'>) {
     })
 
     if (token !== loadToken || !app) {
-      model.destroy()
+      disposeLive2d(model)
       return
     }
 
     if (currentModel) {
       app.stage.removeChild(currentModel)
-      currentModel.destroy()
+      disposeLive2d(currentModel)
       currentModel = null
     }
 
@@ -1061,8 +1104,10 @@ async function loadLive2dPreset(presetId: Exclude<AvatarModelId, 'moss_core'>) {
     applyEmotionExpression(props.emotion)
 
     isLoading.value = false
-    playGesture('greeting')
-  } catch {
+    if (presetId === 'mao_pro') playMao(maoStates[props.expressionId || ''])
+    else if (!props.quietMotion) playGesture('greeting')
+  } catch (error) {
+    if (import.meta.env.DEV) console.warn('Live2D preset', presetId, error)
     if (token === loadToken) {
       isLoading.value = false
       renderError.value = true
@@ -1070,7 +1115,14 @@ async function loadLive2dPreset(presetId: Exclude<AvatarModelId, 'moss_core'>) {
   }
 }
 
+function handleTap(ev: MouseEvent) {
+  const rect = hostRef.value?.getBoundingClientRect()
+  emit('stageTap', rect?.width ? (ev.clientX - rect.left) / rect.width : .5)
+}
+
+let pointerUntil = 0
 function handlePointerMove(ev: PointerEvent) {
+  pointerUntil = performance.now() + 1800
   if (!currentModel || !hostRef.value) return
   const rect = hostRef.value.getBoundingClientRect()
   const x = ev.clientX - rect.left
@@ -1131,6 +1183,7 @@ watch(
 )
 
 defineExpose({
+  playMao,
   playGesture,
 })
 
@@ -1154,7 +1207,7 @@ onUnmounted(() => {
     } catch {}
     try {
       if (app) app.stage.removeChild(currentModel)
-      currentModel.destroy()
+      disposeLive2d(currentModel)
     } catch {}
     currentModel = null
   }
@@ -1172,7 +1225,7 @@ onUnmounted(() => {
     ref="hostRef"
     class="live2d-canvas-host"
     @pointermove="handlePointerMove"
-    @click="emit('stageTap')"
+    @click="handleTap"
   >
     <div v-if="isLoading" class="loading-pill">
       <span class="spinner-dot"></span>

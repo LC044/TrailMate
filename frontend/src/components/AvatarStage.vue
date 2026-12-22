@@ -11,7 +11,8 @@ import Live2dAvatarCanvas, {
 } from './Live2dAvatarCanvas.vue'
 import MossCoreStage from './MossCoreStage.vue'
 import ThreeAvatarCanvas from './ThreeAvatarCanvas.vue'
-import type { GestureEvent } from '../composables/dialogueGestures'
+import { maoStates, maoLabels, type MaoAction } from './maoMotion'
+import { isMaoRequest, type GestureEvent } from '../composables/dialogueGestures'
 import type { CameraStatus, MouthVowels, PersonalityId, RecallBadgeItem } from '../composables/useTrailMateWs'
 import { voiceTiming } from '../composables/voiceTiming'
 import { useHandsFreeVad, type VoiceprintInfo, type WakewordInfo } from '../composables/useHandsFreeVad'
@@ -22,9 +23,13 @@ const props = defineProps<{
   cameraStatus: CameraStatus | null
   availableSlots: string[]
   parkingPose?: string
+  maoExpression: boolean
+  expressionPicker: number
   expressionId: string
   expressionLabel: string
   expressionActive: boolean
+  allowAttention?: boolean
+  cruising?: boolean
   highCognitiveLoad?: boolean
   avatarModelId: string
   personalityPreset: PersonalityId
@@ -121,6 +126,7 @@ const PERSONALITY_ORDER: Array<{ id: PersonalityId; short: string }> = [
   { id: 'gentle_healing', short: '温柔治愈' },
   { id: 'witty_roast', short: '搞笑损友' },
   { id: 'calm_veteran', short: '沉稳博学' },
+  { id: 'buddy', short: '直爽搭档' },
   { id: 'moss_scifi', short: 'MOSS 科幻' },
 ]
 
@@ -169,6 +175,11 @@ watch([() => props.pendingGesture?.seq, quietMotion], ([seq, quiet], [previous])
   const stage = avatarStageRef.value
   const kind = props.pendingGesture?.kind
   if (!stage) return
+  if ('playMao' in stage && (quiet || kind === 'cancel' || isMaoRequest(kind))) {
+    if (quiet || kind === 'cancel') stage.playMao()
+    else if (seq !== previous && isMaoRequest(kind)) stage.playMao(kind)
+    return
+  }
   if ('respond' in stage) {
     if (quiet) stage.respond('cancel')
     else if (seq !== previous && kind) stage.respond(kind)
@@ -583,10 +594,54 @@ interface ExpressionChoice {
   avatar: string
   voice: string
   personality: string
+  style: string
 }
 const expressions = ref<ExpressionChoice[]>([])
 const expressionNote = ref('')
 const changingExpression = ref(false)
+const pinMao = ref(false)
+const silentMoves = ref(true)
+try { silentMoves.value = localStorage.getItem('trailmate_mao_silent') !== 'off' } catch {}
+watch(silentMoves, enabled => {
+  try { localStorage.setItem('trailmate_mao_silent', enabled ? 'on' : 'off') } catch {}
+})
+const starActions: MaoAction[] = ['cover', 'look_left', 'look_right']
+function previewMao(action: MaoAction) {
+  const stage = avatarStageRef.value
+  if (!stage || !('playMao' in stage) || quietMotion.value) return
+  closeExpressions()
+  stage.playMao(action)
+}
+const currentExpression = computed(() => expressions.value.find(item => item.id === props.expressionId))
+const faces: Record<string, string> = {
+  joy: 'M6 10q2-4 4 0m4 0q2-4 4 0M7 13q5 10 10 0Z',
+  gentle: 'M6 9q2 3 4 0m4 0q2 3 4 0M9 15q3 2 6 0',
+  playful: 'M6 8l4 2-4 1m10-3v3M8 14q5 5 9-1m-5 3q4 6 5-2',
+  serious: 'M6 8l4 1m4 0 4-1M8 11v1m8-1v1M9 16h6',
+  sweet: 'M7 9v2m10-2v2M8 14q2 4 4 1 2 3 4-1',
+  cool: 'M4 9h16M5 9l1 4h4l1-4m2 0 1 4h4l1-4M10 17l4-1',
+  shy: 'M6 10l3 1m6 0 3-1M6 14l1-1m1 1 1-1m6 1 1-1m1 1 1-1M11 16h2',
+  buddy: 'M6 8h3m6 0h3M8 10v1m8-1v1M6 14h12q-6 9-12 0Z',
+  sad: 'M6 10l3-2m6 0 3 2M8 12v1m8-1v1M9 17q3-3 6 0',
+}
+let pickerTimer: ReturnType<typeof setTimeout> | undefined
+function openExpressions(voice = false) {
+  clearTimeout(pickerTimer)
+  studioTab.value = 'expression'
+  activePopover.value = 'studio'
+  if (voice) pickerTimer = setTimeout(closeExpressions, 20000)
+}
+function closeExpressions() {
+  clearTimeout(pickerTimer)
+  if (studioTab.value === 'expression') activePopover.value = 'none'
+}
+watch(() => props.expressionPicker, request => {
+  if (!request) closeExpressions()
+  else if (!props.highCognitiveLoad) openExpressions(true)
+})
+watch(() => props.expressionId, closeExpressions)
+watch(() => props.highCognitiveLoad, high => { if (high) closeExpressions() })
+onBeforeUnmount(() => clearTimeout(pickerTimer))
 
 async function loadExpressions() {
   expressionNote.value = ''
@@ -601,7 +656,11 @@ async function loadExpressions() {
 }
 
 watch([activePopover, studioTab], ([pop, tab]) => {
-  if (pop === 'studio' && tab === 'expression' && !expressions.value.length) void loadExpressions()
+  if (pop !== 'studio' || tab !== 'expression') clearTimeout(pickerTimer)
+  else {
+    pinMao.value = !showThree.value && (props.maoExpression || (props.expressionId === 'auto' && activeAvatarId.value === 'mao_pro'))
+    if (!expressions.value.length) void loadExpressions()
+  }
 })
 
 async function selectExpression(id: string) {
@@ -609,8 +668,12 @@ async function selectExpression(id: string) {
   changingExpression.value = true
   expressionNote.value = ''
   try {
-    const res = await fetch('/api/tts/expressions/' + id, { method: 'POST', signal: AbortSignal.timeout(6000) })
+    const pinned = pinMao.value && id !== 'auto'
+    const replay = pinned && props.expressionId === id && activeAvatarId.value === 'mao_pro'
+    const res = await fetch('/api/tts/expressions/' + id + '?mao=' + pinned, { method: 'POST', signal: AbortSignal.timeout(6000) })
     if (!res.ok || !(await res.json()).ok) throw Error()
+    if (pinned && showThree.value) selectMode('2d')
+    if (replay) previewMao(maoStates[id])
     activePopover.value = 'none'
   } catch {
     expressionNote.value = '暂未确认切换，请重试'
@@ -642,8 +705,12 @@ async function selectAvatarModel(preset: AvatarPreset) {
 
 async function selectPersonality(pid: PersonalityId) {
   localPersonalityId.value = pid
-  const nextVoice = pid === 'moss_scifi' ? 'moss' : localVoiceId.value
-  await setBackendVoice(nextVoice, false, { personality: pid })
+  const exitMoss = pid !== 'moss_scifi' && activeAvatarId.value === 'moss_core'
+  const nextVoice = pid === 'moss_scifi' ? 'moss' : pid === 'buddy' ? 'yunxi'
+    : localVoiceId.value === 'moss' ? 'xiaoyi' : localVoiceId.value
+  const avatar_id = exitMoss ? (pid === 'buddy' ? 'mark' : 'hiyori') : undefined
+  if (avatar_id) activeAvatarId.value = avatar_id
+  await setBackendVoice(nextVoice, false, { personality: pid, avatar_id })
 }
 
 async function toggleAutoMossHazard() {
@@ -658,13 +725,19 @@ async function toggleAutoMossHazard() {
   } catch {}
 }
 
-function handleStageTap() {
+function handleStageTap(position = .5) {
   if (activePopover.value !== 'none') {
     activePopover.value = 'none'
     return
   }
   if (props.status === 'speaking') {
     emit('interrupt')
+  } else if (quietMotion.value || props.parkingPose === 'rest') {
+    return
+  } else if (!showThree.value && activeAvatarId.value === 'mao_pro') {
+    if (position < .22 || position > .78) previewMao(position < .22 ? 'look_left' : 'look_right')
+    else if (maoStates[props.expressionId]) previewMao(maoStates[props.expressionId])
+    else avatarStageRef.value?.playGesture(Math.random() < .5 ? 'greeting' : 'special')
   } else {
     avatarStageRef.value?.playGesture(Math.random() < 0.5 ? 'greeting' : 'special')
   }
@@ -689,7 +762,10 @@ function runQuickPrompt(text: string, withPhoto = false, slots?: string[]) {
 
 <template>
   <section class="avatar-pane" :class="{ 'moss-theme': isMossVisualOrVoice, 'drawer-open': activePopover === 'studio' }">
-    <!-- 极简一行顶栏：左侧角色名与短状态胶囊，右侧唯一『角色·声音』入口 -->
+    <button class="portrait-expression" v-if="!highCognitiveLoad && activePopover === 'none'"
+      aria-label="表情状态选择" @click.stop="openExpressions()">
+      {{ expressionLabel || '表情' }} ﹀
+    </button>
     <header class="avatar-header">
       <div class="persona-info">
         <span
@@ -697,7 +773,12 @@ function runQuickPrompt(text: string, withPhoto = false, slots?: string[]) {
           :class="{ live: handsFreeActive || effectiveStatus === 'speaking' }"
           :style="{ background: auraColor, boxShadow: `0 0 10px ${auraColor}` }"
         ></span>
-        <span class="persona-name">{{ showThree ? (assistantName || '小豆') + ' · 3D' : currentPreset.name.split(' ')[0] }}{{ expressionLabel ? ' · ' + expressionLabel : '' }}</span>
+        <button class="persona-name" aria-label="表情状态选择" title="表情状态选择"
+          :aria-expanded="activePopover === 'studio' && studioTab === 'expression'"
+          @click.stop="activePopover === 'studio' && studioTab === 'expression' ? closeExpressions() : openExpressions()">
+          {{ showThree ? (assistantName || '小豆') + ' · 3D' : currentPreset.name.split(' ')[0] }}
+          <b>{{ expressionLabel || '表情' }} ﹀</b>
+        </button>
         <span class="status-pill">{{ stripEmoji(statusLabel) }}</span>
       </div>
 
@@ -833,23 +914,45 @@ function runQuickPrompt(text: string, withPhoto = false, slots?: string[]) {
         <div v-else-if="studioTab === 'expression'" class="studio-body">
           <div class="vp-box">
             <div class="sec-head">
-              <span class="sec-label">{{ expressionLabel || '自动表情' }}</span>
+              <span class="sec-label">表情状态选择</span>
               <button class="opt-pill" :disabled="changingExpression || expressionId === 'auto'"
                 @click="selectExpression('auto')">恢复自动表情</button>
             </div>
-            <span class="vp-desc">试说“表情状态，调皮”或“切换到温柔模式”。形象、声线和性格会一起切换。</span>
-            <div class="two-col-pills">
-              <button v-for="item in expressions" :key="item.id" class="opt-pill expression-choice"
+            <div class="expression-summary" role="status">
+              <strong>{{ expressionLabel || '自动' }} · {{ currentPersonalityMeta.short }}</strong>
+              <span>{{ currentExpression?.style || '随对话自然变化' }}</span>
+            </div>
+            <div class="star-controls">
+              <button class="opt-pill" :class="{active:pinMao}" :aria-pressed="pinMao"
+                :disabled="changingExpression" @click="pinMao = !pinMao">固定星瞳 {{ pinMao ? '✓' : '' }}</button>
+              <button v-if="pinMao || (!showThree && activeAvatarId === 'mao_pro')" class="opt-pill"
+                :class="{ active: silentMoves }" :aria-pressed="silentMoves" @click="silentMoves = !silentMoves">
+                自主小动作 {{ silentMoves ? '开' : '关' }}
+              </button>
+              <template v-if="!showThree && activeAvatarId === 'mao_pro'">
+                <button v-for="action in starActions" :key="action" class="opt-pill" :disabled="quietMotion"
+                  @click="previewMao(action)">{{ maoLabels[action] }}</button>
+              </template>
+            </div>
+            <div class="expression-grid">
+              <button v-for="item in expressions" :key="item.id" class="expression-choice"
+                :title="item.style"
                 :class="{ active: expressionId === item.id }" :aria-pressed="expressionId === item.id"
                 :disabled="changingExpression" @click="selectExpression(item.id)">
-                <strong>{{ item.label }} · {{ item.avatar }}</strong>
-                <small>{{ VOICE_ORDER.find(v => v.id === item.voice)?.short }} · {{ item.personality }}</small>
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <circle cx="12" cy="12" r="10.5" /><path :d="faces[item.id]" />
+                </svg>
+                <strong>{{ item.label }}</strong>
+                <span>{{ item.personality }}</span>
+                <small v-if="pinMao">{{ maoLabels[maoStates[item.id]] }}</small>
+                <small v-else>{{ item.avatar }} · {{ VOICE_ORDER.find(v => v.id === item.voice)?.short.slice(2,4) }}</small>
               </button>
             </div>
             <span v-if="expressionNote" class="vp-desc" role="status">{{ expressionNote }}
               <button v-if="!expressions.length" class="ftab" @click="loadExpressions">重试</button>
             </span>
-            <span class="vp-desc">恢复自动会还原之前的搭配。单独更换形象、声音或性格会退出联动。</span>
+            <span v-if="pinMao" class="vp-desc">选好表情，轻点星瞳重播动作，点舞台两侧看窗外。也可以说“星瞳，捂脸”。</span>
+            <span v-else class="vp-desc">说“表情状态，豪爽”即可联动形象、声线与性格。恢复自动可还原原来的搭配。</span>
           </div>
         </div>
 
@@ -871,7 +974,8 @@ function runQuickPrompt(text: string, withPhoto = false, slots?: string[]) {
           </div>
 
           <div class="vp-box">
-            <div class="sec-label">对话性格风格</div>
+            <div class="sec-label">对话性格</div>
+            <span class="vp-desc">单独选性格会退出表情联动。想一起换形象和声线，请选「表情状态」。</span>
             <div class="two-col-pills">
               <button
                 v-for="p in PERSONALITY_ORDER"
@@ -1263,12 +1367,16 @@ function runQuickPrompt(text: string, withPhoto = false, slots?: string[]) {
         v-else
         :is="showThree ? ThreeAvatarCanvas : Live2dAvatarCanvas"
         :key="showThree ? selectedThree.id : 'live2d'"
-        v-bind="showThree ? { modelId: selectedThree.id, modelName: selectedThree.name, quietMotion } : {}"
+        v-bind="showThree ? { modelId: selectedThree.id, modelName: selectedThree.name } : {
+          allowAttention: silentMoves && allowAttention && activePopover === 'none' && !aiSpeakingOrTail,
+          cruising,
+        }"
+        :quiet-motion="quietMotion"
         ref="avatarStageRef"
         @unavailable="fallbackTo2d"
         :nod="nod && personaStance !== 'focused_buddy'"
         :avatar-id="activeAvatarId"
-        :expression-id="expressionActive ? expressionId : undefined"
+        :expression-id="expressionActive || !showThree ? expressionId : undefined"
         :parking-pose="parkingPose"
         :emotion="emotion"
         :status="effectiveStatus"
@@ -1528,7 +1636,14 @@ function runQuickPrompt(text: string, withPhoto = false, slots?: string[]) {
   }
 }
 
+.portrait-expression { display: none; }
+.persona-name b { color: #78e8d3; font-size: 13px; }
 .persona-name {
+  background: transparent;
+  padding: 0;
+  border: 0;
+  min-height: 38px;
+  cursor: pointer;
   flex-shrink: 0;
   max-width: calc(100% - 19px);
   overflow: hidden;
@@ -1587,16 +1702,36 @@ function runQuickPrompt(text: string, withPhoto = false, slots?: string[]) {
   overflow: hidden;
 }
 
-.expression-choice.opt-pill {
+.star-controls { display: flex; gap: 6px; flex-wrap: wrap; }
+.star-controls .opt-pill { min-height: 36px; flex: 1 0 auto; padding: 0 8px; }
+.expression-summary { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; font-size: 13px; color: #b0bbcf; }
+.expression-summary strong { color: #72e8d3; font-size: 15px; }
+.expression-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; container-type: inline-size; }
+.expression-choice {
+  color: #dce6f6;
+  background: #111927;
+  border: 1px solid #2a374b;
+  border-radius: 14px;
   display: grid;
-  height: auto;
-  gap: 5px;
-  padding: 12px 8px;
-  white-space: normal;
-  text-align: left;
+  justify-items: center;
+  align-content: center;
+  gap: 3px;
+  padding: 10px 2px;
+  cursor: pointer;
+  position: relative;
 }
-.expression-choice strong { font-size: 15px; }
-.expression-choice small { font-size: 12px; opacity: .86; }
+.expression-choice svg { width: 32px; height: 32px; stroke: #9ab9ea; fill: none; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.expression-choice strong { font-size: 18px; }
+.expression-choice span { font-size: 13px; }
+.expression-choice small { font-size: 11px; color: #aabbd0; }
+.expression-choice:hover, .expression-choice:focus-visible { border-color: #7ac7cb; }
+.expression-choice.active { background: #0b302e; color: #9dffec; border-color: #50dfc5; }
+.expression-choice.active svg { stroke: currentColor; }
+.expression-choice.active::after { content: '✓'; position: absolute; top: 5px; right: 8px; font-weight: bold; }
+@container (max-width: 320px) {
+  .expression-choice small { display: none; }
+  .expression-choice svg { width: 26px; height: 26px; }
+}
 .studio-tabs {
   container-type: inline-size;
   display: grid;
@@ -2391,13 +2526,28 @@ function runQuickPrompt(text: string, withPhoto = false, slots?: string[]) {
     padding: 0;
     overflow: hidden;
   }
-  .immersive .avatar-header,
-  .immersive .studio-drawer,
+  .immersive:not(.drawer-open) .avatar-header,
   .immersive .subtitle-box,
   .immersive .subtitle-restore-chip,
   .immersive .prompts-popover,
   .immersive .keyboard-bar,
   .immersive .dock-bar { display: none; }
   .immersive .character-stage { min-height: 0; }
+  .immersive .portrait-expression {
+    display: block;
+    position: absolute;
+    z-index: 5;
+    top: 12px;
+    right: 14px;
+    min-height: 44px;
+    padding: 0 14px;
+    border-radius: 22px;
+    border: 1px solid #2d514e;
+    background: #090e17dc;
+    color: #96f0dc;
+    font-size: 15px;
+    font-weight: 700;
+  }
+  .immersive.drawer-open .avatar-header { padding: 6px 12px 0; }
 }
 </style>

@@ -74,6 +74,7 @@ class SlowBrain:
         self._resolve_local_model = resolve_local_model
         self.llm_router = llm_router or LLMRouterManager(cfg)
 
+        self.companion = None
         self._running = False
         self._task: asyncio.Task[None] | None = None
         self._last_prefetch_mono: float = 0.0
@@ -97,6 +98,8 @@ class SlowBrain:
             try:
                 # 仅在对话空闲 (>= 25 秒无新发言) 时后台静默整理，绝不与快脑抢占本地 GPU/CPU
                 if self.blackboard.silence_min >= 0.4:
+                    if self.companion:
+                        await asyncio.to_thread(self.companion.reflect, self.blackboard.trip_day)
                     await self.consolidate_recent_dialogue()
                 await self.prefetch_ahead_intel(force=False)
             except Exception:

@@ -22,7 +22,21 @@ STATES = {
     "sweet": Expression("乖巧", "senko", "xiaoxiao", "gentle_healing", "happy", "好，我乖乖听你说。", ("乖", "乖乖", "可爱")),
     "cool": Expression("冷酷", "mark", "yunxi", "calm_veteran", "calm", "收到。冷酷模式，直说重点。", ("酷", "酷酷", "高冷", "冷静")),
     "shy": Expression("害羞", "hiyori", "xiaoxiao", "gentle_healing", "care", "嗯，突然有点不好意思了。", ("羞", "羞涩", "腼腆")),
+    "buddy": Expression("豪爽", "mark", "yunxi", "buddy", "happy", "成，咱们敞开聊。", ("直爽", "搭档", "直爽搭档", "男性搭档", "兄弟")),
     "sad": Expression("忧伤", "haru", "xiaoyi", "gentle_healing", "care", "我在，想说什么都可以。", ("哀", "悲伤", "伤心", "难过")),
+}
+
+# Shared by the selector and the conversational prompt. Safety and direct user requests win.
+STYLES = {
+    "joy": "轻快接话，分享一点欢喜",
+    "gentle": "语气温和，先听再回应",
+    "playful": "顺着笑点接梗，不拿人打趣",
+    "serious": "先说结论，再说依据",
+    "sweet": "用简短亲切的话回应",
+    "cool": "惜字如金，少用感叹词",
+    "shy": "含蓄一点，不写动作旁白",
+    "buddy": "像老朋友一样直说想法",
+    "sad": "低声陪伴，给对方留白",
 }
 
 _LABELS = {word: key for key, state in STATES.items() for word in (state.label, *state.aliases)}
@@ -66,9 +80,9 @@ def custom_command(text: str, name: str, avatars: dict, personalities: dict) -> 
         "avatar": ("形象|角色", {meta["name"].split("(")[0]: key for key, meta in avatars.items()}),
         "voice": ("声音|声线|音色", {"晓伊": "xiaoyi", "晓晓": "xiaoxiao", "晓妮": "xiaoni",
                                   "云希": "yunxi", "云健": "yunjian", "男声": "yunxi", "女声": "xiaoyi"}),
-        "personality": ("性格|风格", {**{meta["label"]: key for key, meta in personalities.items()},
+        "personality": ("性格|人格|风格", {**{meta["label"]: key for key, meta in personalities.items()},
                                 "温柔": "gentle_healing", "活泼": "lively_cute",
-                                "搞笑": "witty_roast", "沉稳": "calm_veteran"}),
+                                "搞笑": "witty_roast", "沉稳": "calm_veteran", "男性搭档": "buddy", "直爽": "buddy"}),
     }
     action = r"(?:切换到|切换成|切换|换成|换为|改成|设置为|调成|换|用|选|为)"
     selected = {}

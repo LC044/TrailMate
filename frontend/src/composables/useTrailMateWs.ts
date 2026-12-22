@@ -182,6 +182,7 @@ export type PersonalityId =
   | 'gentle_healing'
   | 'witty_roast'
   | 'calm_veteran'
+  | 'buddy'
   | 'moss_scifi'
 
 export interface PreflightItem {
@@ -244,12 +245,14 @@ export function useTrailMateWs() {
   const avatarModelId = ref<string>(
     (typeof localStorage !== 'undefined' && (localStorage.getItem('trailmate_live2d') ?? localStorage.getItem('tibet_copilot_live2d'))) || 'mao_pro',
   )
+  const expressionPicker = ref(0)
   const personalityPreset = ref<PersonalityId>('lively_cute')
   const voicePreset = ref<'xiaoyi' | 'xiaoxiao' | 'xiaoni' | 'yunxi' | 'yunjian' | 'moss'>('xiaoyi')
   const autoMossHazard = ref(false)
   const mossTakeoverActive = ref(false)
   // 伴侣身份视图（后端 resolve_identity 统一下发，热更新）
   const companionIdentity = reactive({
+    mao_expression: false,
     expression: 'auto',
     expression_label: '',
     expression_emotion: '' as '' | 'excited' | 'happy' | 'care' | 'calm',
@@ -1457,6 +1460,12 @@ export function useTrailMateWs() {
         recallBadge.value = msg.badge || null
         break
       }
+      case 'expression_picker_close':
+        expressionPicker.value = 0
+        break
+      case 'expression_picker':
+        expressionPicker.value++
+        break
       case 'cockpit_control': {
         const notes: string[] = []
         if (msg.avatar_id) {
@@ -1711,6 +1720,7 @@ export function useTrailMateWs() {
     autoMossHazard,
     mossTakeoverActive,
     companionIdentity,
+    expressionPicker,
     pendingGesture,
     toolActionBadge,
     subtitle,
