@@ -13,12 +13,14 @@ import json
 import re
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import aclosing
 from typing import Any
 
 import httpx
 from openai import AsyncOpenAI
 
 from ..config import Settings
+from ..llm_usage import stream_chat
 from ..roadbook import RoadbookRepository
 
 EMOTION_TAG_RE = re.compile(r"^\s*\[(happy|excited|care|warn|thinking|calm)\]\s*", re.IGNORECASE)
@@ -368,57 +370,49 @@ class LLMRouter:
             if enable_tools and not image_data_url:
                 create_kwargs["tools"] = TOOLS_SCHEMA
 
-            stream = await asyncio.wait_for(client.chat.completions.create(**create_kwargs), timeout=timeout_sec)
+            stream = stream_chat(
+                client, create_kwargs, task="vision" if image_data_url else "chat",
+                route="offline" if provider_tag.startswith("local_ollama_") else ("local" if is_local else "cloud"),
+                base_url=base_url, timeout=timeout_sec, chunk_timeout=5.0,
+            )
 
             buf = ""
             emotion_dispatched = False
             tool_calls_acc: dict[int, dict[str, str]] = {}
 
-            it = stream.__aiter__()
-            first_chunk_checked = False
-            while True:
-                try:
-                    if not first_chunk_checked:
-                        chunk = await asyncio.wait_for(it.__anext__(), timeout=timeout_sec)
-                        first_chunk_checked = True
-                    else:
-                        chunk = await asyncio.wait_for(it.__anext__(), timeout=5.0)
-                except StopAsyncIteration:
-                    break
+            async with aclosing(stream):
+                async for chunk in stream:
+                    delta = chunk.choices[0].delta
 
-                if not chunk.choices:
-                    continue
-                delta = chunk.choices[0].delta
+                    # 收集 Function Calling
+                    if getattr(delta, "tool_calls", None):
+                        for tc in delta.tool_calls:
+                            entry = tool_calls_acc.setdefault(tc.index, {"name": "", "args": ""})
+                            if tc.function and tc.function.name:
+                                entry["name"] += tc.function.name
+                            if tc.function and tc.function.arguments:
+                                entry["args"] += tc.function.arguments
+                        continue
 
-                # 收集 Function Calling
-                if getattr(delta, "tool_calls", None):
-                    for tc in delta.tool_calls:
-                        entry = tool_calls_acc.setdefault(tc.index, {"name": "", "args": ""})
-                        if tc.function and tc.function.name:
-                            entry["name"] += tc.function.name
-                        if tc.function and tc.function.arguments:
-                            entry["args"] += tc.function.arguments
-                    continue
+                    token = delta.content or ""
+                    if not token:
+                        continue
+                    buf += token
 
-                token = delta.content or ""
-                if not token:
-                    continue
-                buf += token
+                    if not emotion_dispatched and ("]" in buf or len(buf) > 14):
+                        emo, buf = extract_emotion_and_clean(buf)
+                        emotion_dispatched = True
+                        if on_emotion:
+                            await on_emotion(emo, provider_tag)
 
-                if not emotion_dispatched and ("]" in buf or len(buf) > 14):
-                    emo, buf = extract_emotion_and_clean(buf)
-                    emotion_dispatched = True
-                    if on_emotion:
-                        await on_emotion(emo, provider_tag)
-
-                if emotion_dispatched:
-                    parts = SENTENCE_SPLIT_RE.split(buf)
-                    if len(parts) > 1:
-                        for p in parts[:-1]:
-                            clean_s = clean_for_speech(p)
-                            if clean_s:
-                                yield clean_s
-                        buf = parts[-1]
+                    if emotion_dispatched:
+                        parts = SENTENCE_SPLIT_RE.split(buf)
+                        if len(parts) > 1:
+                            for p in parts[:-1]:
+                                clean_s = clean_for_speech(p)
+                                if clean_s:
+                                    yield clean_s
+                            buf = parts[-1]
 
             # 若触发了本地工具调用，执行后二次总结发声
             if tool_calls_acc:

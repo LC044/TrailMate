@@ -25,6 +25,7 @@ import httpx
 from openai import AsyncOpenAI
 
 from ..config import Settings
+from ..llm_usage import complete_chat
 
 PROVIDER_TEMPLATES: list[dict[str, Any]] = [
     {
@@ -1193,12 +1194,13 @@ class LLMRouterManager:
                 }
                 if _should_disable_reasoning(model):
                     kwargs["reasoning_effort"] = "none"
+                usage = dict(task="test", route="local" if _is_local_url(url) else "cloud", base_url=url)
                 try:
-                    resp = await client.chat.completions.create(**kwargs)
+                    resp = await complete_chat(client, kwargs, **usage)
                 except Exception as first_err:
                     if "reasoning_effort" in kwargs and "400" in str(first_err):
                         kwargs.pop("reasoning_effort", None)
-                        resp = await client.chat.completions.create(**kwargs)
+                        resp = await complete_chat(client, kwargs, **usage)
                     else:
                         raise
                 latency_ms = int((time.monotonic() - t0) * 1000)

@@ -20,6 +20,7 @@ from openai import AsyncOpenAI
 from ..roadbook.weather import weather_brief
 from ..blackboard import WorldStateBlackboard
 from ..config import Settings
+from ..llm_usage import complete_chat
 from ..memory import CapsuleService, MemoryRecallEngine, WorkingMemory
 from ..roadbook import RoadbookRepository
 from .llm_router import LLMRouterManager, _needs_system_proxy, _should_disable_reasoning
@@ -229,7 +230,10 @@ class SlowBrain:
                     }
                     if _should_disable_reasoning(cloud_ep.model):
                         c_kwargs["reasoning_effort"] = "none"
-                    r = await client.chat.completions.create(**c_kwargs)
+                    r = await complete_chat(
+                        client, c_kwargs, task="background", route="local" if cloud_ep.is_local else "cloud",
+                        base_url=cloud_ep.base_url,
+                    )
                     txt = (r.choices[0].message.content or "").strip()
                     if txt:
                         return (txt, not cloud_ep.is_local)
@@ -247,9 +251,6 @@ class SlowBrain:
                     max_retries=0,
                 )
                 kwargs: dict[str, Any] = {
-                    "model=loc_ep.model": loc_ep.model,
-                }
-                kwargs = {
                     "model": loc_ep.model,
                     "messages": [{"role": "user", "content": prompt}],
                     "temperature": temperature,
@@ -257,7 +258,9 @@ class SlowBrain:
                 }
                 if "qwen3" in loc_ep.model.lower():
                     kwargs["reasoning_effort"] = "none"
-                resp = await client.chat.completions.create(**kwargs)
+                resp = await complete_chat(
+                    client, kwargs, task="background", route="offline", base_url=loc_ep.base_url,
+                )
                 return ((resp.choices[0].message.content or "").strip(), False)
         except Exception:
             return ("", False)

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import ShutdownButton from './ShutdownButton.vue'
+import LlmUsage from './LlmUsage.vue'
 /**
  * 车规级双栏「系统设置中心」模态面板 (PreflightDrawer)：
  * - 左侧清晰分为 5 大分类：旅程与路线 / 偏好与攻略 / 黑匣子存储 / 大模型路由 / 系统发车自检；
@@ -69,7 +70,7 @@ const NAV_ITEMS = computed<
       id: 'models',
       icon: 'sliders',
       title: '大模型与连接',
-      sub: '多 AI 连接池 · 5 场景分配',
+      sub: '用量统计 · 连接池 · 场景分配',
       badge: connections.value.length > 0 ? `${connections.value.length}` : undefined,
     },
     { id: 'engines', icon: 'radio', title: '语音与地图引擎', sub: 'TTS / ASR · 地图与天气' },
@@ -2613,6 +2614,7 @@ onUnmounted(() => {
 
             <!-- ==================== 分页 4: 多 AI 连接池与 5 场景路由 ==================== -->
             <template v-else-if="activeSection === 'models'">
+              <LlmUsage class="cfg-card" />
               <!-- 模块 A: 多 AI 大模型连接池管理 -->
               <section class="cfg-card">
                 <div class="cfg-card-head">

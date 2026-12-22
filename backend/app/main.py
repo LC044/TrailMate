@@ -27,7 +27,7 @@ mimetypes.add_type("text/javascript", ".mjs")
 mimetypes.add_type("text/javascript", ".js")
 mimetypes.add_type("application/wasm", ".wasm")
 
-from fastapi import FastAPI, File, Form, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, File, Form, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -59,6 +59,7 @@ from .brain.parking import ParkingStateManager
 from .brain.cockpit_tools import AVATAR_CATALOG, PERSONALITY_CATALOG, direct_gesture
 from .config import ROOT_DIR, settings
 from .database import migrate_database
+from .llm_usage import usage_report
 from .mcp_g318 import create_g318_mcp_server
 from .memory import (
     CapsuleService,
@@ -2446,6 +2447,11 @@ async def get_diagnostics(request: Request) -> dict[str, Any]:
     if request.url.port:
         orchestrator._active_http_port = int(request.url.port)
     return {"ok": True, "preflight": build_preflight_report(orchestrator, port=orchestrator._active_http_port)}
+
+
+@app.get("/api/llm/usage")
+async def get_llm_usage(days: int = Query(7, ge=0, le=365), limit: int = Query(20, ge=0, le=200)) -> dict[str, Any]:
+    return {"ok": True, **await usage_report(days, limit)}
 
 
 @app.get("/api/llm/config")

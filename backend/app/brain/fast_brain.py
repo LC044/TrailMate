@@ -27,6 +27,7 @@ from openai import AsyncOpenAI
 
 from ..blackboard import WorldStateBlackboard
 from ..config import Settings
+from ..llm_usage import stream_chat
 from ..memory import MemoryRecallEngine
 from ..model_process import stop_process
 from ..roadbook import RoadbookRepository
@@ -567,6 +568,7 @@ class FastBrain:
                 blackboard=blackboard,
                 image_data_url=primary_image_url,
                 provider_tag=tag,
+                route="offline" if endpoint is not cloud_ep else ("local" if endpoint.is_local else "cloud"),
                 on_emotion=on_emotion,
                 enable_tools=endpoint.enable_tools and tools_for(endpoint),
                 first_token_timeout=endpoint.timeout_sec,
@@ -668,6 +670,7 @@ class FastBrain:
         enable_tools: bool = False,
         first_token_timeout: float | None = None,
         sys_prompt_rebuilder: Callable[[], str] | None = None,
+        route: str = "cloud",
     ) -> AsyncIterator[str]:
         timeout_sec = first_token_timeout or self.llm_router.first_token_timeout_sec
         http_client = self._get_http_client(base_url, timeout_sec)
@@ -743,40 +746,17 @@ class FastBrain:
 
             requested = time.monotonic()
             first_text = True
-            try:
-                stream = await asyncio.wait_for(client.chat.completions.create(**create_kwargs), timeout=timeout_sec)
-            except Exception as create_err:
-                if "reasoning_effort" in create_kwargs and "400" in str(create_err):
-                    logger.warning("llm_retry provider=%s reason=unsupported_reasoning_effort", provider_tag)
-                    self._no_reasoning_param_models.add(model)
-                    create_kwargs.pop("reasoning_effort", None)
-                    stream = await asyncio.wait_for(
-                        client.chat.completions.create(**create_kwargs), timeout=timeout_sec
-                    )
-                else:
-                    raise
-
-            if hasattr(stream, "close"):
-                cleanup.push_async_callback(stream.close)
+            stream = stream_chat(
+                client, create_kwargs, task="vision" if image_data_url else "chat", route=route,
+                base_url=base_url, timeout=timeout_sec, no_reasoning_models=self._no_reasoning_param_models,
+            )
+            await cleanup.enter_async_context(aclosing(stream))
             buf = ""
             emotion_dispatched = False
             first_clause_yielded = False
             tool_calls_acc: dict[int, dict[str, str]] = {}
-            it = stream.__aiter__()
-            first_chunk_checked = False
 
-            while True:
-                try:
-                    if not first_chunk_checked:
-                        chunk = await asyncio.wait_for(it.__anext__(), timeout=timeout_sec)
-                        first_chunk_checked = True
-                    else:
-                        chunk = await asyncio.wait_for(it.__anext__(), timeout=6.0)
-                except StopAsyncIteration:
-                    break
-
-                if not chunk.choices:
-                    continue
+            async for chunk in stream:
                 delta = chunk.choices[0].delta
 
                 if getattr(delta, "tool_calls", None):
@@ -868,6 +848,7 @@ class FastBrain:
                     blackboard=blackboard,
                     image_data_url=recalled_photo_url if can_attach_recalled_img else None,
                     provider_tag=provider_tag,
+                    route=route,
                     on_emotion=on_emotion,
                     enable_tools=False,
                     first_token_timeout=timeout_sec,

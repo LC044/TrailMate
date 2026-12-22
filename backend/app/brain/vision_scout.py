@@ -32,6 +32,7 @@ from PIL import Image, ImageDraw, ImageStat
 
 from ..blackboard import WorldStateBlackboard, shortest_angle_diff_deg
 from ..config import Settings
+from ..llm_usage import complete_chat, post_ollama
 from ..memory.timeline_service import TimelineService
 from ..sensors.camera_rig import CameraRigService
 from .gatekeeper import PriorityTier
@@ -536,7 +537,7 @@ class ManeuverAndVisionScout:
     async def _periodic_post(self, client: httpx.AsyncClient, url: str, **kwargs) -> httpx.Response | None:
         if self._is_busy_fn():
             return None
-        task = asyncio.create_task(client.post(url, **kwargs))
+        task = asyncio.create_task(post_ollama(client, url, **kwargs))
         self._periodic_request = task
         try:
             return await task
@@ -595,7 +596,7 @@ class ManeuverAndVisionScout:
                         if nat_resp is None:
                             return {"_preempted": True}
                     else:
-                        nat_resp = await hc.post(native_ollama_url, json=payload)
+                        nat_resp = await post_ollama(hc, native_ollama_url, json=payload)
                     if nat_resp.status_code == 200:
                         raw = str((nat_resp.json().get("message") or {}).get("content") or "").strip()
                         parsed = _extract_json_dict(raw)
@@ -634,13 +635,14 @@ class ManeuverAndVisionScout:
                     kwargs["reasoning_effort"] = "none"
                     if ep.is_local:
                         kwargs["extra_body"] = {"think": False}
+                usage = dict(task="scout", route="local" if ep.is_local else "cloud", base_url=ep.base_url)
                 try:
-                    resp = await client.chat.completions.create(**kwargs)
+                    resp = await complete_chat(client, kwargs, **usage)
                 except Exception as e1:
                     if ("reasoning_effort" in kwargs or "extra_body" in kwargs) and "400" in str(e1):
                         kwargs.pop("reasoning_effort", None)
                         kwargs.pop("extra_body", None)
-                        resp = await client.chat.completions.create(**kwargs)
+                        resp = await complete_chat(client, kwargs, **usage)
                     else:
                         raise
 
