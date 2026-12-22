@@ -10,7 +10,7 @@ export interface QueuedGpsFix {
   id?: number
   lat: number
   lng: number
-  alt: number
+  alt?: number
   spd?: number
   hdg?: number
   ts: number

@@ -283,7 +283,11 @@ class RoadbookRepository:
             else ""
         )
 
-        effective_alt = round(current_alt_m) if current_alt_m > 0 else nearest.altitude_m
+        effective_alt = round(current_alt_m) if current_alt_m or is_off_route else nearest.altitude_m
+        if is_off_route:
+            ahead = []
+            ahead_all = []
+            nearest_gas = nearest_charger = nearest_hospital = nearest_hotel = None
 
         # 军事禁拍区 / 公安检查站围栏检测（自动通知黑匣子延时静默停拍）
         near_tips = f"{nearest.name} {nearest.driving_tips}"
@@ -298,7 +302,7 @@ class RoadbookRepository:
             lat=lat,
             lng=lng,
             current_alt_m=effective_alt,
-            nearest_node=nearest.to_dict(),
+            nearest_node=None if is_off_route else nearest.to_dict(),
             ahead_nodes=[m.to_dict() for m in ahead_all[:14]],
             date_obj=date_obj,
             now_hhmm=now_hhmm,
@@ -306,11 +310,11 @@ class RoadbookRepository:
 
         return {
             "cruise_mode": False,
-            "current_section": nearest.section_name,
+            "current_section": "规划路线外，具体道路未知" if is_off_route else nearest.section_name,
             "destination_name": self.destination_name,
             "estimated_altitude_m": effective_alt,
-            "dist_to_lhasa_km": round(nearest.dist_to_lhasa_km, 0),
-            "nearest": nearest.to_dict(),
+            "dist_to_lhasa_km": None if is_off_route else round(nearest.dist_to_lhasa_km, 0),
+            "nearest": None if is_off_route else nearest.to_dict(),
             "ahead": [m.to_dict() for m in ahead],
             "nearest_gas": nearest_gas,
             "nearest_charger": nearest_charger,
@@ -341,6 +345,8 @@ class RoadbookRepository:
     ) -> list[dict[str, Any]]:
         """供大模型 Function Calling 调用的前方地标/补给检索。"""
         ctx = self.get_route_context(lat, lng)
+        if ctx.get("off_route"):
+            return []
         nearest_order = ctx["nearest"]["route_order"] if ctx["nearest"] else 0
         results: list[dict[str, Any]] = []
 

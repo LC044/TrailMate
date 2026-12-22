@@ -75,19 +75,24 @@ def build_preflight_report(orchestrator: Any, port: int = 8000) -> dict[str, Any
     items: list[dict[str, Any]] = []
 
     # 1. 北斗/GPS 真实定位与海拔源
-    if gps.is_phone_push_active():
+    altitude = f"实时海拔 {int(gps.state.altitude_m)}m"
+    if gps.state.altitude_source == "unknown":
+        altitude = "海拔未知"
+    elif gps.state.altitude_source == "roadbook":
+        altitude = f"路书估算海拔 {int(gps.state.altitude_m)}m"
+    if gps.state.gps_source == "phone_push" and gps.fix_fresh:
         items.append(
             {
                 "id": "gps_source",
                 "name": "真实定位与海拔",
                 "status": "ready",
                 "badge": f"手机直推在线 ({gps.state.phone_device})",
-                "detail": f"已收 {gps.phone_packets_received} 包 · 实时海拔 {int(gps.state.altitude_m)}m",
+                "detail": f"已收 {gps.phone_packets_received} 包 · {altitude}",
                 "fix_hint": "",
                 "short_gap": "",
             }
         )
-    elif gps.serial_connected and not gps.state.simulated:
+    elif gps.state.gps_source == "usb_serial" and gps.fix_fresh:
         items.append(
             {
                 "id": "gps_source",
@@ -103,17 +108,17 @@ def build_preflight_report(orchestrator: Any, port: int = 8000) -> dict[str, Any
         stale_note = (
             f"手机定位已断流 {gps.state.phone_push_age_sec}s"
             if (gps.phone_packets_received > 0 and gps.state.phone_push_age_sec >= 0)
-            else "当前为桌面仿真轨迹回放"
+            else ("当前为桌面仿真轨迹回放" if gps.state.simulated else "串口定位未更新")
         )
         items.append(
             {
                 "id": "gps_source",
                 "name": "真实定位与海拔",
                 "status": "degraded",
-                "badge": "仿真轨迹中 (未接真GPS)",
+                "badge": "仿真轨迹中 (未接真GPS)" if gps.state.simulated else "定位已过期，仅保留上次位置",
                 "detail": f"{stale_note}，实车出发需接入手机局域网直推或 VK-162 模块",
                 "fix_hint": "在手机 GPSLogger 填入下方直推 URL 开启后台推送，或插 USB GPS 设 RUN_MODE=real",
-                "short_gap": "真实手机GPS定位还没接入",
+                "short_gap": "真实手机GPS定位还没接入" if gps.state.simulated else "定位信号已中断",
             }
         )
 

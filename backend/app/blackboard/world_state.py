@@ -92,6 +92,10 @@ class WorldStateBlackboard:
     lat: float = 30.0508
     lng: float = 101.9625
     altitude_m: float = 2560.0
+    altitude_source: str = "sensor"
+    gps_source: str = "unknown"
+    gps_fix_fresh: bool = False
+    off_route: bool = False
     climb_30m_m: float = 0.0
     current_section: str = "康定-新都桥(G318)"
     destination_name: str = "拉萨"
@@ -159,6 +163,13 @@ class WorldStateBlackboard:
         if telemetry.get("trip_day"):
             self.trip_day = int(telemetry["trip_day"])
 
+        source = telemetry.get("gps_source", "unknown")
+        if source != self.gps_source:
+            self._load_estimator.reset()
+        self.gps_source = source
+        self.gps_fix_fresh = bool(telemetry.get("gps_fix_fresh"))
+        self.altitude_source = telemetry.get("altitude_source", "sensor")
+        self.off_route = bool(route_ctx.get("off_route"))
         self.climb_30m_m = float(climb_30m)
         self.current_section = str(route_ctx.get("current_section") or self.current_section)
         self.is_cruise_mode = bool(route_ctx.get("cruise_mode"))
@@ -169,6 +180,8 @@ class WorldStateBlackboard:
             if route_ctx.get("destination_name"):
                 self.destination_name = str(route_ctx["destination_name"])
             self.dist_to_lhasa_km = float(route_ctx.get("dist_to_lhasa_km") or self.dist_to_lhasa_km)
+        if self.off_route:
+            self.dist_to_lhasa_km = 0.0
         self.nearest_milestone = route_ctx.get("nearest")
         self.ahead_milestones = list(route_ctx.get("ahead") or [])
         self.nearest_gas = route_ctx.get("nearest_gas")
@@ -186,7 +199,9 @@ class WorldStateBlackboard:
         self.silence_min = round(max(0.0, (mono - last_user_active_mono) / 60.0), 1)
         if available_cameras is not None:
             self.available_cameras = available_cameras
-        if prefetched_brief:
+        if self.off_route:
+            self.prefetched_brief = ""
+        elif prefetched_brief:
             self.prefetched_brief = prefetched_brief
 
         load_lvl, yaw_sum, decel = self._load_estimator.push_sample(self.speed_kmh, self.heading_deg, now_mono=mono)
@@ -257,9 +272,17 @@ class WorldStateBlackboard:
                 f"黄金光线:{sol.get('golden_hour_start_hhmm','--:--')} | 日落:{sol.get('sunset_hhmm','--:--')} | "
                 f"彻底天黑:{sol.get('civil_dusk_hhmm','--:--')} | 研判:{self.daylight_window.get('advice','')}"
             )
+        if self.off_route:
+            route_line = "已偏航，无法确定剩余里程"
+            ahead_desc = gas_desc = hosp_desc = oxy_desc = "未知"
+        altitude = f"{int(self.altitude_m)}m"
+        if self.altitude_source == "unknown":
+            altitude = "未知"
+        elif self.altitude_source == "roadbook":
+            altitude = "路书估算" + altitude
         base_block = (
             f"[世界状态黑板] 行程:Day{self.trip_day} {self.local_time_str} | 路段:{self.current_section} | "
-            f"坐标:{self.lat:.4f}N,{self.lng:.4f}E | 海拔:{int(self.altitude_m)}m(30min爬升+{int(self.climb_30m_m)}m) | "
+            f"坐标:{self.lat:.4f}N,{self.lng:.4f}E | 海拔:{altitude}(30min爬升+{int(self.climb_30m_m)}m) | "
             f"车速:{int(self.speed_kmh)}km/h | 驾驶负荷:{load_cn}(2min转向累计{int(self.yaw_change_2min_deg)}°) | "
             f"连续驾驶:{int(self.continuous_driving_min)}min | {route_line} | "
             f"前方节点:{ahead_desc} | 最近92#油站:{gas_desc} | 最近医疗吸氧:{hosp_desc} | 最近供氧住宿:{oxy_desc} | "

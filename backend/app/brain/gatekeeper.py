@@ -710,6 +710,8 @@ class AttentionGatekeeper:
                     if self.blackboard.is_cruise_mode
                     else f"从 {loc_nm} 启程驶向 {self.blackboard.destination_name}（距终点 {int(self.blackboard.dist_to_lhasa_km)}km）"
                 )
+                if self.blackboard.off_route:
+                    dep_summary = "已出发，当前位置在规划路线外，剩余里程未知。"
                 self.timeline_service.record_event(
                     trip_day=self.blackboard.trip_day,
                     event_type="departure",
@@ -742,6 +744,9 @@ class AttentionGatekeeper:
                     if is_cruise
                     else f"距终点{self.blackboard.destination_name}约{int(self.blackboard.dist_to_lhasa_km)}km"
                 )
+                if self.blackboard.off_route:
+                    dep_route_text = "当前在规划路线外，剩余里程未知"
+                    dep_tail = "简短问候，不推测当前道路、里程或前方站点。"
                 cand = ProactiveCandidate(
                     priority="P2",
                     trigger_type="morning_departure_brief",

@@ -1151,7 +1151,7 @@ async function sendSamplePhoneGps() {
     })
     const data = await res.json()
     if (data.ok) {
-      testNote.value = `已收到手机直推测试包 (#${data.packets_received} · 海拔 ${data.altitude_m}m)`
+      testNote.value = data.test_only ? '测试包校验通过，未改变当前位置' : '已收到测试包'
       setTimeout(() => (testNote.value = ''), 3200)
     }
   } catch {}

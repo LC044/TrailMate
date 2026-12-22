@@ -18,7 +18,7 @@ import {
 interface LastFixPayload {
   lat: number
   lng: number
-  alt: number
+  alt?: number
   spd?: number
   hdg?: number
   accuracy: number
@@ -57,7 +57,7 @@ export function useTabletGps() {
       const res = await fetch('/api/gps/push', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
+        body: JSON.stringify({ ...body, altitude_valid: body.alt !== undefined }),
         signal: ctrl.signal,
       })
       return res.ok
@@ -190,14 +190,14 @@ export function useTabletGps() {
       return
     }
     lastAccuracyM.value = acc
-    const hasAlt = c.altitude !== null && !Number.isNaN(c.altitude) && Math.abs(c.altitude) > 1
+    const hasAlt = c.altitude !== null && !Number.isNaN(c.altitude)
     setNote(hasAlt ? `真GPS (±${acc}m · ${Math.round(c.altitude!)}m)` : `真GPS (±${acc}m)`)
 
     lastPositionAt = Date.now()
     lastFix = {
       lat: c.latitude,
       lng: c.longitude,
-      alt: hasAlt ? c.altitude! : 0,
+      alt: hasAlt ? c.altitude! : undefined,
       // HTML5 Geolocation 的 c.speed 单位为 m/s，后端 /api/gps/push 默认按 m/s 转 km/h
       spd: c.speed !== null && !Number.isNaN(c.speed) && c.speed >= 0 ? c.speed : undefined,
       hdg: c.heading !== null && !Number.isNaN(c.heading) && c.heading >= 0 ? c.heading : undefined,
@@ -272,7 +272,7 @@ export function useTabletGps() {
 
     // 3) 驻车/桌面静止 15s 保活心跳
     keepaliveTimer = window.setInterval(() => {
-      if (tabletGpsActive.value && lastFix && Date.now() - lastPositionAt >= 12000 && (lastFix.spd ?? 0) < 0.55) {
+      if (tabletGpsActive.value && lastFix && Date.now() - lastPositionAt < 30000 && Date.now() - lastPositionAt >= 12000 && (lastFix.spd ?? 0) < 0.55) {
         void pushFix(lastFix, true)
       }
     }, 15000)

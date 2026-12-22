@@ -12,6 +12,8 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import logging
+import math
 import mimetypes
 import time
 import uuid
@@ -773,7 +775,7 @@ class TrailMateOrchestrator:
 
     def _sync_blackboard(self) -> dict[str, Any]:
         self.gps.state.continuous_driving_min = round(self.parking.state.drive / 60, 1)
-        tel = self.gps.state.to_dict()
+        tel = self.gps.hud_telemetry()
         route_ctx = self.roadbook.get_route_context(tel["lat"], tel["lng"], tel["altitude_m"])
         climb_30m = self.roadbook.get_altitude_climb_30m(
             tel["altitude_m"],
@@ -789,7 +791,7 @@ class TrailMateOrchestrator:
             quiet_remaining_min=self.gatekeeper.quiet_remaining_min,
             last_user_active_mono=self.gatekeeper.last_user_active_mono,
             available_cameras=self.camera_rig.available_slots,
-            prefetched_brief=self.recall.get_active_prefetch_brief(),
+            prefetched_brief="" if route_ctx.get("off_route") else self.recall.get_active_prefetch_brief(),
         )
         return route_ctx
 
@@ -1221,7 +1223,7 @@ class TrailMateOrchestrator:
         next_day = get_or_set_trip_day(settings.db_path, self.active_trip_id, new_day=next_day)
         self._refresh_trip_profile_cache()
         self.gps.set_trip_day(next_day)
-        if scenario and scenario in SIM_SCENARIOS:
+        if scenario and scenario in SIM_SCENARIOS and self.gps.state.simulated:
             self.gps.set_simulation(scenario, speed_multiplier=10.0, sync_default_day=False)
             self.gps.set_trip_day(next_day)
 
@@ -1352,6 +1354,8 @@ class TrailMateOrchestrator:
 
         registered_ref = False
         sent_count = 0
+        tts_started = time.monotonic()
+        tts_prov = "none"
 
         async for audio_bytes, raw_mime, tts_prov in self.tts.synthesize_sentence_stream(
             sentence,
@@ -1361,6 +1365,11 @@ class TrailMateOrchestrator:
                 STATES[self.expression].emotion if self.expression in STATES and tone != "warn" else tone
             ),
         ):
+            if not sent_count:
+                logging.getLogger("uvicorn.error").info(
+                    "tts_first_audio turn=%s sentence=%d provider=%s elapsed_ms=%d",
+                    turn_uid, sentence_index, tts_prov, (time.monotonic() - tts_started) * 1000,
+                )
             is_part = ";part=1" in raw_mime
             if self._playback and self._playback.turn == turn_uid:
                 if not self._playback_allowed():
@@ -1392,6 +1401,10 @@ class TrailMateOrchestrator:
             )
             sent_count += 1
 
+        logging.getLogger("uvicorn.error").info(
+            "tts_done turn=%s sentence=%d provider=%s elapsed_ms=%d chunks=%d",
+            turn_uid, sentence_index, tts_prov, (time.monotonic() - tts_started) * 1000, sent_count,
+        )
         if sent_count == 0 and not self.clients and not self._playback:
             self.working_memory.ack_sentence(turn_uid, sentence_index, sentence)
 
@@ -2114,6 +2127,7 @@ class TrailMateOrchestrator:
             sentence_q: asyncio.Queue[tuple[int, str, str, str | None, bool] | None] = asyncio.Queue()
 
             async def _produce_sentences() -> None:
+                started = time.monotonic()
                 try:
                     async for sentence, brain_provider in self.fast_brain.stream_reply(
                         user_text=user_text,
@@ -2135,6 +2149,11 @@ class TrailMateOrchestrator:
                             user_query=user_text,
                         ),
                     ):
+                        if not reply_parts:
+                            logging.getLogger("uvicorn.error").info(
+                                "llm_first_sentence turn=%s provider=%s elapsed_ms=%d",
+                                turn_uid, brain_provider, (time.monotonic() - started) * 1000,
+                            )
                         reply_parts.append(sentence)
                         s_idx = self.working_memory.add_planned_sentence(turn_uid, sentence)
                         now_moss = (
@@ -2262,8 +2281,8 @@ class TrailMateOrchestrator:
 
         from .memory import connect_memory_db
 
-        alt = altitude_m if (altitude_m is not None and altitude_m > 50.0) else fallback_altitude_m
-        alt_val = round(float(alt), 1) if (alt is not None and alt > 0) else 0.0
+        alt = altitude_m if altitude_m is not None else fallback_altitude_m
+        alt_val = round(float(alt), 1) if alt is not None else 0.0
         rec_at = _dt.fromtimestamp(recorded_ts_sec).strftime("%Y-%m-%d %H:%M:%S")
         tier = getattr(self.fast_brain, "network_tier", "L1") or "L1"
         with connect_memory_db(settings.db_path) as conn:
@@ -2660,7 +2679,7 @@ def _to_opt_float(val: Any) -> float | None:
         if s.startswith("%"):  # GPSLogger 未锁星时的原始占位符如 %ALT
             return None
         f = float(s)
-        return f if f == f else None
+        return f if math.isfinite(f) else None
     except Exception:
         return None
 
@@ -2742,11 +2761,18 @@ async def push_phone_gps(request: Request):
     sat = int(round(sat_f)) if sat_f is not None else None
     device_id = str(merged.get("device") or merged.get("id") or "mobile")[:24]
 
-    # 若深峡谷中手机未报有效海拔 (alt <= 50m)，用本地 G318 离线路书最近里程碑海拔平滑兜底
+    # Older HUDs send this sample to the live endpoint. Never ingest or archive it.
+    if device_id == "mobile_gps_test":
+        return {"ok": True, "test_only": True, "altitude_m": alt}
+
+    # Legacy clients use zero for missing altitude. Only infer near a known waypoint.
     fallback_alt: float | None = None
-    if alt is None or alt <= 50.0:
+    if alt is None or (alt == 0 and str(merged.get("altitude_valid")).lower() not in {"true", "1"}):
         rctx = orchestrator.roadbook.get_route_context(lat, lng, 0.0)
-        fallback_alt = float(rctx.get("estimated_altitude_m") or 0.0)
+        nearest = rctx.get("nearest")
+        if nearest and nearest["direct_dist_km"] <= 3.0:
+            fallback_alt = float(nearest["altitude_m"])
+        alt = None
 
     # 弱网断点续传：浏览器 IndexedDB 队列补传的带时间戳历史点位（超过 15s 视为离线回放）
     ts_raw = merged.get("ts") if "ts" in merged else merged.get("timestamp")

@@ -361,6 +361,7 @@ async function toggleQuiet() {
       <div class="cards-stack">
         <TelemetryHud
           :altitude-m="telemetry.altitude_m"
+          :altitude-source="telemetry.altitude_source"
           :climb30m="climb30m"
           :speed-kmh="telemetry.speed_kmh"
           :driving-min="telemetry.continuous_driving_min"

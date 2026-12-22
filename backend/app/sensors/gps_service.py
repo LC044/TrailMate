@@ -25,6 +25,7 @@ class TelemetrySnapshot:
     continuous_driving_min: float = 0.0
     trip_day: int = 1
     simulated: bool = True
+    altitude_source: str = "sensor"
     gps_source: str = "mock_g318"  # phone_push | usb_serial | mock_g318
     phone_device: str = ""
     phone_push_age_sec: int = -1
@@ -84,6 +85,7 @@ def parse_nmea_sentence(line: str, state: TelemetrySnapshot) -> bool:
             state.satellites = int(parts[7])
         if parts[9]:
             state.altitude_m = round(float(parts[9]), 1)
+            state.altitude_source = "sensor"
         return True
 
     if tag.endswith("RMC") and len(parts) >= 9:
@@ -308,6 +310,7 @@ class GPSService:
             scen_obj = self._resolve_scenario()
 
         self._speed_multiplier = max(1.0, min(60.0, speed_multiplier))
+        self.altitude_history.clear()
         self._last_phone_push_mono = 0.0
         self.state.simulated = True
         self.state.gps_source = "mock_g318"
@@ -349,7 +352,7 @@ class GPSService:
         - 若手机未上报航向或车速，自动基于前后坐标点球面位移推算；若深峡谷无海拔则由离线路书平滑兜底。
         """
         now = now_mono if now_mono is not None else time.monotonic()
-        had_prev_phone = self._last_phone_push_mono > 0
+        had_prev_phone = self.state.gps_source == "phone_push" and self._last_phone_push_mono > 0
         prev_lat, prev_lng = self.state.lat, self.state.lng
         dt = (now - self._last_phone_push_mono) if had_prev_phone else 0.0
 
@@ -363,12 +366,22 @@ class GPSService:
         self.state.lat = round(float(lat), 6)
         self.state.lng = round(float(lng), 6)
 
+        if self.state.gps_source != "phone_push":
+            self.altitude_history.clear()
+            self.state.heading_deg = 0.0
+            self.state.satellites = 0
+            self._scenario_net_hint = None
         used_roadbook_alt = False
-        if altitude_m is not None and altitude_m > 50.0:
+        if altitude_m is not None and math.isfinite(altitude_m):
+            self.state.altitude_source = "sensor"
             self.state.altitude_m = round(float(altitude_m), 1)
         elif fallback_altitude_m is not None and fallback_altitude_m > 0:
             self.state.altitude_m = round(float(fallback_altitude_m), 1)
             used_roadbook_alt = True
+            self.state.altitude_source = "roadbook"
+        else:
+            self.state.altitude_m = 0.0
+            self.state.altitude_source = "unknown"
 
         if speed_kmh is not None and speed_kmh >= 0:
             self.state.speed_kmh = round(float(speed_kmh), 1)
@@ -385,8 +398,6 @@ class GPSService:
 
         if satellites is not None and satellites > 0:
             self.state.satellites = int(satellites)
-        elif self.state.simulated:
-            self.state.satellites = 16
 
         self._accuracy_m = accuracy_m if accuracy_m and 0 < accuracy_m < math.inf else None
         self._gsv.clear()
@@ -475,19 +486,27 @@ class GPSService:
 
             ser = await asyncio.to_thread(_read_port)
             self.serial_connected = True
-            self.state.simulated = False
-            self.state.gps_source = "usb_serial"
+            if not self._last_phone_push_mono:
+                self.state.simulated = False
+                self.state.gps_source = "usb_serial"
             while self._running:
                 if self.is_phone_push_active():
                     self.state.phone_push_age_sec = int(time.monotonic() - self._last_phone_push_mono)
                     await asyncio.sleep(0.5)
                     continue
                 raw = await asyncio.to_thread(ser.readline)
+                if self.is_phone_push_active():
+                    continue
                 line = raw.decode("ascii", errors="ignore")
                 if "GSV," in line:
                     self._read_gsv(line)
                     continue
                 if parse_nmea_sentence(line, self.state):
+                    if self.state.gps_source != "usb_serial":
+                        self.altitude_history.clear()
+                        if "GGA," not in line:
+                            self.state.altitude_source = "unknown"
+                            self.state.altitude_m = 0.0
                     if "GGA," in line:
                         self._gga_mono = time.monotonic()
                     if "RMC," in line:
@@ -497,7 +516,7 @@ class GPSService:
                 await asyncio.sleep(0.05)
         except Exception:
             self.serial_connected = False
-            if not self.is_phone_push_active():
+            if not self._last_phone_push_mono and not self._serial_fix_mono and not self._gga_mono:
                 self.state.simulated = True
                 self.state.gps_source = "mock_g318"
             await self._sim_loop()
@@ -516,6 +535,9 @@ class GPSService:
 
     def step_simulation_once(self, tick_sec: float = 1.0) -> TelemetrySnapshot:
         """单步推进当前仿真剧本（支持 active_route 任意自定义路线及 G318 经典险段）。"""
+        if not self.state.simulated:
+            return self.state
+        self.state.altitude_source = "simulation"
         if self.mock_parked:
             self.state.speed_kmh = 0
             return self.state

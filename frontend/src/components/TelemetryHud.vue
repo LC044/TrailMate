@@ -5,10 +5,11 @@ import type { RangeStatusSummary } from '../composables/useTrailMateWs'
 
 const props = defineProps<{
   altitudeM: number
+  altitudeSource?: string
   climb30m: number
   speedKmh: number
   drivingMin: number
-  distToLhasaKm: number
+  distToLhasaKm: number | null
   destinationName?: string
   cruiseMode?: boolean
   headingDeg?: number
@@ -88,7 +89,7 @@ const formattedDriving = computed(() => {
       <!-- 2. 海拔：高原核心巨字 -->
       <div class="gauge-col">
         <div class="g-label-row">
-          <span class="g-label">当前海拔</span>
+          <span class="g-label">{{ altitudeSource === 'roadbook' ? '估算海拔' : '当前海拔' }}</span>
           <span v-if="hypoxiaAlert" class="hypoxia-tag" :class="hypoxiaAlert.cls">
             <HudIcon v-if="hypoxiaAlert.hasAlert" name="alert" :size="12" />
             <span>{{ hypoxiaAlert.text }}</span>
@@ -96,7 +97,7 @@ const formattedDriving = computed(() => {
           <span v-if="climb30m > 40" class="climb-tag">↑{{ Math.round(climb30m) }}m</span>
         </div>
         <div class="g-big cyan">
-          {{ Math.round(altitudeM).toLocaleString() }}<span class="g-unit">m</span>
+          {{ altitudeSource === 'unknown' ? '--' : Math.round(altitudeM).toLocaleString() }}<span class="g-unit">m</span>
         </div>
       </div>
 
@@ -118,6 +119,7 @@ const formattedDriving = computed(() => {
         <div v-if="cruiseMode" class="g-mid cruise-heading">
           {{ compassInfo.dir }}<span class="g-unit-sm">{{ compassInfo.deg }}°</span>
         </div>
+        <div v-else-if="distToLhasaKm == null" class="g-mid">--</div>
         <div v-else class="g-mid">
           {{ Math.round(distToLhasaKm) }}<span class="g-unit-sm">km</span>
         </div>

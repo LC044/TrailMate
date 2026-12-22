@@ -12,12 +12,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import re
 import shutil
 import subprocess
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import AsyncExitStack, aclosing
 from typing import Any
 
 import httpx
@@ -44,6 +46,40 @@ from .persona import (
 # Skip short interjections and numeric thousands separators.
 FIRST_CLAUSE_END = re.compile(r"[，：]|,(?!\d)")
 OPENING_FILLER = re.compile(r"\s*(?:(?:嘿嘿?|嗨|嗯嗯?|哇|哈{2,}|好呀|好哒|哎呀)[。！!；;\n]+\s*)+")
+
+
+logger = logging.getLogger("uvicorn.error")
+LIVE_QUERY = re.compile(r"在哪|什么地方|定位|坐标|位置|现在.*(?:时间|几时)|几点|海拔|车速|时速")
+REPLAY = re.compile(r"再说一遍|重复一遍|再讲一遍|没听清|复述|再播一次")
+
+
+def _speech_key(text: str) -> str:
+    return re.sub(r"[\W_]+", "", text).casefold()
+
+
+def _dialogue_context(question, history):
+    """Filter the prompt without changing the recorded transcript."""
+    if REPLAY.search(question):
+        return history, False
+    if LIVE_QUERY.search(question) and not re.search(
+        r"回忆|回溯|记得|之前|刚才|昨天|明天|几点出发|几点到|提醒|照片|时间轴|上次|分钟|小时后|点半|过一会", question
+    ):
+        return [], True
+    if re.search(r"不对吧|不对啊|真的假的|真(?:的)?在|你确定|再查一下", question):
+        recent = [m for m in history if m["role"] == "user"][-2:]
+        return recent, any(LIVE_QUERY.search(m["content"]) for m in recent)
+    seen = set()
+    clean = []
+    for msg in history:
+        if msg["role"] == "assistant":
+            key = _speech_key(msg["content"])
+            if len(key) >= 18 and key in seen:
+                if clean and clean[-1]["role"] == "user":
+                    clean.pop()
+                continue
+            seen.add(key)
+        clean.append(msg)
+    return clean, False
 
 
 def split_speech_buffer(buf: str, first: bool) -> tuple[list[str], str]:
@@ -376,6 +412,13 @@ class FastBrain:
         支持云端 DeepSeek-V3 与本地 Ollama Qwen3.5 原生 Function Calling 调用座舱工具，并在调用切换后即时刷新人设！
         """
         opening = user_text.startswith(OPENING) and not media_snapshots
+        guard = []
+        live = False
+        if not opening and not media_snapshots:
+            if not REPLAY.search(user_text):
+                old = [_speech_key(m["content"]) for m in working_context if m["role"] == "assistant"]
+                guard = [s for s in old[-6:] if len(s) >= 18]
+            working_context, live = _dialogue_context(user_text, working_context)
         det_facts = "" if opening else self._build_deterministic_facts(user_text, blackboard)
         primary_image_url = media_snapshots[0]["data_url"] if media_snapshots else None
         active_task = "vision" if primary_image_url else "chat"
@@ -404,14 +447,20 @@ class FastBrain:
             cognitive_load = getattr(blackboard, "cognitive_load", "high")
             compact = bool(
                 local_qwen
-                and active_task == "chat" and not tools_for(endpoint) and not det_facts
+                and not live and active_task == "chat" and not tools_for(endpoint) and not det_facts
                 and cognitive_load == "low"
             )
             st = prompt_state_getter() if prompt_state_getter else {}
             introduction = compact and re.search(r"什么样的旅伴|你的性格|介绍一下你自己",user_text)
+            profile = st.get("trip_profile")
+            if live and getattr(blackboard, "off_route", False):
+                profile = {
+                    **(profile or {}), "trip_title": "路线外行驶", "origin_name": "未知",
+                    "destination_name": "原计划目的地", "route_summary": "偏离规划，当前道路未知",
+                }
             prompt = build_system_prompt(
                 blackboard=blackboard,
-                memory_block="" if (opening and local_qwen) or introduction else memory_bundle.get("memory_prompt", ""),
+                memory_block="" if live or (opening and local_qwen) or introduction else memory_bundle.get("memory_prompt", ""),
                 extra_facts=det_facts,
                 moss_mode=bool(st.get("moss_mode", moss_mode)),
                 male_buddy_mode=bool(st.get("male_buddy_mode", male_buddy_mode)),
@@ -425,12 +474,17 @@ class FastBrain:
                 compact_chat=compact,
                 flexible_dialogue=not local_qwen and cognitive_load == "low",
                 conversation_text="聊聊自己" if introduction else conversation_text,
-                trip_profile=st.get("trip_profile"),
-                guide_snippets="" if opening and local_qwen else str(st.get("guide_snippets") or ""),
+                trip_profile=profile,
+                guide_snippets="" if live or (opening and local_qwen) else str(st.get("guide_snippets") or ""),
             )
             rapport = memory_bundle.get("rapport")
             shared = ""
-            if rapport and active_task == "chat" and not st.get("moss_mode", moss_mode) and blackboard is not None:
+            if live and blackboard is not None:
+                status = ("仿真数据，不能代表真实位置" if blackboard.gps_source == "mock_g318" else
+                          "定位已过期，只能描述上次记录" if not blackboard.gps_fix_fresh else "定位有效")
+                prompt += (f"\n定位状态：{status}。只回答本轮问题，优先一句话说清，依据最新传感器和工具结果。"
+                           "不能从规划路线、摄像头状态或旧对话推断当前道路。缺少地名就说明未知。")
+            if not live and rapport and active_task == "chat" and not st.get("moss_mode", moss_mode) and blackboard is not None:
                 custom = st.get("male_buddy_mode", male_buddy_mode) or (st.get("trip_profile") or {}).get("custom_persona_prompt")
                 shared = companion_context(rapport, user_text, blackboard, st.get("personality", personality), custom)
                 if shared:
@@ -497,7 +551,7 @@ class FastBrain:
                 yield answer
                 return
             local_qwen = endpoint.is_local and endpoint.model == "qwen3.5:9b"
-            async for sent in self._stream_openai_compatible(
+            kwargs = dict(
                 base_url=endpoint.base_url,
                 api_key=endpoint.api_key,
                 model=endpoint.model,
@@ -511,32 +565,74 @@ class FastBrain:
                 enable_tools=endpoint.enable_tools and tools_for(endpoint),
                 first_token_timeout=endpoint.timeout_sec,
                 sys_prompt_rebuilder=lambda: _build_current_sys_prompt(rich, endpoint),
-            ):
-                yield sent, tag
+            )
+            started = time.monotonic()
+            for attempt in range(2):
+                pending = []
+                prefix = ""
+                checking = bool(guard)
+                async with aclosing(self._stream_openai_compatible(**kwargs)) as stream:
+                    async for sent in stream:
+                        if checking:
+                            pending.append(sent)
+                            prefix += _speech_key(sent)
+                            if any(old.startswith(prefix) or prefix.startswith(old) for old in guard):
+                                if len(prefix) >= 24:
+                                    break
+                                continue
+                            checking = False
+                            for part in pending:
+                                yield part, tag
+                            pending.clear()
+                        else:
+                            yield sent, tag
+                if not pending or len(prefix) < 18:
+                    for part in pending:
+                        yield part, tag
+                    logger.info("llm_done provider=%s elapsed_ms=%d", tag, (time.monotonic() - started) * 1000)
+                    return
+                logger.warning("llm_duplicate provider=%s attempt=%d", tag, attempt + 1)
+                # Never replay tools that could mutate the trip.
+                if attempt or (kwargs["enable_tools"] and not live):
+                    yield "刚才的回答重复了，我没法确认这次的答案。", "duplicate_guard"
+                    return
+                kwargs["enable_tools"] = False
+                kwargs["working_context"] = []
+                kwargs["sys_prompt"] += "\n此前回答有误。仅按最新问题和可验证数据重新简短作答。"
 
         provider_used = ""
         if cloud_ep is not None:
+            started = time.monotonic()
             tag = f"{active_task}_{cloud_ep.model}_{self.network_tier.lower()}"
             try:
                 async for sent, provider_used in run_endpoint(
                     cloud_ep, tag, use_rich_cloud_ctx, 6 if self.network_tier == "L2" else 24
                 ):
                     yield sent, provider_used
-            except Exception:
-                provider_used = ""
+            except Exception as exc:
+                logger.warning("llm_failure provider=%s error=%s partial=%s elapsed_ms=%d",
+                               tag, type(exc).__name__, bool(provider_used), (time.monotonic() - started) * 1000)
+                if provider_used:
+                    return
 
         if not provider_used:
+            started = time.monotonic()
+            logger.info("llm_route target=offline reason=%s", "no_primary" if cloud_ep is None else "primary_unavailable")
             try:
                 local_model = self._resolved_local_model or await self.ensure_local_ollama()
                 local_ep = self.llm_router.resolve_local_endpoint(active_task, resolved_local_model=local_model)
                 tag = f"local_ollama_{local_ep.model}"
                 async for sent, provider_used in run_endpoint(local_ep, tag, False, 10):
                     yield sent, provider_used
-            except Exception:
-                provider_used = ""
+            except Exception as exc:
+                logger.warning("llm_failure provider=offline error=%s partial=%s elapsed_ms=%d",
+                               type(exc).__name__, bool(provider_used), (time.monotonic() - started) * 1000)
+                if provider_used:
+                    return
 
         # 3. 终极零外部依赖路书+跨天记忆融合应答器 (永不报错保底)
         if not provider_used:
+            logger.warning("llm_route target=roadbook reason=offline_unavailable")
             emo, fallback_sents = self._build_resilient_companion_fallback(
                 user_text=user_text,
                 blackboard=blackboard,
@@ -570,7 +666,7 @@ class FastBrain:
         timeout_sec = first_token_timeout or self.llm_router.first_token_timeout_sec
         http_client = self._get_http_client(base_url, timeout_sec)
 
-        if True:
+        async with AsyncExitStack() as cleanup:
             client = AsyncOpenAI(
                 api_key=api_key,
                 base_url=base_url,
@@ -599,6 +695,11 @@ class FastBrain:
             else:
                 messages.extend(working_context)
 
+            if not image_data_url and not tuned_chat and messages[-1]["role"] == "user":
+                recent = []
+                while messages[-1]["role"] == "user":
+                    recent.append(messages.pop()["content"])
+                user_text = "此前我问：" + "；".join(reversed(recent)) + "\n当前问题：" + user_text
             if image_data_url:
                 messages.append(
                     {
@@ -634,10 +735,13 @@ class FastBrain:
             if enable_tools and not image_data_url:
                 create_kwargs["tools"] = COCKPIT_TOOLS_SCHEMA
 
+            requested = time.monotonic()
+            first_text = True
             try:
                 stream = await asyncio.wait_for(client.chat.completions.create(**create_kwargs), timeout=timeout_sec)
             except Exception as create_err:
                 if "reasoning_effort" in create_kwargs and "400" in str(create_err):
+                    logger.warning("llm_retry provider=%s reason=unsupported_reasoning_effort", provider_tag)
                     self._no_reasoning_param_models.add(model)
                     create_kwargs.pop("reasoning_effort", None)
                     stream = await asyncio.wait_for(
@@ -646,6 +750,8 @@ class FastBrain:
                 else:
                     raise
 
+            if hasattr(stream, "close"):
+                cleanup.push_async_callback(stream.close)
             buf = ""
             emotion_dispatched = False
             first_clause_yielded = False
@@ -685,6 +791,10 @@ class FastBrain:
                 token = delta.content or ""
                 if not token:
                     continue
+                if first_text:
+                    logger.info("llm_first_text provider=%s elapsed_ms=%d", provider_tag,
+                                (time.monotonic() - requested) * 1000)
+                    first_text = False
                 buf += token
 
                 plain = bool(buf.strip()) and not buf.lstrip().startswith(("[", "<", "【"))
@@ -698,8 +808,6 @@ class FastBrain:
 
                 if guard_short:
                     if len(buf.strip()) >= 8 and re.search(r"[。？！!?]$", buf):
-                        if hasattr(stream,"close"):
-                            await stream.close()
                         break
                     continue
                 if emotion_dispatched:
@@ -804,6 +912,8 @@ class FastBrain:
         if name == "query_live_weather_and_location":
             target_city = str(args.get("target_city") or "").strip()
             action = "weather" if (target_city and target_city not in ("当前", "这里", "本地", "附近")) else "regeo"
+            if action == "regeo" and blackboard.gps_source in ("phone_push", "usb_serial") and not blackboard.gps_fix_fresh:
+                return {"source": "stale_gps", "current_street_address": "", "note": "定位过期，无法确认当前位置"}
             try:
                 res = await self.roadbook.query_amap_weather_or_poi(
                     action, target_city, blackboard.lat, blackboard.lng, online=blackboard.network_tier != "L3"
@@ -847,6 +957,11 @@ class FastBrain:
         alt = int(blackboard.altitude_m)
         jokes = memory_bundle.get("inside_jokes") or []
         joke_tail = f"咱们的{jokes[0]['content'][:22]}今天状态依旧拉满！" if jokes else ""
+
+        if blackboard.off_route or (blackboard.gps_source in ("phone_push", "usb_serial") and not blackboard.gps_fix_fresh):
+            if not blackboard.gps_fix_fresh:
+                return "calm", ["定位信号已经中断，暂时无法确认当前路段。"]
+            return "calm", ["当前坐标在规划路线外，离线路书无法确认这里的道路和前方情况。"]
 
         if moss_mode:
             risk = ahead.get("winter_ice_risk", "low")
