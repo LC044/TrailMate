@@ -59,6 +59,7 @@ const emit = defineEmits<{
   (e: 'holdSpeech', held: boolean): void
   (e: 'quietListener', enabled: boolean): void
   (e: 'speechOnset'): void
+  (e: 'speechActive', active: boolean): void
   (e: 'softDuck', ducked: boolean): void
   (e: 'openVocab'): void
 }>()
@@ -175,6 +176,8 @@ watch([() => props.pendingGesture?.seq, quietMotion], ([seq, quiet], [previous])
   const stage = avatarStageRef.value
   const kind = props.pendingGesture?.kind
   if (!stage) return
+  if (props.pendingGesture?.automatic && !quiet &&
+      (!props.allowAttention || !silentMoves.value || props.parkingPose === 'rest')) return
   if ('playMao' in stage && (quiet || kind === 'cancel' || isMaoRequest(kind))) {
     if (quiet || kind === 'cancel') stage.playMao()
     else if (seq !== previous && isMaoRequest(kind)) stage.playMao(kind)
@@ -234,6 +237,10 @@ const {
   isWakewordStandby: () => Boolean(props.wakeword?.enabled && !props.wakeword?.is_awake),
   getAssistantName: () => props.assistantName || '小豆',
 })
+watch([isUserSpeaking, manualRecording, isTranscribing], flags => {
+  emit('speechActive', flags.some(Boolean))
+})
+onBeforeUnmount(() => emit('speechActive', false))
 watch([conversationMode, handsFreeActive, manualRecording], ([mode, handsFree, manual]) => {
   emit('quietListener', mode === 'quiet' && (handsFree || manual))
 })

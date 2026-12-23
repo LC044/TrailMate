@@ -109,6 +109,7 @@ export interface CustomTriggerItem {
 
 export interface TripProfileSummary {
   trip_id: string
+  overnight_stop?: string
   trip_title: string
   origin_name: string
   destination_name: string
@@ -273,15 +274,27 @@ export function useTrailMateWs() {
   // submit_dialogue sends interrupt before each new turn. Coalesce the transcript,
   // tool result and spoken confirmation into a single movement for that turn.
   let performed = false
-  function cue(kind?: Gesture) {
+  let initiative: {turn: string; kind: string} | undefined
+  function cue(kind?: Gesture, automatic = false) {
     if (!kind || (performed && kind !== 'cancel')) return
     performed = true
-    pendingGesture.value = { kind, seq: ++gestureSeq }
+    pendingGesture.value = { kind, seq: ++gestureSeq, automatic }
   }
 
   function cueSentence(turnId: string, text: string, provider?: string, moss?: boolean) {
     if (performed || moss || turnId.startsWith('preview_') || provider === 'local_resume' ||
         isTurnAborted(turnId)) return
+    if (initiative?.turn === turnId) {
+      if (blackboard.cognitive_load !== 'low' || blackboard.persona_stance === 'focused_buddy') return
+      const kind = initiative.kind
+      if (avatarModelId.value === 'mao_pro' && ['scout_periodic_discovery', 'scout_tunnel_exit'].includes(kind)) {
+        const left = kind === 'scout_periodic_discovery' && latestSnapshot.value?.camera_slot === 'left'
+        cue(left ? 'look_left' : 'look_right', true)
+      } else if (['travel_story', 'morning_departure_brief', 'travel_wish'].includes(kind)) {
+        cue('greeting', true)
+      }
+      return
+    }
     cue(replyGesture(text))
   }
   let toolBadgeTimer = 0
@@ -1040,6 +1053,7 @@ export function useTrailMateWs() {
   function stopAudioImmediately() {
     pendingGesture.value = { kind: 'cancel', seq: ++gestureSeq }
     performed = false
+    initiative = undefined
     mossTakeoverActive.value = false
     held = localHold = false
     peerHolds.clear()
@@ -1344,6 +1358,12 @@ export function useTrailMateWs() {
     } catch {}
   }
 
+  let speechActive = false
+  function setSpeechActive(active: boolean) {
+    speechActive = active
+    if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'speech_active', active }))
+  }
+
   let quietListener = false
   function setQuietListener(enabled: boolean) {
     quietListener = enabled
@@ -1358,6 +1378,7 @@ export function useTrailMateWs() {
     ws.onopen = () => {
       connected.value = true
       if (quietListener) setQuietListener(true)
+      if (speechActive) setSpeechActive(true)
     }
 
     ws.onmessage = (ev) => {
@@ -1582,6 +1603,9 @@ export function useTrailMateWs() {
       case 'audio_chunk': {
         activeTts.value = msg.tts_provider || ''
         if (msg.audio_b64) {
+          if (msg.initiative && !isTurnAborted(msg.turn_id)) {
+            initiative = {turn: msg.turn_id, kind: msg.initiative}
+          }
           enqueueBase64Audio(
             msg.audio_b64,
             msg.turn_id || '',
@@ -1754,6 +1778,7 @@ export function useTrailMateWs() {
     setAudioDucked,
     holdSpeech,
     setQuietListener,
+    setSpeechActive,
     notifySpeechOnset,
     sendUserText,
     sendInterrupt,

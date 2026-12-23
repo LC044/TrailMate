@@ -41,7 +41,59 @@ def opening_topic(prompt):
     return topic
 
 
-def topic_plan(history, day, preference, unanswered, jokes):
+# One offline line per first encounter. Later angles may quietly expire if no model is available.
+FIRST_LINES = (
+    "对你来说，哪种声音一响，就知道到家了？",
+    "泡面的调料包一包包拆，倒有点像拆礼物。",
+    "钥匙串也挺神奇，钥匙没多几把，挂件倒快挤不下了。",
+    "生活要是有片尾字幕，特别鸣谢里应该有替人留灯的那位。",
+    "猫往门口一坐，那架势，像是来收房租的。",
+    "等外卖的最后一分钟，感觉够再点一份了。",
+    "有的本事学会了没啥用处，光是会了就挺开心。",
+    "有些歌刚响两个音，就把人带回好多年前的某个下午。",
+    "晒好的被子叠起来，好像也把一点晴天收进柜子里了。",
+    "街角的小店要是叫顺路，路过都像有个进去的理由。",
+    "行李箱出门的时候还能挑挑拣拣，回程能合上就算赢。",
+    "小时候两把椅子一条床单，就能盖一间自己的小屋。",
+    "两个陌生人对上一句家乡话，连语速都亲切起来了。",
+    "云要是有失物招领处，估计挂满了断线的风筝。",
+    "有时候一句给你留了一口，比一大段话都暖和。",
+    "有时候把一件拖了好久的小事做完，一整天都轻快了。",
+)
+
+
+def offline_opening(prompt):
+    subject = opening_topic(prompt).strip("。")
+    for row, line in zip(TOPICS, FIRST_LINES, strict=True):
+        if subject == row[1]:
+            if "？" in line and not prompt.endswith(INVITE):
+                return "有些声音一响，人还在楼道里，心就已经到家了。"
+            return line
+    return ""
+
+
+def natural_opening(prompt, line, *, match_subject=True):
+    """Check a complete utterance before it reaches TTS. Never speak planning instructions."""
+    line = line.strip(" “”。\n")
+    if not 6 <= len(line) <= 48 or re.search(
+        r"【|题材|陈述句|旁白|像忽然|像给一张|不索要|仿佛|藏着.*温柔|我(?:小时候|家|记得|总想起|上次|以前|刚才看)|咱们上次|你还记得", line
+    ):
+        return ""
+    if prompt.endswith(INVITE) and ("还是" in line or not re.search(r"[？?]|吗$|呢$", line)):
+        return ""
+    if not prompt.endswith(INVITE) and re.search(r"[？?]|要不要|你觉得|吗$|你呢$", line):
+        return ""
+    topic = opening_topic(prompt).strip("。")
+    if "共同梗" not in topic and re.search("让我想起|我想起|巷口|烟火气|岁月静好|温暖的光|过出诗意", line):
+        return ""
+    if match_subject and "共同梗" not in topic and not any(
+        topic[i:i+2] in line for i in range(len(topic)-1) if topic[i:i+2].isalpha()
+    ) and len(set(topic) & set(line) - set("的了是有一个那就和你我")) < 2:
+        return ""
+    return line if line[-1] in "！!？?" else line + "。"
+
+
+def topic_plan(history, day, preference, unanswered, jokes, interests=None):
     """history is ordered by first playback. Don't use another day as a reason to reset."""
     today = [tag for d, tag in history if d == day]
     if len(today) >= {"少聊": 2, "多聊": 6}.get(preference, 4) or (unanswered and today):
@@ -55,7 +107,9 @@ def topic_plan(history, day, preference, unanswered, jokes):
             if content and tag not in used:
                 return tag, OPENING + "记住这是外号或原话，别改变指代，别编人物和场景。顺着这个共同梗接一句：" + content + "。" + ASIDE
     for col in range(len(TOPICS[0]) - 1):
-        for row in TOPICS:
+        for row in sorted(TOPICS, key=lambda r: -(interests or {}).get(r[0], 0)):
+            if (interests or {}).get(row[0], 0) <= -2:
+                continue
             tag = row[0] + "/" + str(col)
             if tag not in used and row[0] not in recent:
                 ask = not unanswered and (not today or len(today) == 4) and col != 2
@@ -228,6 +282,11 @@ def check_short_reply(text, reply, previous):
             if re.search("没去|你没|你不|活该|肯定|白费", reply) or len(reply) < 10:
                 return "那么多心思花进去了，换这个结果，真替你委屈。"
     if mode == "玩笑" and not UNFRIENDLY.search(reply):
+        # Avoid carrying the sunrise example from the persona card into unrelated jokes.
+        if ("闹钟" in text and re.search("日出|太阳", line)
+                and not re.search("日出|太阳|天亮|早起|天气|晴天|晒", text)):
+            options = ("这闹钟把贪睡功能用在自己身上了。", "它还挺准，每天准时迟到。")
+            return next((s for s in options if s not in previous), options[-1])
         # Stop at a complete setup and punch line instead of explaining the joke.
         clauses = re.split("[，；]", line)
         if len(clauses) >= 3 and len(clauses[0]) + len(clauses[1]) >= 12 and not re.search("[“‘：]", line):

@@ -632,6 +632,49 @@ class RoadbookRepository:
                     pass
         return None
 
+    async def driving_minutes(self, origin, nodes) -> int | None:
+        """A read-only road estimate through the actual intermediate milestones."""
+        from .trip_manager import wgs84_to_gcj02
+
+        if not self.has_amap or not nodes:
+            return None
+
+        def point(lat, lng):
+            y, x = wgs84_to_gcj02(float(lat), float(lng))
+            return f"{x:.6f},{y:.6f}"
+
+        chain = [point(n["lat"], n["lng"]) for n in nodes]
+        params = {"key": self.amap_key, "origin": point(*origin), "destination": chain[-1],
+                  "strategy": 0, "extensions": "base"}
+        if len(chain) > 1:
+            params["waypoints"] = ";".join(chain[:-1])
+        async with httpx.AsyncClient(trust_env=False, timeout=3.5) as client:
+            data = await self._amap_get(client, "https://restapi.amap.com/v3/direction/driving", params)
+        paths = (data.get("route") or {}).get("paths") or []
+        if str(data.get("status")) != "1" or not paths:
+            return None
+        seconds = int(paths[0].get("duration") or 0)
+        return math.ceil(seconds / 60) if 0 < seconds <= 86400 else None
+
+    async def lodging_near(self, node, *, online: bool):
+        """Return map listings, never represent a POI as confirmed room inventory."""
+        from .trip_manager import wgs84_to_gcj02
+
+        lat, lng = float(node["lat"]), float(node["lng"])
+        if online and self.has_amap:
+            try:
+                result = await self.query_amap_weather_or_poi(
+                    "poi", "酒店", *wgs84_to_gcj02(lat, lng), radius_m=5000
+                )
+                names = [p["name"] for p in result.get("pois", [])
+                         if "住宿" in str(p.get("type")) and p.get("name") and p["distance_km"] <= 5]
+                if names:
+                    return "高德地点", names[:3]
+            except (httpx.HTTPError, TypeError, KeyError, AttributeError, ValueError):
+                pass
+        rows = await asyncio.to_thread(self.search_ahead_places, lat, lng, "oxygen_hotel", 5)
+        return "离线路书", [row["name"] for row in rows[:3]]
+
     async def query_amap_weather_or_poi(
         self,
         action: str,

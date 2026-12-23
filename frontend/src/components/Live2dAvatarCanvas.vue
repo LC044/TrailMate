@@ -1039,7 +1039,7 @@ function bindLive2dRealtimeHooks(model: any) {
       const blocked = !props.allowAttention || props.quietMotion || props.emotion === 'warn' ||
         props.parkingPose || document.hidden || speaking || mao.active ||
         internal.motionManager.state.currentGroup === '' || now < pointerUntil
-      attention.update(core, now, blocked || props.status === 'speaking' ? undefined : props.status, !!props.cruising)
+      attention.update(core, now, blocked ? undefined : props.status, !!props.cruising)
       mao.update(core, now)
     }
   })

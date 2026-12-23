@@ -5,7 +5,7 @@ export function isMaoRequest(kind?: Gesture): kind is MaoRequest {
   return kind === 'cover' || kind === 'look_left' || kind === 'look_right'
 }
 export type Gesture = MaoRequest | Action | 'greeting' | 'special' | 'cancel'
-export interface GestureEvent { kind: Gesture; seq: number }
+export interface GestureEvent { kind: Gesture; seq: number; automatic?: boolean }
 
 const gestures = ['cover', 'look_left', 'look_right', 'walk', 'spin', 'wave', 'greeting', 'special', 'cancel'] as const
 export function isGesture(value: unknown): value is Gesture {

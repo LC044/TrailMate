@@ -7,6 +7,7 @@ L2 跨天旅程编年史 + L3 车主画像与共同梗库 + 混合时空召回�
 
 from __future__ import annotations
 
+import json
 import re
 import time
 from pathlib import Path
@@ -208,20 +209,24 @@ class MemoryRecallEngine:
             )
             conn.commit()
 
-    def get_active_prefetch_brief(self) -> str:
+    def ahead_key(self, node: dict[str, Any]) -> str:
+        return json.dumps([self.trip_id, node.get("id"), node.get("name"), node.get("lat"), node.get("lng")])
+
+    def get_active_prefetch_brief(self, ahead: list[dict[str, Any]]) -> str:
+        keys = [self.ahead_key(node) for node in ahead[:2]]
+        if not keys:
+            return ""
         with connect_memory_db(self.db_path) as conn:
             rows = conn.execute(
                 """
-                SELECT target_name, payload_text
+                SELECT cache_key, target_name, payload_text
                 FROM prefetch_cache
-                WHERE expires_at >= datetime('now', 'localtime')
-                ORDER BY fetched_at DESC
-                LIMIT 3
-                """
+                WHERE expires_at > datetime('now', 'localtime') AND cache_key IN (?, ?)
+                """,
+                (keys[0], keys[-1]),
             ).fetchall()
-        if not rows:
-            return ""
-        return "；".join(f"{r['target_name']}:{r['payload_text']}" for r in rows)
+        by_key = {r["cache_key"]: f"{r['target_name']}:{r['payload_text']}" for r in rows}
+        return "；".join(by_key[k] for k in keys if k in by_key)
 
     # ---------------- 核心：单轮混合时空记忆召回 ----------------
     def recall_for_turn(

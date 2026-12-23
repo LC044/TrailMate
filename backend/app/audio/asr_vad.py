@@ -68,6 +68,7 @@ class LocalASRVADService:
         self._running = False
         self._task: asyncio.Task[None] | None = None
 
+        self.mic_active = False
         self.on_speech_onset: Callable[[], Awaitable[None]] | None = None
         self.on_barge_in: Callable[[], Awaitable[None]] | None = None
         self.on_utterance: Callable[[str, str], Awaitable[None]] | None = None
@@ -1078,6 +1079,7 @@ class LocalASRVADService:
                         last_voice_ts = now
                         speech_buf.append(chunk)
 
+                        self.mic_active = True
                         if not onset_fired:
                             onset_fired = True
                             if self.on_speech_onset:
@@ -1124,5 +1126,8 @@ class LocalASRVADService:
                                             await self.on_wake_event(res)
                                         await self.on_utterance(str(res["text"]), str(res.get("emotion", "neutral")))
                             speech_buf.clear()
+                        self.mic_active = speaking
         except Exception:
             return
+        finally:
+            self.mic_active = False

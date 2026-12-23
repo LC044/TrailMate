@@ -35,7 +35,7 @@ class CognitiveLoadEstimator:
         self.window_sec = window_sec
         self._samples: deque[tuple[float, float, float]] = deque()  # (monotonic_ts, speed_kmh, heading_deg)
 
-    def push_sample(self, speed_kmh: float, heading_deg: float, now_mono: float | None = None) -> tuple[CognitiveLoadLevel, float, float]:
+    def push_sample(self, speed_kmh: float, heading_deg: float, now_mono: float | None = None, *, night: bool | None = None) -> tuple[CognitiveLoadLevel, float, float]:
         ts = now_mono if now_mono is not None else time.monotonic()
         self._samples.append((ts, float(speed_kmh), float(heading_deg)))
         cutoff = ts - self.window_sec
@@ -60,20 +60,24 @@ class CognitiveLoadEstimator:
         minute = time.localtime().tm_min
         is_night = (hour > 19 or (hour == 19 and minute >= 30)) or (hour < 6)
 
-        if speed_kmh > 95.0 or (yaw_sum >= 200.0 and speed_kmh >= 18.0) or decel_3s >= 25.0:
+        if night is not None:
+            is_night = night
+        # Require continuous observations. Speed alone cannot establish a clear road.
+        recent = [p for p in pts if ts - p[0] <= 65]
+        speeds = [p[1] for p in recent]
+        steady = (
+            not is_night and yaw_sum < 15 and min(speeds) >= 72 and max(speeds) <= 110
+            and max(speeds) - min(speeds) <= 6 and ts - recent[0][0] >= 60
+            and all(b[0] - a[0] <= 3 for a, b in zip(recent, recent[1:]))
+        )
+        if (speed_kmh > 95.0 and not steady) or (yaw_sum >= 200.0 and speed_kmh >= 18.0) or decel_3s >= 25.0:
             level: CognitiveLoadLevel = "high"
         elif is_night or speed_kmh >= 72.0 or yaw_sum >= 110.0:
             level = "medium"
         else:
             level = "low"
 
-        recent = [p for p in pts if ts - p[0] <= 65]
-        speeds = [p[1] for p in recent]
-        self.stable_cruise = (
-            level == "medium" and not is_night and yaw_sum < 15 and min(speeds) >= 72
-            and max(speeds) - min(speeds) <= 6 and ts - recent[0][0] >= 60
-            and all(b[0] - a[0] <= 3 for a, b in zip(recent, recent[1:]))
-        )
+        self.stable_cruise = steady and level == "medium"
         return (level, round(yaw_sum, 1), round(decel_3s, 1))
 
     def reset(self) -> None:
@@ -153,6 +157,10 @@ class WorldStateBlackboard:
         self.local_time_str = time.strftime("%H:%M", lt)
         self.is_night_driving = (lt.tm_hour > 19 or (lt.tm_hour == 19 and lt.tm_min >= 30)) or (lt.tm_hour < 6)
 
+        if telemetry.get("gps_source") == "mock_g318" and telemetry.get("scenario_name") == "highway":
+            self.local_time_str = "10:30"
+            self.is_night_driving = False
+
         self.lat = float(telemetry.get("lat", self.lat))
         self.lng = float(telemetry.get("lng", self.lng))
         self.altitude_m = float(telemetry.get("altitude_m", self.altitude_m))
@@ -201,10 +209,14 @@ class WorldStateBlackboard:
             self.available_cameras = available_cameras
         if self.off_route or self.gps_unavailable:
             self.prefetched_brief = ""
-        elif prefetched_brief:
+        else:
             self.prefetched_brief = prefetched_brief
 
-        load_lvl, yaw_sum, decel = self._load_estimator.push_sample(self.speed_kmh, self.heading_deg, now_mono=mono)
+        if self.gps_unavailable:
+            self._load_estimator.reset()
+        load_lvl, yaw_sum, decel = self._load_estimator.push_sample(
+            self.speed_kmh, self.heading_deg, now_mono=mono, night=self.is_night_driving
+        )
         self.stable_cruise = self._load_estimator.stable_cruise
         self.cognitive_load = load_lvl
         self.yaw_change_2min_deg = yaw_sum

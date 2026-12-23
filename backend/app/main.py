@@ -53,6 +53,7 @@ from .brain import (
     resolve_identity,
 )
 from .brain.companion import TripCompanion
+from .brain.cognition_demo import replay_cognition
 from .brain.expression import STATES, STYLES, custom_command, expression_command
 from .brain.playback import Playback
 from .brain.parking import ParkingStateManager
@@ -367,7 +368,9 @@ class TrailMateOrchestrator:
             resolve_local_model=self.fast_brain.ensure_local_ollama,
             llm_router=self.llm_router,
         )
-        self.slow_brain.companion = self.companion
+        self.gatekeeper.cognition = self.slow_brain.bind_companion(self.companion)
+        self.gatekeeper.cognition_busy = lambda: self.trailmate_status != "idle" or self._playback is not None
+        self.slow_brain.dialogue_busy = self.gatekeeper.cognition_busy
         self.vision_scout = ManeuverAndVisionScout(
             cfg=settings,
             blackboard=self.blackboard,
@@ -375,7 +378,7 @@ class TrailMateOrchestrator:
             llm_router=self.llm_router,
             timeline_service=self.timeline,
             resolve_local_model=self.fast_brain.ensure_local_ollama,
-            on_proactive_speak=self._handle_proactive_dispatch,
+            on_proactive_speak=self._handle_scout_dispatch,
             is_busy_fn=lambda: self.trailmate_status != "idle" or self._playback is not None,
             gatekeeper=self.gatekeeper,
             on_visual_snapshot=self._handle_scout_snapshot,
@@ -388,7 +391,10 @@ class TrailMateOrchestrator:
 
         # 绑定端侧语音生命周期：t=0ms 开口锁帧 + >250ms 毫秒级打断 + 唤醒应答 + 说完转字
         self.asr_vad.on_speech_onset = self.handle_speech_onset
-        self.asr_vad.on_barge_in = self.interrupt_speaking
+        self.asr_vad.on_barge_in = self.user_interrupt
+        self._recording_clients: set[str] = set()
+        self._recognizing = 0
+        self.gatekeeper.input_busy = lambda: bool(self._recording_clients) or self._recognizing > 0 or self.asr_vad.mic_active
         self.asr_vad.on_utterance = self._handle_mic_utterance
         self.asr_vad.on_wake_event = self._handle_wake_event
 
@@ -760,7 +766,7 @@ class TrailMateOrchestrator:
         self.blackboard._load_estimator.reset()
         self.companion = TripCompanion(settings.db_path, self.active_trip_id)
         self.gatekeeper.companion = self.companion
-        self.slow_brain.companion = self.companion
+        self.gatekeeper.cognition = self.slow_brain.bind_companion(self.companion)
         self.parking = ParkingStateManager(settings, self.companion, self.timeline, self.gatekeeper)
 
     def switch_active_trip_context(self, new_trip_id: str) -> dict[str, Any]:
@@ -809,7 +815,9 @@ class TrailMateOrchestrator:
         self.gps.state.continuous_driving_min = round(self.parking.state.drive / 60, 1)
         tel = self.gps.hud_telemetry()
         if tel["gps_fix_fresh"]:
-            route_ctx = self.roadbook.get_route_context(tel["lat"], tel["lng"], tel["altitude_m"])
+            simulated_day = tel["gps_source"] == "mock_g318" and tel.get("scenario_name") == "highway"
+            route_ctx = self.roadbook.get_route_context(tel["lat"], tel["lng"], tel["altitude_m"],
+                                                        **({"now_hhmm": "10:30"} if simulated_day else {}))
             climb_30m = self.roadbook.get_altitude_climb_30m(
                 tel["altitude_m"], trip_id=self.active_trip_id, is_simulated=tel["simulated"],
             )
@@ -831,7 +839,7 @@ class TrailMateOrchestrator:
             quiet_remaining_min=self.gatekeeper.quiet_remaining_min,
             last_user_active_mono=self.gatekeeper.last_user_active_mono,
             available_cameras=self.camera_rig.available_slots,
-            prefetched_brief="" if not tel["gps_fix_fresh"] or route_ctx.get("off_route") else self.recall.get_active_prefetch_brief(),
+            prefetched_brief="" if not tel["gps_fix_fresh"] or route_ctx.get("off_route") else self.recall.get_active_prefetch_brief(route_ctx.get("ahead") or []),
         )
         return route_ctx
 
@@ -891,6 +899,7 @@ class TrailMateOrchestrator:
             "auto_moss_hazard": self.auto_moss_hazard,
             "companion_identity": self.get_companion_identity(),
             "trip_profile": {
+                "overnight_stop": self.gatekeeper.cognition.planner.current(self.blackboard) if self.gatekeeper.cognition else "",
                 "trip_id": prof["trip_id"],
                 "trip_title": prof["trip_title"],
                 "origin_name": prof["origin_name"],
@@ -1049,7 +1058,9 @@ class TrailMateOrchestrator:
 
     async def handle_speech_onset(self) -> dict[str, Any]:
         """主驾开口初帧 (t=0ms)：立即冻结多视角相机画面与此刻海拔经纬度！"""
+        self.gatekeeper.voice_onset()
         self.vision_scout.yield_to_dialogue()
+        self.slow_brain.yield_to_dialogue()
         tel = self.gps.state
         nearest_name = (
             self.blackboard.nearest_milestone["name"]
@@ -1069,6 +1080,12 @@ class TrailMateOrchestrator:
             "altitude_m": latch.altitude_m,
             "slots": list(latch.frames.keys()),
         }
+
+    async def user_interrupt(self):
+        self.gatekeeper.voice_onset()
+        if self._playback and self._playback.priority == "P2":
+            self.gatekeeper.interrupted(time.monotonic())
+        return await self.interrupt_speaking()
 
     async def interrupt_speaking(self) -> dict[str, Any] | None:
         """毫秒级本地打断 (Barge-in)：终止当前生成协程、按 sentence_ack 截断记忆并通知平板静音。"""
@@ -1195,6 +1212,16 @@ class TrailMateOrchestrator:
             return False
         if p.priority == "P0":
             return True
+        if not p.sent and self.gatekeeper.receiving_speech(time.monotonic()):
+            return False
+        if p.kind in ("scout_periodic_discovery", "scout_tunnel_exit") and (
+            self.blackboard.no_photo_zone or self.blackboard.gps_unavailable
+        ):
+            return False
+        if p.kind == "cognition_offer":
+            engine, offer = self.gatekeeper.cognition, self.gatekeeper.active_offer
+            if not engine or not offer or not engine.valid(offer, self.blackboard, time.monotonic()):
+                return False
         parking = self.gatekeeper.parking
         if parking and (parking.sleeping or (p.priority == "P2" and parking.suppress_chat)):
             return False
@@ -1230,6 +1257,11 @@ class TrailMateOrchestrator:
                 companion.rapport.heard(spoken_text, self.blackboard.trip_day)
             self.follow_up_until = time.monotonic() + 12 if spoken_text.endswith(("？", "?")) else 0.0
         self._finish_playback()
+
+    async def _handle_scout_dispatch(self, kind, priority, prompt, auto_photo):
+        if priority == "P2" and kind in ("scout_periodic_discovery", "scout_tunnel_exit"):
+            return self.gatekeeper.queue_scene(kind, prompt, time.monotonic())
+        return await self._handle_proactive_dispatch(kind, priority, prompt, auto_photo)
 
     async def _handle_proactive_dispatch(
         self, trigger_type: str, priority: PriorityTier, prompt: str, auto_photo: bool,
@@ -1344,6 +1376,7 @@ class TrailMateOrchestrator:
             await self.broadcast(
                 {
                     "type": "audio_chunk",
+                    "initiative": self._playback.kind if self._playback and self._playback.turn == turn_uid else "",
                     "turn_id": turn_uid,
                     "sentence_index": sentence_index,
                     "is_sentence_tail": (idx == total_chunks - 1),
@@ -1463,7 +1496,8 @@ class TrailMateOrchestrator:
     ) -> None:
         await self.interrupt_speaking()
         if not is_proactive:
-            self.gatekeeper.mark_user_active()
+            self.gatekeeper.mark_user_active(text=user_text)
+            self.slow_brain.yield_to_dialogue()
             await self.broadcast({"type": "user_transcript", "text": user_text, "voice_id": voice_id,
                                   "voice_emotion": voice_emotion})
 
@@ -1503,6 +1537,7 @@ class TrailMateOrchestrator:
             "assistant_self_ref": ident["assistant_self_ref"],
             "trip_profile": self._cached_trip_profile,
             "guide_snippets": guide_snippets,
+            "overnight_stop": self.gatekeeper.cognition.planner.current(self.blackboard) if self.gatekeeper.cognition else "",
         }
 
     async def handle_cockpit_tool(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
@@ -1744,11 +1779,23 @@ class TrailMateOrchestrator:
                 now_hhmm=ref_hhmm,
             )
             dl = r_ctx.get("daylight_window") or {}
+            engine = self.gatekeeper.cognition
+            evidence = {}
+            if engine and not ref_hhmm:
+                try:
+                    await asyncio.wait_for(engine.planner.prepare(self.blackboard), 6)
+                except TimeoutError:
+                    pass
+                if engine is self.gatekeeper.cognition:
+                    evidence = {"confirmed_stop": engine.planner.current(self.blackboard),
+                                "map_options":engine.planner.view(self.blackboard),
+                                "inventory":"仅为地图或路书地点，未核实空房，不得声称已预订"}
             return {
                 "ok": True,
                 "current_section": r_ctx.get("current_section"),
                 "current_altitude_m": int(self.blackboard.altitude_m),
                 **dl,
+                **evidence,
             }
 
         if name == "record_expense_or_energy":
@@ -1939,8 +1986,18 @@ class TrailMateOrchestrator:
             is_moss_takeover = bool(use_moss and self.tts.voice_preset != "moss")
 
             user_turn_uid = ""
+            prepared_reply = None
             if not is_proactive:
                 user_turn_uid = self.working_memory.append_user_turn(user_text, self.blackboard.trip_day)
+                if self.gatekeeper.cognition:
+                    engine = self.gatekeeper.cognition
+                    if not force_photo and not requested_slots:
+                        prepared_reply = engine.prepared_reply(user_text, self.blackboard, time.monotonic())
+                        if not prepared_reply:
+                            prepared_reply = await engine.planner.listen(user_text, self.blackboard)
+                        if engine is not self.gatekeeper.cognition:
+                            return
+                    engine.observe(user_text, self.blackboard.trip_day, user_turn_uid, time.monotonic())
 
             turn_uid = self.working_memory.begin_assistant_turn(self.blackboard.trip_day, require_ack=is_proactive or bool(self.clients))
             if is_proactive and self._playback:
@@ -1958,7 +2015,7 @@ class TrailMateOrchestrator:
                 await self.broadcast({"type": "turn_complete", "turn_id": turn_uid})
                 return
 
-            local_reply = expression_reply
+            local_reply = expression_reply or prepared_reply
             gesture = None if is_proactive or force_photo or requested_slots or expression_reply else direct_gesture(user_text)
             if gesture:
                 kind, reply = gesture
@@ -1966,7 +2023,7 @@ class TrailMateOrchestrator:
                 local_reply = reply if result["ok"] else "先专心看路，等会儿再表演。"
                 if result.get("error") == "requires_mao":
                     local_reply = "这个动作需要切到星瞳的二维形象。"
-            elif not is_proactive and not expression_reply:
+            elif not is_proactive and not local_reply:
                 if (from_voice and self.blackboard.cognitive_load == "low"
                         and user_text.strip("。！？?， ") in {"你在听吗", "你在听我说吗", "听我说", "我想想", "让我想想"}):
                     local_reply = "嗯，我在听。" if "听" in user_text else "好，慢慢想。"
@@ -1977,7 +2034,7 @@ class TrailMateOrchestrator:
                     local_reply = "延时摄影目前已关闭，可以在设置里开启。"
                 if not local_reply:
                     local_reply = self.companion.listen(user_text, self.blackboard, voice_emotion, time.monotonic())
-            elif is_proactive and proactive_kind in ("road_radio", "travel_story", "travel_wish", "parking_alarm", "parking_welcome"):
+            elif is_proactive and proactive_kind in ("cruise_aside", "road_radio", "travel_story", "travel_wish", "parking_alarm", "parking_welcome", "cognition_offer"):
                 local_reply = user_text
 
             # 1. 极速静默切换快筛拦截 (<5ms)
@@ -1993,6 +2050,8 @@ class TrailMateOrchestrator:
                 local_emotion = "calm" if intent.is_quiet_cmd or reply == "好。" or use_moss else "happy"
                 if not use_moss and self.blackboard.cognitive_load == "low":
                     local_emotion = self.companion.rapport.presence.tone(local_emotion)
+                if is_proactive and proactive_kind in ("cruise_aside", "travel_story", "cognition_offer"):
+                    local_emotion = "care" if proactive_kind == "cognition_offer" and not use_moss else "calm"
                 await self.broadcast(
                     {
                         "type": "avatar_emotion",
@@ -2920,7 +2979,7 @@ async def post_chat(req: ChatRequest) -> dict[str, Any]:
 
 @app.post("/api/interrupt")
 async def post_interrupt() -> dict[str, Any]:
-    trunc = await orchestrator.interrupt_speaking()
+    trunc = await orchestrator.user_interrupt()
     return {"interrupted": True, "turn_alignment": trunc}
 
 
@@ -3678,6 +3737,65 @@ async def post_star_timelapse_to_capsule(frame_id: int) -> dict[str, Any]:
     return {"ok": True, "capsule": cap}
 
 
+@app.get("/api/proactive/cognition")
+async def get_cognition_state() -> dict[str, Any]:
+    engine = orchestrator.gatekeeper.cognition
+    return {"enabled": bool(engine), "initiative": orchestrator.gatekeeper.diagnostics(),
+            "preemptions": orchestrator.slow_brain.preemptions,
+            **(engine.snapshot(time.monotonic()) if engine else {})}
+
+
+class OvernightAction(BaseModel):
+    trip: str
+    day: int
+    action: Literal["preview", "confirm", "clear"]
+    token: str = ""
+    index: int | None = None
+
+
+@app.post("/api/proactive/overnight")
+async def overnight_action(req: OvernightAction) -> dict[str, Any]:
+    engine = orchestrator.gatekeeper.cognition
+    bb = orchestrator.blackboard
+    if not engine or (req.trip, req.day) != (bb.trip_id, bb.trip_day):
+        return {"note": "关怀已关闭或旅程有变化，请刷新。"}
+    plan = engine.planner
+    note = ""
+    if req.action == "preview":
+        try:
+            await asyncio.wait_for(plan.prepare(bb), timeout=10)
+        except TimeoutError:
+            note = "查询超时，稍后再试。"
+        if engine is not orchestrator.gatekeeper.cognition or (req.trip, req.day) != (bb.trip_id, bb.trip_day):
+            return {"note": "旅程已变化，请刷新。"}
+    elif req.action == "confirm" and req.index is None:
+        return {"note": "请先选择落脚城镇。"}
+    else:
+        note = plan.commit(bb, req.token, None if req.action == "clear" else req.index)
+    return {"note": note, **plan.snapshot(bb)}
+
+
+class InterestConsent(BaseModel):
+    enabled: bool
+
+
+@app.post("/api/proactive/interests")
+async def set_interest_consent(req: InterestConsent) -> dict[str, Any]:
+    engine = orchestrator.gatekeeper.cognition
+    if not engine or not engine.interests.enable(req.enabled):
+        return {"ok": False}
+    engine.cancel()
+    return {"ok": True, "enabled": bool(engine.interests.weights)}
+
+
+@app.get("/api/proactive/cognition/replay")
+async def get_cognition_replay() -> dict[str, Any]:
+    gps = orchestrator.gps
+    if gps.mode == "real" or gps.is_phone_push_active() or gps.state.gps_source != "mock_g318":
+        return {"steps": []}
+    return {"steps": replay_cognition()}
+
+
 @app.post("/api/proactive/demo")
 async def post_proactive_demo(req: ProactiveDemoRequest) -> dict[str, Any]:
     await orchestrator.gatekeeper.trigger_demo_event(req.kind)
@@ -3869,57 +3987,61 @@ async def post_transcribe_wav(
     browser_text: str = Form("", max_length=2048),
     browser_emotion: str = Form("neutral", max_length=24),
 ) -> dict[str, Any]:
-    requests = orchestrator.voice_requests
-    stale = {"ok": False, "rejected_reason": "superseded"}
-    trip = orchestrator.active_trip_id
-    if not requests.accept(client, seq):
-        return stale
-    asr = orchestrator.asr_vad
-    browser_result = None
-    if isinstance(browser_text, str) and browser_text.strip():
-        emotion = browser_emotion if browser_emotion in ("happy", "tired") else "neutral"
-        browser_result = (asr.vocab.apply(browser_text.strip()), emotion)
-    if file is not None:
-        res = await asr.transcribe_wav_bytes_detailed(
-            await file.read(), bypass_wakeword=source == "manual", browser_result=browser_result
-        )
-    elif browser_result:
-        if asr.voiceprint_enabled or asr.wakeword.enabled:
-            return {"ok": False, "rejected_reason": "audio_required"}
-        text, emotion = browser_result
-        if asr.is_tts_self_echo(text, 0.0):
-            return {"ok": False, "rejected_reason": "tts_self_echo"}
-        res = {"ok": True, "text": text, "emotion": emotion}
-    else:
-        return {"ok": False, "rejected_reason": "empty_transcript"}
-    bypass_wake = source == "manual"
-    if (await request.is_disconnected() or trip != orchestrator.active_trip_id
-            or (client and requests.latest.get(client) != seq)):
-        return stale
-    if res.get("ok"):
-        if res.get("wake_only") or res.get("sleep_dismiss"):
-            await orchestrator._handle_wake_event(res)
-            return res
-        if res.get("woke_this_turn"):
-            await orchestrator._handle_wake_event(res)
-    text = str(res.get("text") or "").strip()
-    emo = str(res.get("emotion") or "neutral")
-    if res.get("ok") and text:
-        names = orchestrator.asr_vad.wakeword.get_status()["active_keywords"]
-        names = [*names, str(orchestrator.get_companion_identity().get("assistant_name") or "")]
-        choosing = mode == "group" and time.monotonic() < orchestrator.expression_until
-        selected = choosing and expression_command(text, "", choosing=True) in STATES
-        if not addressed(text, names, mode, explicit=bypass_wake or selected or bool(res.get("woke_this_turn")),
-                         follow_up=time.monotonic() < orchestrator.follow_up_until):
-            return {"ok": False, "rejected_reason": "not_addressed"}
-        orchestrator.follow_up_until = 0
-        if file is None:
-            # A text-only journal entry must never attach the previous recording.
-            asr._last_pcm16_wav = None
-        text = res["text"] = repair(text)
-        await orchestrator.submit_dialogue(text, is_proactive=False, voice_emotion=emo, from_voice=True,
-                                           voice_id=f"{client}:{seq}" if client else "")
-    return res
+    orchestrator._recognizing += 1
+    try:
+        requests = orchestrator.voice_requests
+        stale = {"ok": False, "rejected_reason": "superseded"}
+        trip = orchestrator.active_trip_id
+        if not requests.accept(client, seq):
+            return stale
+        asr = orchestrator.asr_vad
+        browser_result = None
+        if isinstance(browser_text, str) and browser_text.strip():
+            emotion = browser_emotion if browser_emotion in ("happy", "tired") else "neutral"
+            browser_result = (asr.vocab.apply(browser_text.strip()), emotion)
+        if file is not None:
+            res = await asr.transcribe_wav_bytes_detailed(
+                await file.read(), bypass_wakeword=source == "manual", browser_result=browser_result
+            )
+        elif browser_result:
+            if asr.voiceprint_enabled or asr.wakeword.enabled:
+                return {"ok": False, "rejected_reason": "audio_required"}
+            text, emotion = browser_result
+            if asr.is_tts_self_echo(text, 0.0):
+                return {"ok": False, "rejected_reason": "tts_self_echo"}
+            res = {"ok": True, "text": text, "emotion": emotion}
+        else:
+            return {"ok": False, "rejected_reason": "empty_transcript"}
+        bypass_wake = source == "manual"
+        if (await request.is_disconnected() or trip != orchestrator.active_trip_id
+                or (client and requests.latest.get(client) != seq)):
+            return stale
+        if res.get("ok"):
+            if res.get("wake_only") or res.get("sleep_dismiss"):
+                await orchestrator._handle_wake_event(res)
+                return res
+            if res.get("woke_this_turn"):
+                await orchestrator._handle_wake_event(res)
+        text = str(res.get("text") or "").strip()
+        emo = str(res.get("emotion") or "neutral")
+        if res.get("ok") and text:
+            names = orchestrator.asr_vad.wakeword.get_status()["active_keywords"]
+            names = [*names, str(orchestrator.get_companion_identity().get("assistant_name") or "")]
+            choosing = mode == "group" and time.monotonic() < orchestrator.expression_until
+            selected = choosing and expression_command(text, "", choosing=True) in STATES
+            if not addressed(text, names, mode, explicit=bypass_wake or selected or bool(res.get("woke_this_turn")),
+                             follow_up=time.monotonic() < orchestrator.follow_up_until):
+                return {"ok": False, "rejected_reason": "not_addressed"}
+            orchestrator.follow_up_until = 0
+            if file is None:
+                # A text-only journal entry must never attach the previous recording.
+                asr._last_pcm16_wav = None
+            text = res["text"] = repair(text)
+            await orchestrator.submit_dialogue(text, is_proactive=False, voice_emotion=emo, from_voice=True,
+                                               voice_id=f"{client}:{seq}" if client else "")
+        return res
+    finally:
+        orchestrator._recognizing -= 1
 
 
 @app.get("/api/audio/asr_vocab")
@@ -4056,6 +4178,11 @@ async def ws_hud_endpoint(ws: WebSocket) -> None:
             mtype = msg.get("type")
             if mtype == "speech_onset":
                 await orchestrator.handle_speech_onset()
+            elif mtype == "speech_active":
+                if msg.get("active") is True:
+                    orchestrator._recording_clients.add(owner)
+                else:
+                    orchestrator._recording_clients.discard(owner)
             elif mtype == "quiet_listener":
                 if msg.get("enabled") is True:
                     orchestrator.gatekeeper.quiet_listeners.add(owner)
@@ -4070,7 +4197,7 @@ async def ws_hud_endpoint(ws: WebSocket) -> None:
                                                   "owner": owner, "held": phase == "hold"}, exclude=ws)
                 else:
                     pending_hold = ""
-                    await orchestrator.interrupt_speaking()
+                    await orchestrator.user_interrupt()
             elif mtype == "sentence_ack":
                 orchestrator.on_sentence_ack(
                     turn_uid=str(msg.get("turn_id", "")),
@@ -4092,6 +4219,7 @@ async def ws_hud_endpoint(ws: WebSocket) -> None:
         pass
     finally:
         orchestrator.clients.discard(ws)
+        orchestrator._recording_clients.discard(owner)
         orchestrator.gatekeeper.quiet_listeners.discard(owner)
         if pending_hold:
             await orchestrator.broadcast({"type": "playback_hold", "turn_id": pending_hold,

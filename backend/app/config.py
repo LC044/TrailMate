@@ -88,6 +88,8 @@ class Settings(BaseSettings):
     llm_first_token_timeout_sec: float = 8.5
     silence_trigger_minutes: float = 15.0
     fatigue_driving_minutes: float = 90.0
+    cognition_enabled: bool = True
+    cognition_model_enabled: bool = True
     parking_brief_sec: int = 15
     parking_visit_sec: int = 180
     parking_extended_sec: int = 900

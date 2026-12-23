@@ -122,6 +122,18 @@ SIM_SCENARIOS: dict[str, dict[str, Any]] = {
             (30.0365, 101.4847, 3460, 58, None),
         ],
     },
+    "highway": {
+        "title": "白天高速 · 100 km/h 稳定巡航 → 减速出弯 → 恢复",
+        "default_day": 1,
+        "hairpin": False,
+        "waypoints": [
+            (34.30, 108.90 - i * 0.068, 410, 100 + i % 2, None) for i in range(6)
+        ] + [
+            (34.29, 108.51, 412, 62, "L2"),
+            (34.26, 108.48, 412, 50, "L3"),
+            (34.26, 108.41, 412, 100, None),
+        ],
+    },
     "litang_cruise": {
         "title": "Day4 理塘毛娅大草原至海子山姊妹湖 (4014m ➔ 4685m 平直巡航接梗)",
         "default_day": 4,

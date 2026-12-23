@@ -6,10 +6,11 @@ from pathlib import Path
 from ..database import migrate_database
 
 
-def connect_memory_db(db_path: Path | str) -> sqlite3.Connection:
-    conn = sqlite3.connect(db_path, timeout=15.0)
+def connect_memory_db(db_path: Path | str, *, nonblocking: bool = False) -> sqlite3.Connection:
+    conn = sqlite3.connect(db_path, timeout=0 if nonblocking else 15.0)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA busy_timeout = 8000;")
+    if not nonblocking:
+        conn.execute("PRAGMA busy_timeout = 8000;")
     if str(db_path) != ":memory:":
         conn.execute("PRAGMA journal_mode = WAL;")
         conn.execute("PRAGMA synchronous = NORMAL;")

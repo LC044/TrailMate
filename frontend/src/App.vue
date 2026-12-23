@@ -56,6 +56,7 @@ const {
   setAudioDucked,
   holdSpeech,
   setQuietListener,
+  setSpeechActive,
   notifySpeechOnset,
   sendUserText,
   sendInterrupt,
@@ -105,6 +106,7 @@ function openSettingsDrawer(tab: 'trip' | 'vocab' | 'models' | 'preflight') {
 
 const isCruiseMode = computed(() => tripProfile.route_mode === 'cruise')
 const routeLabel = computed(() => isCruiseMode.value ? '自由巡航' :
+  tripProfile.overnight_stop ? `今日 → ${tripProfile.overnight_stop}` :
   `${tripProfile.origin_name} → ${tripProfile.destination_name}`)
 
 const parkingLabel = computed(() => {
@@ -259,6 +261,7 @@ async function toggleQuiet() {
       :wakeword="wakeword"
       :assistant-name="companionIdentity.assistant_name"
       @speech-onset="notifySpeechOnset"
+      @speech-active="setSpeechActive"
       @soft-duck="setAudioDucked"
       @hold-speech="holdSpeech"
       @quiet-listener="setQuietListener"
@@ -319,6 +322,8 @@ async function toggleQuiet() {
             <HudIcon name="stop" :size="21" />
           </button>
           <WindowSnap
+            :key="tripProfile.trip_id"
+            :trip-id="tripProfile.trip_id"
             :snapshot="latestSnapshot"
             :trip-day="blackboard.trip_day"
             :capsules="capsules"

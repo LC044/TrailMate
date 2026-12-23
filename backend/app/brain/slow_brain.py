@@ -24,6 +24,7 @@ from ..llm_usage import complete_chat
 from ..memory import CapsuleService, MemoryRecallEngine, WorkingMemory
 from ..roadbook import RoadbookRepository
 from .llm_router import LLMRouterManager, _needs_system_proxy, _should_disable_reasoning
+from .cognition import Cognition
 
 NICKNAME_PATTERNS = [
     re.compile(r"(?:管|叫|给)?(?:这台|咱这|我们的|这辆)?(?:车|旅行者|捷途)[^\n，。！？]{0,6}(?:叫|起名|外号)[“\"『']?([\u4e00-\u9fffA-Za-z0-9]{2,8})[”\"』']?"),
@@ -75,10 +76,47 @@ class SlowBrain:
         self.llm_router = llm_router or LLMRouterManager(cfg)
 
         self.companion = None
+        self.cognition: Cognition | None = None
+        self._inference_lock = asyncio.Lock()
+        self._request: asyncio.Task | None = None
+        self._paused_until = 0.0
+        self._epoch = 0
+        self.preemptions = 0
+        self.dialogue_busy = lambda: False
         self._running = False
         self._task: asyncio.Task[None] | None = None
         self._last_prefetch_mono: float = 0.0
-        self._last_prefetch_section: str = ""
+        self._last_prefetch_targets = ()
+
+    def bind_companion(self, companion):
+        self._last_prefetch_targets = ()
+        if self.companion:
+            self.yield_to_dialogue()
+        if self.cognition and self.cognition.planner:
+            self.cognition.planner.closed = True
+        self.companion = companion
+        self.cognition = Cognition(
+            companion, self.cfg.fatigue_driving_minutes,
+            self._rank_offers if self.cfg.cognition_model_enabled else None,
+            roadbook=self.roadbook,
+        ) if self.cfg.cognition_enabled else None
+        return self.cognition
+
+    def yield_to_dialogue(self):
+        """Cancel the HTTP inference task only. Do not cancel the idle loop or day rollover."""
+        self._epoch += 1
+        self._paused_until = time.monotonic() + 5
+        if self.cognition:
+            self.cognition.cancel()
+        if self._request and not self._request.done() and not self._request.cancelling():
+            self._request.cancel()
+            self.preemptions += 1
+
+    async def _rank_offers(self, prompt: str) -> str:
+        raw, _ = await self._complete_background_task(
+            prompt, temperature=0, max_tokens=48, local_only=self.blackboard.network_tier != "L1",
+        )
+        return raw
 
     async def start(self) -> None:
         # 启动时先做一次历史未结算编年史检查与首轮前方路况预囤
@@ -89,6 +127,7 @@ class SlowBrain:
 
     async def stop(self) -> None:
         self._running = False
+        self.yield_to_dialogue()
         if self._task:
             self._task.cancel()
 
@@ -97,10 +136,17 @@ class SlowBrain:
         while self._running:
             try:
                 # 仅在对话空闲 (>= 25 秒无新发言) 时后台静默整理，绝不与快脑抢占本地 GPU/CPU
-                if self.blackboard.silence_min >= 0.4:
+                if self.blackboard.silence_min >= 0.4 and not self.dialogue_busy():
                     if self.companion:
                         await asyncio.to_thread(self.companion.reflect, self.blackboard.trip_day)
                     await self.consolidate_recent_dialogue()
+                    engine = self.cognition
+                    bb = self.blackboard
+                    if (engine and engine.items.get("daylight", {}).get("status") == "watching"
+                            and bb.cognitive_load == "low" and not self.dialogue_busy()
+                            and not engine.planner.current(bb)
+                            and 0 < (((bb.daylight_window or {}).get("solar") or {}).get("remaining_to_dark_min") or 0) <= 180):
+                        await engine.planner.prepare(bb)
                 await self.prefetch_ahead_intel(force=False)
             except Exception:
                 pass
@@ -186,7 +232,13 @@ class SlowBrain:
 
         # 4. 可选大模型细粒度记忆抽取（仅当存在多轮闲聊且规则未命中时轻量调用）
         if use_llm_enhancement and len(user_turns) >= 2 and (capsules_added + memories_added) == 0:
+            if self.dialogue_busy() or time.monotonic() < self._paused_until:
+                return {"turns_scanned": len(turns), "capsules_added": 0, "memories_added": 0}
+            session = self.companion
+            epoch = self._epoch
             extracted = await self._try_llm_memory_extract(turns)
+            if session is not self.companion or epoch != self._epoch:
+                return {"turns_scanned": len(turns), "capsules_added": 0, "memories_added": 0}
             for jk in extracted.get("inside_jokes", []):
                 if jk:
                     self.recall_engine.upsert_companion_memory(
@@ -205,17 +257,38 @@ class SlowBrain:
         }
 
     async def _complete_background_task(
+        self, prompt: str, temperature: float = 0.3, max_tokens: int = 200, local_only: bool = False,
+    ) -> tuple[str, bool]:
+        session = self.companion
+        epoch = self._epoch
+        async with self._inference_lock:
+            if (session is not self.companion or epoch != self._epoch or self.dialogue_busy()
+                    or time.monotonic() < self._paused_until):
+                return "", False
+            self._request = asyncio.create_task(self._request_background(prompt, temperature, max_tokens, local_only))
+            try:
+                result = await self._request
+                return result if epoch == self._epoch else ("", False)
+            except asyncio.CancelledError:
+                if asyncio.current_task().cancelling() or epoch == self._epoch:
+                    raise
+                return "", False
+            finally:
+                self._request = None
+
+    async def _request_background(
         self,
         prompt: str,
         temperature: float = 0.3,
         max_tokens: int = 200,
+        local_only: bool = False,
     ) -> tuple[str, bool]:
         """
         按 `background` (慢脑后台省钱槽) 路由执行低频异步生成：
         - 默认 `local_only` 直接调用本地免费模型（0 云端费用）；
         - 若用户配置了免费/低价云端 Flash 模型或复用主模型，则优先走该云端槽，失败无缝降级本地。
         """
-        cloud_ep = self.llm_router.resolve_cloud_endpoint("background", network_tier=self.blackboard.network_tier)
+        cloud_ep = None if local_only else self.llm_router.resolve_cloud_endpoint("background", network_tier=self.blackboard.network_tier)
         if cloud_ep is not None:
             try:
                 async with httpx.AsyncClient(trust_env=_needs_system_proxy(cloud_ep.base_url), timeout=cloud_ep.timeout_sec) as hc:
@@ -299,7 +372,10 @@ class SlowBrain:
             "必须保留所有地名、海拔数字、车主原话要点与高反/路况细节，不要编造未发生的事实：\n"
             f"{draft['summary_text']}"
         )
+        session = self.companion
         polished, used_cloud = await self._complete_background_task(polish_prompt, temperature=0.5, max_tokens=240)
+        if session is not self.companion:
+            return None
         if len(polished) >= 20:
             return self.recall_engine.upsert_daily_chronicle(
                 trip_day=target_day,
@@ -332,33 +408,36 @@ class SlowBrain:
             self.blackboard.prefetched_brief = ""
             return ""
         now = time.monotonic()
-        if self.blackboard.network_tier == "L3":
-            cached = self.recall_engine.get_active_prefetch_brief()
-            if cached:
-                self.blackboard.prefetched_brief = cached
-            return self.blackboard.prefetched_brief
-        if not force and now - self._last_prefetch_mono < 600 and self.blackboard.current_section == self._last_prefetch_section:
+        targets = self.blackboard.ahead_milestones[:2]
+        keys = tuple(self.recall_engine.ahead_key(t) for t in targets)
+        if self.blackboard.network_tier != "L1" or (
+            not force and now - self._last_prefetch_mono < 600 and keys == self._last_prefetch_targets
+        ):
+            self.blackboard.prefetched_brief = self.recall_engine.get_active_prefetch_brief(targets)
             return self.blackboard.prefetched_brief
 
         self._last_prefetch_mono = now
-        self._last_prefetch_section = self.blackboard.current_section
+        self._last_prefetch_targets = keys
 
-        targets = self.blackboard.ahead_milestones[:2]
-        for t in targets:
+        for key, t in zip(keys, targets):
             t_name = t["name"]
             if self.blackboard.network_tier != "L1" or t.get("lat") is None or t.get("lng") is None:
                 continue
             live = await self.roadbook.weather.current(float(t["lat"]), float(t["lng"]), t_name)
+            if (self.blackboard.off_route or self.blackboard.gps_unavailable
+                    or keys != self._last_prefetch_targets
+                    or keys != tuple(self.recall_engine.ahead_key(m) for m in self.blackboard.ahead_milestones[:2])):
+                return ""
             if not live:
                 continue
             weather_note = weather_brief(live)
             self.recall_engine.set_prefetch_cache(
-                cache_key=f"ahead_{t_name}",
-                target_name=f"{t_name}({t['direct_dist_km']}km)",
+                cache_key=key,
+                target_name=t_name,
                 payload_text=weather_note,
                 ttl_minutes=240,
             )
 
-        brief = self.recall_engine.get_active_prefetch_brief()
+        brief = self.recall_engine.get_active_prefetch_brief(targets)
         self.blackboard.prefetched_brief = brief
         return brief

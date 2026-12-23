@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import HudIcon, { stripEmoji } from './HudIcon.vue'
+import OvernightPlan from './OvernightPlan.vue'
 import type {
   CompanionMemoryItem,
   CustomTriggerItem,
@@ -11,6 +12,7 @@ import type {
 } from '../composables/useTrailMateWs'
 
 const props = defineProps<{
+  tripId: string
   snapshot: {
     data_url: string
     filename: string
@@ -44,6 +46,76 @@ const journalTab = ref<'timeline' | 'capsules' | 'triggers' | 'chronicles'>('tim
 const selectedSpeed = ref(10)
 const exportNote = ref('')
 const simStatusNote = ref('')
+const cognitionLines = ref<string[]>([])
+const readingCognition = ref(false)
+const sharing = ref<boolean>()
+const pendingConsent = ref(false)
+async function toggleSharing() {
+  if (!pendingConsent.value) {
+    pendingConsent.value = true
+    return
+  }
+  pendingConsent.value = false
+  readingCognition.value = true
+  try {
+    const res = await fetch('/api/proactive/interests', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: !sharing.value }), signal: AbortSignal.timeout(5000),
+    })
+    if (!res.ok || !(await res.json()).ok) throw new Error()
+    await inspectCognition(false)
+  } catch {
+    cognitionLines.value = ['偏好设置未同步，请刷新状态']
+  } finally {
+    readingCognition.value = false
+  }
+}
+const attentionStatus: Record<string, string> = {
+  watching: '关注中', dismissed: '已拒绝', muted: '已静音', resolved: '已结束', expired: '已过期',
+}
+async function inspectCognition(replay: boolean) {
+  pendingConsent.value = false
+  sharing.value = undefined
+  readingCognition.value = true
+  try {
+    const response = await fetch('/api/proactive/cognition' + (replay ? '/replay' : ''), {
+      cache: 'no-store', signal: AbortSignal.timeout(5000),
+    })
+    if (!response.ok) throw new Error()
+    const data = await response.json()
+    if (replay) {
+      cognitionLines.value = data.steps.length
+        ? ['离线示例 · 模拟次日午间的四个时刻，仅预览',
+           ...data.steps.map((s: {stage: string; line: string}) => s.stage + ' · ' + s.line)]
+        : ['请切换到模拟驾驶后再回放']
+    } else {
+      sharing.value = data.enabled ? data.shared : undefined
+      cognitionLines.value = data.enabled ? [
+        `当前会话已为对话让出推理 ${data.preemptions} 次`,
+        ...Object.entries(data.weights ?? {}).map(([label, weight]) => `${label} · 兴趣权重 ${weight}`),
+        `当前旅程 · ${data.ranking ? '模型排序中' : '本地观察中'} · 近一小时请求 ${data.calls} 次`,
+        ...data.items.map((i: {day: number; label: string; status: string}) =>
+          `第 ${i.day} 天 · ${i.label} · ${attentionStatus[i.status] || i.status}`),
+        ...data.offers.map((o: {label: string; seconds: number}) => `候选 · ${o.label} · 剩余 ${o.seconds} 秒`),
+        ...data.history.slice(0, 4),
+      ] : ['慢脑主动关怀已关闭']
+      const state = data.initiative
+      if (state) {
+        cognitionLines.value.unshift(
+          `主动聊天 · ${state.reason}`,
+          `沉默 ${state.silence} 分钟 · 破冰间隔 ${state.cooldown} 分钟 · 未接话 ${state.missed} 次`,
+          ...state.ranking.map((row: {label: string; score: number}) => `上轮候选 · ${row.label} · ${row.score} 分`),
+          ...state.recent.slice(0, 3),
+          ...Object.entries(state.interests).map(([key, value]) => `本次旅程 · ${key} · 兴趣 ${value}`),
+        )
+      }
+    }
+  } catch {
+    cognitionLines.value = ['暂时无法读取慢脑状态']
+  } finally {
+    readingCognition.value = false
+  }
+}
 const scoutLoading = ref<string>('')
 
 // 行内零弹窗胶囊编辑与二次点击删除状态
@@ -78,6 +150,9 @@ const triggerTitle = computed(() => {
 function togglePanel() {
   panelOpen.value = !panelOpen.value
   if (panelOpen.value) {
+    cognitionLines.value = []
+    pendingConsent.value = false
+    sharing.value = undefined
     emit('refreshMemory')
   }
 }
@@ -87,6 +162,9 @@ function closePanel() {
 }
 
 function toggleSim() {
+  cognitionLines.value = []
+  pendingConsent.value = false
+  sharing.value = undefined
   panelMode.value = panelMode.value === 'sim' ? 'journal' : 'sim'
 }
 
@@ -393,6 +471,7 @@ function formatHHMM(ts: string): string {
         <div class="jp-body">
           <!-- 1. 今日事件时间轴视图 -->
           <template v-if="journalTab === 'timeline'">
+            <OvernightPlan :key="tripDay" :trip="tripId" :day="tripDay" />
             <div v-if="timelineEvents.length === 0" class="empty-tip">
               今日暂无事件锚点（有意义的对话、随手记、动态改道或超车高光将自动记入时间轴，可随时让 AI 回溯）
             </div>
@@ -519,6 +598,21 @@ function formatHHMM(ts: string): string {
       <!-- 仿真联调视图 (含任务5视觉观察哨跟车/超车/急刹/看景仿真) -->
       <div v-else class="jp-body">
         <p v-if="!canSimulate" class="status-inline">真实模式已禁用路线仿真，可在发车自检中切换。</p>
+        <div class="sim-group">
+          <span class="sim-label">主动聊天与关怀</span>
+          <button class="sim-chip" type="button" :disabled="readingCognition" @click="inspectCognition(false)">刷新状态</button>
+          <button v-if="canSimulate" class="sim-chip" type="button" :disabled="readingCognition" @click="inspectCognition(true)">离线回放</button>
+        </div>
+        <div v-if="cognitionLines.length" class="cognition-preview" aria-live="polite">
+          <div v-for="(line, index) in cognitionLines" :key="index">{{ line }}</div>
+          <template v-if="sharing !== undefined">
+            <p>跨旅程兴趣学习 · {{ sharing ? '已开启' : '已关闭' }}。仅在本机共享摄影、饮食、落脚三项权重，关闭即清除。</p>
+            <button class="sim-chip" type="button" :disabled="readingCognition" @click="toggleSharing">
+              {{ pendingConsent ? '确认' : '' }}{{ sharing ? '关闭并清除' : '开启兴趣学习' }}
+            </button>
+            <button v-if="pendingConsent" class="sim-chip" type="button" @click="pendingConsent = false">取消</button>
+          </template>
+        </div>
         <div v-if="canSimulate" class="sim-group">
           <span class="sim-label">停留仿真</span>
           <button v-for="s in [30,180,1200,3600,28800,0]" :key="s" class="sim-chip" type="button"
@@ -566,10 +660,11 @@ function formatHHMM(ts: string): string {
             :key="key"
             class="sim-chip"
             :class="{ active: currentScenario === key }"
+            :title="title"
             type="button"
             @click="switchScenario(String(key))"
           >
-            {{ title.split(' ')[1] || title.split(' ')[0] }}
+            {{ key === 'highway' ? '白天高速巡航与减速' : title.replace(/^Day\d+\s+/, '').split(' (')[0] }}
           </button>
         </div>
         <div class="sim-group">
@@ -1095,6 +1190,15 @@ function formatHHMM(ts: string): string {
 .sim-label {
   font-size: 12.5px;
   color: var(--text-secondary);
+}
+
+.cognition-preview {
+  background: #090a0f;
+  color: #d1e0ed;
+  font-size: 14px;
+  line-height: 1.7;
+  border-radius: 10px;
+  padding: 10px 14px;
 }
 
 .sim-chip {

@@ -1,6 +1,8 @@
 """Offline trip stories, opt-in activities and a diary derived from actual records."""
 
 import re
+import sqlite3
+import time
 from collections import Counter
 from pathlib import Path
 
@@ -37,6 +39,16 @@ class TripCompanion:
         self._spent_day = None
         self.preference = self.get(0, "setting", "pace") or "自动"
         self.affinity = int(self.get(0, "setting", "affinity") or 0)
+        self.feedback_at = float(self.get(0, "setting", "feedback_at") or 0)
+        # Legacy negative values came from silence, not explicit dislike.
+        if not self.feedback_at and self.affinity < 0:
+            self.affinity = 0
+        self.topic_scores = {}
+        with connect_memory_db(self.db) as conn:
+            for topic, weight in conn.execute(
+                "SELECT tag,body FROM companion_notes WHERE trip_id=? AND day=0 AND kind='interest'", (trip,)
+            ):
+                self.topic_scores[topic] = int(weight)
 
     def get(self, day, kind, tag):
         with connect_memory_db(self.db) as conn:
@@ -46,8 +58,8 @@ class TripCompanion:
             ).fetchone()
         return row[0] if row else ""
 
-    def save(self, day, kind, tag, body):
-        with connect_memory_db(self.db) as conn:
+    def save(self, day, kind, tag, body, *, nonblocking=False):
+        with connect_memory_db(self.db, nonblocking=nonblocking) as conn:
             conn.execute(
                 "INSERT INTO companion_notes(trip_id,day,kind,tag,body) VALUES(?,?,?,?,?) "
                 "ON CONFLICT(trip_id,day,kind,tag) DO UPDATE SET body=excluded.body",
@@ -57,11 +69,36 @@ class TripCompanion:
 
     @property
     def pace(self):
-        return {"少聊": 1.8, "多聊": 0.8}.get(self.preference, 1 - self.affinity * 0.1)
+        elapsed = max(0, time.time() - self.feedback_at)
+        remaining = max(0, abs(self.affinity) - int(elapsed // 1800))
+        return {"少聊": 1.8, "多聊": 0.8}.get(
+            self.preference, 1 + remaining * (0.1 if self.affinity < 0 else -0.1)
+        )
+
+    def learn(self, topic, change):
+        if not topic:
+            return
+        value = max(-3, min(3, self.topic_scores.get(topic, 0) + change))
+        self.topic_scores[topic] = value
+        try:
+            self.save(0, "interest", topic, str(value), nonblocking=True)
+        except sqlite3.OperationalError:
+            # A locked diary must not interrupt the driver's turn.
+            pass
 
     def feedback(self, answered):
+        elapsed = max(0, time.time() - self.feedback_at)
+        decay = min(abs(self.affinity), int(elapsed // 1800))
+        self.affinity += decay if self.affinity < 0 else -decay
         self.affinity = max(-3, min(2, self.affinity + (1 if answered else -1)))
-        self.save(0, "setting", "affinity", str(self.affinity))
+        self.feedback_at = time.time()
+        # Unanswered questions affect this session only. Persist positive engagement.
+        if answered:
+            try:
+                self.save(0, "setting", "feedback_at", str(self.feedback_at), nonblocking=True)
+                self.save(0, "setting", "affinity", str(max(0, self.affinity)), nonblocking=True)
+            except sqlite3.OperationalError:
+                pass
 
     def listen(self, text, bb, emotion, now):
         is_question = bool(
@@ -80,6 +117,12 @@ class TripCompanion:
             )
         if QUIET.fullmatch(text):
             return "好。"
+        if text in ("重置聊天兴趣", "恢复聊天兴趣"):
+            with connect_memory_db(self.db) as conn:
+                conn.execute("DELETE FROM companion_notes WHERE trip_id=? AND kind='interest'", (self.trip,))
+            self.topic_scores.clear()
+            self._spent_day = None
+            return "好，这趟路聊什么，我们重新慢慢摸索。"
         if text in ("开始三日明信片", "放弃三日明信片", "三日明信片进度"):
             if (
                 text.startswith("开始")
@@ -160,6 +203,17 @@ class TripCompanion:
                     self.save(bb.trip_day, "game", question, choice)
                     self.game = None
                     return f"记下了，你选了{choice}。想继续就说换一题。"
+        if not is_question and not RISK.search(text) and not re.search("没|如果|希望|想|可能|不是|差点|据说|听说", text):
+            done = re.fullmatch(r"(?:我|我们|咱们)?(?:今天|昨天)?(?:终于|刚刚|已经)?(?:拍到|看到|见到)了?(.{1,24}?)了?", text)
+            if done:
+                tag = done[1].strip(" ，。！")
+                with connect_memory_db(self.db) as conn:
+                    row = conn.execute(
+                        "SELECT id FROM companion_notes WHERE trip_id=? AND kind='thread' AND tag=? AND day<=? "
+                        "ORDER BY id DESC LIMIT 1", (self.trip, tag, bb.trip_day)
+                    ).fetchone()
+                if row:
+                    self.save(bb.trip_day, "fulfilled", str(row[0]), tag)
         match = re.search(
             r"(?:我们约好|咱们约好|我想看到|我想看见|我希望看到|我想拍到?|以后叫它|咱们叫它|我们打赌)(.{1,36})",
             text,
@@ -286,7 +340,7 @@ class TripCompanion:
                 (self.trip, day),
             ).fetchall()
         jokes = [j for j in jokes if self.rapport.allows(j.get("content", ""))]
-        plan = topic_plan(history, day, self.preference, unanswered, jokes)
+        plan = topic_plan(history, day, self.preference, unanswered, jokes, self.topic_scores)
         if plan is None:
             if not unanswered:
                 self._spent_day = (day, self.preference)
@@ -297,10 +351,11 @@ class TripCompanion:
             "silence_p2_icebreak",
             prompt,
             created_mono=mono,
+            topic=tag.split("/")[0],
             on_heard=lambda: self.save(day, "chat_topic", tag, prompt),
         )
 
-    def offer(self, bb, mono):
+    def offer(self, bb, mono, *, skip_snow=False):
         day = bb.trip_day
         place = (bb.nearest_milestone or {}).get("name") or bb.current_section
         if bb.cognitive_load != "low" or mono < self.rest_until:
@@ -320,6 +375,10 @@ class TripCompanion:
                 "AND t.day<=? ORDER BY t.id DESC LIMIT 24",
                 (self.trip, day),
             ).fetchall()
+            completed = dict(conn.execute(
+                "SELECT tag,MIN(day) FROM companion_notes WHERE trip_id=? AND kind='fulfilled' AND day<=? GROUP BY tag",
+                (self.trip, day)
+            ))
             previous = conn.execute(
                 "SELECT trip_day,title FROM timeline_events WHERE trip_id=? AND trip_day<? "
                 "AND location_name=? ORDER BY id DESC LIMIT 1",
@@ -343,11 +402,19 @@ class TripCompanion:
             tag = t["tag"]
             if (
                 tag in considered
+                or (skip_snow and str(t["id"]) not in completed and re.search("雪山|日照金山", tag))
                 or RISK.search(tag)
                 or any(w in tag for w in self.rapport.state["muted"])
             ):
                 continue
             considered.add(tag)
+            if str(t["id"]) in completed:
+                finished = completed[str(t["id"])]
+                if finished == t["day"]:
+                    continue
+                line = f"第{t['day']}天你就提过{tag}，第{finished}天你说如愿了。两页手账刚好连成一个故事。"
+                options.append((6, f"fulfilled-{t['id']}", line))
+                continue
             photo = any(tag in title for title in photos)
             hit = photo or bool(place and tag in place)
             if not hit and t["day"] == day:
@@ -366,16 +433,33 @@ class TripCompanion:
                 + 0.2 / (1 + day - t["day"])
             )
             if photo:
-                line = f"还记得那句「{quote}」吗？今天的照片记录里提到了{tag}。"
+                line = f"翻到今天的照片记录，里面的{tag}让我想起了你那句「{quote}」。"
             elif hit:
                 line = f"说起{place}，我想起你那句「{quote}」了。"
             elif repeats > 1:
                 line = f"好几天都听你提起{tag}，这份期待我也记住了。"
             elif quote.startswith(("我想看", "我想拍", "我希望看到")):
-                line = f"还惦记着{tag}吗？上回听你提起，我也有点期待了。"
+                line = f"上回听你说想看{tag}，这一路我也跟着期待起来了。"
             else:
                 line = f"刚想起你说的「{quote}」，那句话我还记着。"
             options.append((score, key, line))
+        # Count distinct photos, not repeated diary references to the same frame.
+        shots = {e["photo_path"]: e for e in events if e["photo_path"]}
+        if len(shots) >= 3:
+            themes = ("雪山", "彩虹", "晚霞", "湖泊", "草原", "云海", "森林")
+            counts = Counter(
+                word for e in shots.values() for word in themes
+                if word in e["title"] and word not in self.rapport.state["muted"]
+                and not re.search("没|无|未|想|希望|不|？", e["title"])
+            )
+            if counts and counts.most_common(1)[0][1] >= 2:
+                subject, count = counts.most_common(1)[0]
+                if not (skip_snow and subject == "雪山"):
+                    line = f"今天手账里有{len(shots)}张照片，光标题里提到{subject}的就有{count}张。它快成今天的主角了。"
+                    options.append((4.5, f"album-{day}", line))
+            elif len(shots) >= 5:
+                line = f"今天已经攒了{len(shots)}张照片。要是洗成明信片，够铺开一小排了。"
+                options.append((3.5, f"album-{day}", line))
         goal = self.postcard(day)
         if goal["status"] in ("active", "done") and goal["evidence"]:
             options.append(
@@ -413,6 +497,7 @@ class TripCompanion:
                     "P2",
                     kind,
                     line,
+                    topic="旅途摄影" if key.startswith("album-") else "",
                     created_mono=mono,
                     on_heard=lambda key=key, line=line: self.save(
                         day, "heard", key, line

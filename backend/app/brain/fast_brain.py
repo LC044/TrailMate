@@ -35,7 +35,7 @@ from .cockpit_tools import COCKPIT_TOOLS_SCHEMA
 from .llm_router import LLMRouterManager, _needs_system_proxy, _should_disable_reasoning
 from .rapport import companion_context
 from .trip_math import calculate_trip_answer
-from .conversation import OPENING, opening_topic, check_short_reply, short_update, simple_explanation, style_for_turn, voice_cue
+from .conversation import INVITE, OPENING, opening_topic, natural_opening, offline_opening, check_short_reply, short_update, simple_explanation, style_for_turn, voice_cue
 from .persona import (
     QWEN_CHAT_STYLE,
     SENTENCE_SPLIT_RE,
@@ -495,6 +495,8 @@ class FastBrain:
                 trip_profile=profile,
                 guide_snippets="" if live or (opening and local_qwen) else str(st.get("guide_snippets") or ""),
             )
+            if st.get("overnight_stop"):
+                prompt += f"\n今日已确认在{st['overnight_stop']}落脚，后续行程留到明天。全程终点不变，未预订酒店。"
             rapport = memory_bundle.get("rapport")
             shared = ""
             if live and blackboard is not None:
@@ -517,12 +519,13 @@ class FastBrain:
                 if shared:
                     shared = "\n" + shared
             if opening and not local_qwen:
-                return prompt + shared + "\n这次由你主动搭话。题材仅供参考，结合最近的聊天自然发挥，别重复刚聊过的内容或虚构共同经历。"
+                style = "可以顺势问一句，不要连问。" if user_text.endswith(INVITE) else "只说一句陈述句，说完就停，不索要回应。"
+                return prompt + shared + "\n这次由你主动搭话。题材仅供参考，结合最近的聊天自然发挥，别重复刚聊过的内容或虚构共同经历。" + style
             if opening:
                 if prompt.startswith(QWEN_CHAT_STYLE) and not (st.get("trip_profile") or {}).get("custom_persona_prompt"):
                     return ("你是个会聊天的朋友。这次由你自然开启话题。按下面要求直接说一句，"
                             "像面对面聊天，三十字左右。不称呼对方，不提车、驾驶或路线。"
-                            "第一句从题材里的具体事物开始。只谈指定的事，用第三人称或泛指，不编造亲身经历、身体、家乡和目击。") + shared
+                            "句子里保留题材中的关键词。按要求提问或陈述，别写成散文，不编造亲身经历、身体、家乡和目击。") + shared
                 return prompt + shared + (
                     "\n这是你主动开启一个新话题。只用这次给的题材，像熟人刚想到一件小事，"
                     "说一句有画面的口语，最多四十字。不提行车、沉默和任务；不编造目击、姓名和共同经历。"
@@ -594,13 +597,34 @@ class FastBrain:
                 first_token_timeout=endpoint.timeout_sec,
                 sys_prompt_rebuilder=lambda: _build_current_sys_prompt(rich, endpoint),
             )
+            if opening:
+                # The first streamed chunk may be only a clause. Validate a full line, then stop.
+                subject = opening_topic(user_text).strip("。")
+                style = "直接问对方一个小问题，以问号结尾" if user_text.endswith(INVITE) else "只说陈述句，不问问题"
+                if local_qwen:
+                    kwargs["user_text"] = OPENING + subject + "。" + style + "，二十来个字。围绕原话里的物件开个小玩笑，不换场景。"
+                for _ in range(2 if local_qwen else 1):
+                    line = ""
+                    async with aclosing(self._stream_openai_compatible(**kwargs)) as stream:
+                        async for part in stream:
+                            line += part
+                            if re.search("[。！？!?]", line) or len(line) > 48:
+                                break
+                    first = re.split(r"(?<=[。！？!?])", line, maxsplit=1)[0]
+                    if spoken := natural_opening(user_text, first, match_subject=local_qwen):
+                        yield spoken, tag
+                        return
+                    kwargs["sys_prompt"] += "紧扣题材中的具体词，说一句家常话，不编造亲身往事。" + style
+                return
             started = time.monotonic()
             for attempt in range(2):
                 pending = []
                 prefix = ""
                 checking = bool(guard)
+                received = False
                 async with aclosing(self._stream_openai_compatible(**kwargs)) as stream:
                     async for sent in stream:
+                        received = True
                         if checking:
                             pending.append(sent)
                             prefix += _speech_key(sent)
@@ -614,6 +638,10 @@ class FastBrain:
                             pending.clear()
                         else:
                             yield sent, tag
+                if not received and not attempt and local_qwen and not kwargs["enable_tools"] and not primary_image_url:
+                    # Some local decodes end after an emotion tag. Never repeat a tool call.
+                    kwargs["sys_prompt"] += "\n请直接用一句能朗读的口语回答，不加表情标签。"
+                    continue
                 if not pending or len(prefix) < 18:
                     for part in pending:
                         yield part, tag
@@ -659,6 +687,10 @@ class FastBrain:
                     return
 
         # 3. 终极零外部依赖路书+跨天记忆融合应答器 (永不报错保底)
+        if not provider_used and opening:
+            if fallback := offline_opening(user_text):
+                yield fallback, "local_opening"
+            return
         if not provider_used:
             logger.warning("llm_route target=roadbook reason=offline_unavailable")
             emo, fallback_sents = self._build_resilient_companion_fallback(
