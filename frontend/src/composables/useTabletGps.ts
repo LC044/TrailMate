@@ -24,6 +24,21 @@ interface LastFixPayload {
   accuracy: number
 }
 
+/** 按当前浏览器/设备 UA 生成可读设备标识（后端字段上限 24 字符），不再硬编码 MatePad */
+export function resolveGpsDeviceName(): string {
+  if (typeof navigator === 'undefined') return 'browser_gps'
+  const ua = navigator.userAgent || ''
+  const matePad = ua.match(/MatePad[^;)]*/i)
+  if (matePad) return matePad[0].trim().replace(/\s+/g, '_').slice(0, 24)
+  if (/iPhone|iPad|iPod/i.test(ua)) return 'iOS_browser'
+  if (/HarmonyOS/i.test(ua)) return 'HarmonyOS_browser'
+  if (/Android/i.test(ua)) return 'Android_browser'
+  if (/Windows/i.test(ua)) return 'Windows_browser'
+  if (/Macintosh|Mac OS X/i.test(ua)) return 'macOS_browser'
+  if (/Linux/i.test(ua)) return 'Linux_browser'
+  return 'browser_gps'
+}
+
 export function useTabletGps(acceptFix = () => true) {
   const tabletGpsActive = ref(false)
   const tabletGpsNote = ref('')
@@ -139,7 +154,7 @@ export function useTabletGps(acceptFix = () => true) {
       spd: payload.spd,
       hdg: payload.hdg,
       ts,
-      device: 'MatePad_MRR_W29',
+      device: resolveGpsDeviceName(),
     }
     const ok = await postFixBody(body)
     if (ok) {
@@ -154,7 +169,7 @@ export function useTabletGps(acceptFix = () => true) {
         spd: payload.spd,
         hdg: payload.hdg,
         ts,
-        device: 'MatePad_MRR_W29',
+        device: resolveGpsDeviceName(),
       })
       gpsQueuedCount.value = await countGpsFixes()
       setNote(`网络不佳：已离线缓存 ${gpsQueuedCount.value} 个GPS点，恢复后自动补传`, 3000)
