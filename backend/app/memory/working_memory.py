@@ -152,7 +152,7 @@ class WorkingMemory:
         # 若该 turn 已被写入 DB 且未被打断，无需改动
         return False
 
-    def interrupt_active_turn(self) -> dict[str, Any] | None:
+    def interrupt_active_turn(self, *, deferred_writes: list | None = None) -> dict[str, Any] | None:
         """主驾开口打断时调用：立即按最后一条 sentence_ack 截断记忆！"""
         if not self._active_turn or self._active_turn.finalized:
             return None
@@ -162,9 +162,9 @@ class WorkingMemory:
             return None
 
         self._active_turn.was_interrupted = True
-        return self.finalize_active_turn()
+        return self.finalize_active_turn(deferred_writes=deferred_writes)
 
-    def finalize_active_turn(self) -> dict[str, Any] | None:
+    def finalize_active_turn(self, *, deferred_writes: list | None = None) -> dict[str, Any] | None:
         t = self._active_turn
         if not t or t.finalized:
             return None
@@ -182,23 +182,11 @@ class WorkingMemory:
         if len(self._turns) > self.max_turns * 2:
             self._turns = self._turns[-(self.max_turns * 2) :]
 
-        with connect_memory_db(self.db_path) as conn:
-            conn.execute(
-                """
-                INSERT OR REPLACE INTO dialogue_turns (
-                    turn_uid, trip_id, trip_day, role, planned_text, spoken_text, was_interrupted, consolidated
-                ) VALUES (?, ?, ?, 'assistant', ?, ?, ?, 0)
-                """,
-                (
-                    t.turn_uid,
-                    self.trip_id,
-                    t.trip_day,
-                    planned,
-                    spoken,
-                    1 if t.was_interrupted else 0,
-                ),
-            )
-            conn.commit()
+        record = (t.turn_uid, self.trip_id, t.trip_day, planned, spoken, int(t.was_interrupted))
+        if deferred_writes is None:
+            self.persist_assistant_turn(record)
+        else:
+            deferred_writes.append(record)
 
         return {
             "turn_uid": t.turn_uid,
@@ -206,6 +194,18 @@ class WorkingMemory:
             "spoken_text": spoken,
             "was_interrupted": t.was_interrupted,
         }
+
+    def persist_assistant_turn(self, record: tuple) -> None:
+        with connect_memory_db(self.db_path) as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO dialogue_turns (
+                    turn_uid, trip_id, trip_day, role, planned_text, spoken_text, was_interrupted, consolidated
+                ) VALUES (?, ?, ?, 'assistant', ?, ?, ?, 0)
+                """,
+                record,
+            )
+            conn.commit()
 
     def get_context_messages(self, limit_messages: int = 24) -> list[dict[str, str]]:
         """返回严格 user/assistant 交替的高质量多轮上下文（自动合并连续同角色碎句，兼容所有云端中转网关并提升 Prefix Cache 命中率）。"""

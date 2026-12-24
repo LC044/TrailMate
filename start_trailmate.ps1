@@ -6,6 +6,7 @@
 
 param(
     [switch]$TtsOnly,
+    [switch]$SlowAgent,
     [int]$TtsPort = 9880,
     [string]$CosyV3RLDir = $env:COSY_V3_RL_DIR
 )
@@ -80,10 +81,22 @@ if ((Test-Path $CertPem) -and (Test-Path $KeyPem) -and -not (Get-NetTCPConnectio
 }
 Push-Location (Join-Path $RootDir "backend")
 $previousCosyDir = $env:COSY_V3_RL_DIR
+$previousAgentMode = $env:SLOW_AGENT_MODE
 try {
+    if ($SlowAgent) {
+        if (-not (Test-Path -LiteralPath (Join-Path $RootDir "agent_worker\.venv\Scripts\python.exe"))) {
+            Write-Host "[旅伴委托] 正在安装独立运行环境..." -ForegroundColor Cyan
+            uv sync --directory (Join-Path $RootDir "agent_worker") --frozen --python 3.12
+            if ($LASTEXITCODE -ne 0) {
+                Write-Warning "慢脑环境安装失败，座舱继续启动。"
+            }
+        }
+        $env:SLOW_AGENT_MODE = "active"
+    }
     if ($CosyV3RLDir) { $env:COSY_V3_RL_DIR = $CosyV3RLDir }
     uv @serveArgs
 } finally {
     $env:COSY_V3_RL_DIR = $previousCosyDir
+    $env:SLOW_AGENT_MODE = $previousAgentMode
     Pop-Location
 }

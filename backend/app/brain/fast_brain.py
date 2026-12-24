@@ -524,11 +524,11 @@ class FastBrain:
             if opening:
                 if prompt.startswith(QWEN_CHAT_STYLE) and not (st.get("trip_profile") or {}).get("custom_persona_prompt"):
                     return ("你是个会聊天的朋友。这次由你自然开启话题。按下面要求直接说一句，"
-                            "像面对面聊天，三十字左右。不称呼对方，不提车、驾驶或路线。"
+                            "像面对面聊天，三十字左右。不称呼对方，可顺着旅途聊天，不编造路况或驾驶建议。"
                             "句子里保留题材中的关键词。按要求提问或陈述，别写成散文，不编造亲身经历、身体、家乡和目击。") + shared
                 return prompt + shared + (
-                    "\n这是你主动开启一个新话题。只用这次给的题材，像熟人刚想到一件小事，"
-                    "说一句有画面的口语，最多四十字。不提行车、沉默和任务；不编造目击、姓名和共同经历。"
+                    "\n这是你主动开启一个新话题。优先这次给的题材，允许自然衔接旅途，像熟人刚想到一件小事，"
+                    "说一句有画面的口语，最多四十字。不提沉默和任务，不给驾驶建议；不编造目击、姓名和共同经历。"
                 )
             if prompt.startswith(QWEN_CHAT_STYLE):
                 heard = [str(m.get("content","")) for m in working_context if m.get("role")=="assistant"]
@@ -586,7 +586,7 @@ class FastBrain:
                 api_key=endpoint.api_key,
                 model=endpoint.model,
                 sys_prompt=prompt,
-                working_context=[] if opening and local_qwen else working_context[-window:],
+                working_context=working_context[-4:] if opening and local_qwen else working_context[-window:],
                 user_text=opening_topic(user_text) if opening and not local_qwen else user_text,
                 blackboard=blackboard,
                 image_data_url=primary_image_url,

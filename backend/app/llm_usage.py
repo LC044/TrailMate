@@ -74,6 +74,17 @@ def _insert(path, row: dict) -> None:
         logger.warning("llm_usage_write_failed", exc_info=True)
 
 
+def record_agent_attempt(path, endpoint, online, started, status, usage=None, error_type=None):
+    """Accept only bounded metadata from the private worker pipe."""
+    tick, wall = started
+    row = dict(started_at_ms=wall,task="background" if online else "offline",
+               route="agent_cloud" if online else "agent_local",host=urlsplit(endpoint["base_url"]).hostname or "",
+               model=endpoint["model"],streaming=False,status=status,
+               duration_ms=int((time.monotonic()-tick)*1000),error_type=error_type)
+    row.update(token_counts(usage or {}))
+    _writer.submit(_insert,path,row)
+
+
 @contextmanager
 def _attempt(task: str, route: str, base_url: str, model: str, streaming: bool = False):
     started = time.monotonic()

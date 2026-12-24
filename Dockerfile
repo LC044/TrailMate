@@ -45,6 +45,11 @@ WORKDIR /app
 COPY backend/pyproject.toml backend/uv.lock /app/backend/
 RUN cd /app/backend && uv sync --frozen --no-dev --extra hardware --no-install-project
 
+COPY agent_worker/pyproject.toml agent_worker/uv.lock /app/agent_worker/
+RUN cd /app/agent_worker && uv sync --frozen --no-dev --no-install-project
+COPY agent_worker/runner.py agent_worker/approval_graph.py /app/agent_worker/
+COPY agent_worker/skills /app/agent_worker/skills
+
 # 2. Copy backend (including SQLite migrations), helper scripts, and compiled offline frontend
 COPY backend/app /app/backend/app
 COPY scripts /app/scripts

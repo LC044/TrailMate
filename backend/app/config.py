@@ -36,6 +36,13 @@ class Settings(BaseSettings):
     llm_bg_api_key: str = ""
     llm_bg_base_url: str = ""
     llm_bg_model: str = ""
+    slow_agent_mode: str = "off"
+    slow_agent_tasks: str = "guide_analysis,route_plan,memory_review,commitment_review,topic_plan,daily_review,artifact_job"
+    slow_agent_allow_cloud: bool = False
+    slow_agent_allow_exec: bool = False
+    slow_agent_lease_sec: int = 30
+    slow_agent_retention_days: int = 7
+    slow_agent_workspace_quota_mb: int = 1024
 
     # 旧版环境变量静默兼容别名 (若旧 .env 仍残留 DEEPSEEK_* / VLM_* 时自动迁移读取，不在新模板中使用)
     deepseek_api_key: str = ""

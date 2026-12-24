@@ -26,6 +26,8 @@ import time
 import uuid
 import wave
 from collections.abc import AsyncIterator
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -130,6 +132,9 @@ class TTSRouter:
         self._edge_loop: asyncio.AbstractEventLoop | None = None
         self._edge_cooldown_until: float = 0.0
         self._tts_lock = threading.Lock()
+        # The offline engine is serial. Keep its inference thread independent
+        # from the shared I/O pool used for reports, SQLite and media decoding.
+        self._synthesis_executor = ThreadPoolExecutor(max_workers=1,thread_name_prefix="trailmate-tts")
         self._init_sherpa_tts()
 
     def set_voice_preset(self, preset: str) -> dict[str, Any]:
@@ -316,7 +321,7 @@ class TTSRouter:
                             dict_dir=str(target_dir / "dict") if (target_dir / "dict").exists() else "",
                             lexicon=",".join(lex_files),
                         ),
-                        num_threads=min(8, max(4, (os.cpu_count() or 8) // 2)),
+                        num_threads=min(6, max(4, (os.cpu_count() or 8) // 2)),
                     ),
                     rule_fsts=",".join(fst_files) if fst_files else "",
                 )
@@ -482,7 +487,7 @@ class TTSRouter:
             phrases = self._speech_phrases(spoken_text)
             for idx, phrase in enumerate(phrases):
                 try:
-                    wav = await asyncio.to_thread(self._run_sherpa_tts, phrase, active_preset, **options)
+                    wav = await self._synthesize_phrase(phrase, active_preset, **options)
                 except Exception:
                     wav = b""
                 if not wav:
@@ -746,12 +751,17 @@ class TTSRouter:
 
     async def _synthesize_local_offline(self, text: str, preset: str | None = None, *, tone: str = "") -> tuple[bytes, str]:
         if self.sherpa_tts_ready and self._offline_tts is not None:
-            wav = await asyncio.to_thread(self._run_sherpa_tts, text, preset, tone=tone)
+            wav = await self._synthesize_phrase(text, preset, tone=tone)
             if wav:
                 return (wav, "local_sherpa_onnx")
 
         wav = await asyncio.to_thread(self._run_windows_sapi_offline, text)
         return (wav, "local_windows_offline_tts")
+
+    async def _synthesize_phrase(self, text, preset, **options):
+        return await asyncio.get_running_loop().run_in_executor(
+            self._synthesis_executor, partial(self._run_sherpa_tts, text, preset, **options)
+        )
 
     def _run_sherpa_tts(self, text: str, preset: str | None = None, *, tone: str = "") -> bytes:
         use_key = preset if (preset in VOICE_PRESET_MAP) else self.voice_preset

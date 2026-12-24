@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, watch, onMounted, onUnmounted, reactive, ref } from 'vue'
 import HudIcon, { stripEmoji } from './HudIcon.vue'
 import OvernightPlan from './OvernightPlan.vue'
+import AgentTasks from './AgentTasks.vue'
 import type {
   CompanionMemoryItem,
   CustomTriggerItem,
@@ -42,7 +43,41 @@ const emit = defineEmits<{
 
 const panelOpen = ref(false)
 const panelMode = ref<'journal' | 'sim'>('journal')
-const journalTab = ref<'timeline' | 'capsules' | 'triggers' | 'chronicles'>('timeline')
+const journalTab = ref<'timeline' | 'capsules' | 'triggers' | 'chronicles' | 'tasks'>('timeline')
+const taskBadge = ref('')
+let taskTimer = 0, taskGeneration = 0
+async function refreshBadge() {
+  const generation = ++taskGeneration
+  const trip = props.tripId
+  if (!trip || document.hidden) return
+  try {
+    const res = await fetch('/api/agent/diagnostics', {
+      headers:{'X-Trip-ID':encodeURIComponent(trip)},cache:'no-store',signal:AbortSignal.timeout(4000),
+    })
+    if (!res.ok) return
+    const {pending:p,mode} = await res.json()
+    if (generation !== taskGeneration || trip !== props.tripId) return
+    taskBadge.value = mode !== 'active' || !p ? '' : p.waiting_approval ? '待确认' :
+      p.waiting_input ? '待补充' : p.running || p.queued ? '委托中' : p.waiting_network ? '等网络' : ''
+  } catch { /* 保持最近状态，连接恢复后重新读取 */ }
+}
+function requestBadge() { void refreshBadge() }
+watch(() => props.tripId, () => {
+  taskBadge.value = ''
+  requestBadge()
+})
+onMounted(() => {
+  requestBadge()
+  window.addEventListener('trailmate-agent', requestBadge)
+  document.addEventListener('visibilitychange', requestBadge)
+  taskTimer = window.setInterval(requestBadge,60000)
+})
+onUnmounted(() => {
+  ++taskGeneration
+  window.removeEventListener('trailmate-agent',requestBadge)
+  document.removeEventListener('visibilitychange',requestBadge)
+  window.clearInterval(taskTimer)
+})
 const selectedSpeed = ref(10)
 const exportNote = ref('')
 const simStatusNote = ref('')
@@ -104,6 +139,7 @@ async function inspectCognition(replay: boolean) {
         cognitionLines.value.unshift(
           `主动聊天 · ${state.reason}`,
           `沉默 ${state.silence} 分钟 · 破冰间隔 ${state.cooldown} 分钟 · 未接话 ${state.missed} 次`,
+          `近十分钟主动播报约 ${state.airtime ?? 0} 秒 · ${state.pace > 1 ? "减少打扰" : state.pace < 1 ? "交流活跃" : "正常节奏"}`,
           ...state.ranking.map((row: {label: string; score: number}) => `上轮候选 · ${row.label} · ${row.score} 分`),
           ...state.recent.slice(0, 3),
           ...Object.entries(state.interests).map(([key, value]) => `本次旅程 · ${key} · 兴趣 ${value}`),
@@ -150,6 +186,10 @@ const triggerTitle = computed(() => {
 function togglePanel() {
   panelOpen.value = !panelOpen.value
   if (panelOpen.value) {
+    if (taskBadge.value) {
+      panelMode.value = 'journal'
+      journalTab.value = 'tasks'
+    }
     cognitionLines.value = []
     pendingConsent.value = false
     sharing.value = undefined
@@ -353,7 +393,7 @@ function formatHHMM(ts: string): string {
   <!-- 顶栏小按钮：点击呼出悬浮《旅途手账》面板，不再常驻占用右屏底部卡片空间 -->
   <button
     class="hud-action journal-trigger"
-    :aria-label="`手账 ${capsules.length} 条，待触发提醒 ${customTriggers.length} 条`"
+    :aria-label="`手账 ${capsules.length} 条，待触发提醒 ${customTriggers.length} 条 ${taskBadge}`"
     :aria-expanded="panelOpen"
     :class="{ active: panelOpen }"
     :title="triggerTitle"
@@ -361,7 +401,8 @@ function formatHHMM(ts: string): string {
     @click="togglePanel"
   >
     <HudIcon name="book" :size="20" />
-    <em v-if="capsules.length > 0" class="hud-counter">{{ capsules.length > 99 ? '99+' : capsules.length }}</em>
+    <span v-if="taskBadge" class="task-badge">{{ taskBadge }}</span>
+    <em v-else-if="capsules.length > 0" class="hud-counter">{{ capsules.length > 99 ? '99+' : capsules.length }}</em>
     <i v-if="customTriggers.length > 0" class="jt-dot" :title="`${customTriggers.length} 条待触发提醒`"></i>
   </button>
 
@@ -442,6 +483,8 @@ function formatHHMM(ts: string): string {
           >
             今日时间轴 ({{ timelineEvents.length }})
           </button>
+          <button class="sub-tab" type="button" :class="{ active: journalTab === 'tasks' }"
+                  @click="journalTab = 'tasks'">旅伴委托</button>
           <button
             class="sub-tab"
             :class="{ active: journalTab === 'capsules' }"
@@ -470,7 +513,8 @@ function formatHHMM(ts: string): string {
 
         <div class="jp-body">
           <!-- 1. 今日事件时间轴视图 -->
-          <template v-if="journalTab === 'timeline'">
+          <AgentTasks v-if="journalTab === 'tasks'" :key="tripId" :trip-id="tripId" />
+          <template v-else-if="journalTab === 'timeline'">
             <OvernightPlan :key="tripDay" :trip="tripId" :day="tripDay" />
             <div v-if="timelineEvents.length === 0" class="empty-tip">
               今日暂无事件锚点（有意义的对话、随手记、动态改道或超车高光将自动记入时间轴，可随时让 AI 回溯）
@@ -687,6 +731,7 @@ function formatHHMM(ts: string): string {
 
 <style scoped>
 /* ==================== 顶栏手账小按钮（与顶栏胶囊按钮同高同语言） ==================== */
+.task-badge { position:absolute; top:85%; white-space:nowrap; background:#132422; color:#97dfca; border-radius:1em; padding:2px 7px; font-size:13px }
 .jt-dot {
   position: absolute;
   bottom: 6px;
@@ -907,6 +952,7 @@ function formatHHMM(ts: string): string {
 
 .jp-tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   padding: 10px 16px 0;
   overflow-x: auto;

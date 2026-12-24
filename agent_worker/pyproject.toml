@@ -1,0 +1,12 @@
+[project]
+name = "trailmate-agent-worker"
+version = "0.1.0"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    "deepagents>=0.4",
+    "langgraph>=1.0",
+    "langgraph-checkpoint-sqlite>=3",
+    "langchain-openai>=1",
+    "langchain-mcp-adapters>=0.2",
+    "langchain-ollama>=1",
+]

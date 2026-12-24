@@ -887,6 +887,8 @@ class TripManager:
         将用户预设导入或 AI 语音规划的途经节点写入 `custom_milestones`，自动补全经纬度与到终点的累计公路里程！
         支持 `replace_route` (全新规划整条路线) 与 `append_or_reroute_ahead` (行车中途改道/追加后续站点)。
         """
+        with connect_memory_db(self.db_path) as conn:
+            expected = self.route_version(conn,trip_id)
         cur = self.get_trip_profile(trip_id)
         existing_custom = cur["custom_milestones"]
 
@@ -950,54 +952,69 @@ class TripManager:
             )
             all_nodes[i]["dist_to_lhasa_km"] = round(float(all_nodes[i + 1]["dist_to_lhasa_km"]) + seg_km * 1.28, 1)
 
-        with connect_memory_db(self.db_path) as conn:
-            conn.execute("DELETE FROM custom_milestones WHERE trip_id = ?", (trip_id,))
-            for order_idx, item in enumerate(all_nodes, start=1):
-                conn.execute(
-                    """
-                    INSERT INTO custom_milestones (
-                        trip_id, route_order, name, category, section_name, lat, lng,
-                        altitude_m, dist_to_lhasa_km, winter_ice_risk, driving_tips,
-                        cultural_story, photo_spot_hint, geofence_radius_km
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        trip_id,
-                        order_idx,
-                        item["name"],
-                        item["category"],
-                        item["section_name"],
-                        item["lat"],
-                        item["lng"],
-                        int(item["altitude_m"]),
-                        float(item["dist_to_lhasa_km"]),
-                        item["winter_ice_risk"],
-                        item["driving_tips"],
-                        item["cultural_story"],
-                        item["photo_spot_hint"],
-                        float(item.get("geofence_radius_km", 3.5)),
-                    ),
-                )
-            conn.commit()
-
         inferred_origin = origin_name or (all_nodes[0]["name"] if mode == "replace_route" else cur["origin_name"])
         inferred_dest = destination_name or all_nodes[-1]["name"]
         inferred_title = trip_title or f"{inferred_origin}自驾至{inferred_dest}"
         inferred_summary = route_summary or ("途经：" + " ➔ ".join(x["name"] for x in all_nodes[:10]))
 
-        updated_prof = self.update_trip_profile(
-            trip_id,
-            {
-                "route_mode": "custom",
-                "trip_title": inferred_title,
-                "origin_name": inferred_origin,
-                "destination_name": inferred_dest,
-                "vehicle_name": vehicle_name if vehicle_name else cur["vehicle_name"],
-                "route_summary": inferred_summary,
-            },
-        )
-        await self.compute_and_cache_driving_route(trip_id, all_nodes, force=True)
+        with connect_memory_db(self.db_path) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            self.commit_route(conn, trip_id, all_nodes, inferred_origin, inferred_dest,
+                              inferred_title, inferred_summary, vehicle_name, expected)
+        await self.compute_and_cache_driving_route(trip_id, force=True)
         return self.get_trip_profile(trip_id)
+
+    @staticmethod
+    def route_version(conn, trip_id):
+        row = conn.execute("SELECT epoch,route_revision FROM agent_trip_state WHERE trip_id=?", (trip_id,)).fetchone()
+        return tuple(row) if row else (1,1)
+
+    @classmethod
+    def commit_route(cls, conn, trip_id, all_nodes, origin, destination, title, summary, vehicle, expected, preserve=0):
+        """Caller owns BEGIN IMMEDIATE and commits metadata, milestones and any receipt together."""
+        if cls.route_version(conn, trip_id) != expected:
+            raise ValueError("STALE_ROUTE")
+        conn.execute("INSERT OR IGNORE INTO agent_trip_state(trip_id) VALUES(?)", (trip_id,))
+        conn.execute("DELETE FROM custom_milestones WHERE trip_id = ? AND route_order>?", (trip_id,preserve))
+        for order_idx, item in enumerate(all_nodes[preserve:], start=preserve+1):
+            conn.execute(
+                """
+                INSERT INTO custom_milestones (
+                    trip_id, route_order, name, category, section_name, lat, lng,
+                    altitude_m, dist_to_lhasa_km, winter_ice_risk, driving_tips,
+                    cultural_story, photo_spot_hint, geofence_radius_km, visited_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    trip_id,
+                    order_idx,
+                    item["name"],
+                    item["category"],
+                    item["section_name"],
+                    item["lat"],
+                    item["lng"],
+                    int(item["altitude_m"]),
+                    float(item["dist_to_lhasa_km"]),
+                    item["winter_ice_risk"],
+                    item["driving_tips"],
+                    item["cultural_story"],
+                    item["photo_spot_hint"],
+                    float(item.get("geofence_radius_km", 3.5)),
+                    item.get("visited_at"),
+                ),
+            )
+        changed = conn.execute("""UPDATE trip_meta SET route_mode='custom', origin_name=?,
+            destination_name=?,trip_title=?,route_summary=?,vehicle_nickname=coalesce(?,vehicle_nickname),
+            updated_at=datetime('now','localtime') WHERE trip_id=?""",
+            (origin,destination,title,summary,vehicle or None,trip_id))
+        if changed.rowcount != 1:
+            raise ValueError("UNKNOWN_TRIP")
+        # A point may move without changing its display name or the route summary.
+        conn.execute("""UPDATE agent_trip_state SET route_revision=route_revision+1
+            WHERE trip_id=? AND route_revision=?""",(trip_id, expected[1]))
+        conn.execute("DELETE FROM route_geometries WHERE trip_id=?", (trip_id,))
+        conn.execute("DELETE FROM prefetch_cache")
+        return cls.route_version(conn,trip_id)[1]
 
     async def compute_and_cache_driving_route(
         self,
@@ -1010,6 +1027,8 @@ class TripManager:
         经 GCJ-02 -> WGS-84 纠偏降采样后持久化缓存至 SQLite `route_geometries`（断网后仍 100% 本地渲染真实公路线！）。
         """
         ensure_trip(self.db_path, trip_id)
+        with connect_memory_db(self.db_path) as conn:
+            version = self.route_version(conn,trip_id)
         prof = self.get_trip_profile(trip_id)
         if nodes is None:
             if prof["route_mode"] == "cruise":
@@ -1128,6 +1147,9 @@ class TripManager:
         elif prof["route_mode"] == "custom" and total_road_km > 0:
             # 用高德真实公路总里程按比例校准 custom_milestones 各节点距终点的剩余公里数！
             with connect_memory_db(self.db_path) as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                if self.route_version(conn,trip_id) != version:
+                    return {"source":"stale","polyline":[],"total_road_km":0,"total_duration_min":0}
                 cms = conn.execute(
                     "SELECT id, dist_to_lhasa_km FROM custom_milestones WHERE trip_id = ? ORDER BY route_order ASC",
                     (trip_id,),
@@ -1144,6 +1166,9 @@ class TripManager:
                         conn.commit()
 
         with connect_memory_db(self.db_path) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if self.route_version(conn,trip_id) != version:
+                return {"source":"stale","polyline":[],"total_road_km":0,"total_duration_min":0}
             conn.execute(
                 """
                 INSERT INTO route_geometries (
@@ -1291,6 +1316,9 @@ class TripManager:
         today_str = time.strftime("%Y-%m-%d")
         dep_date = (started_date or today_str).strip() or today_str
         with connect_memory_db(self.db_path) as conn:
+            from ..agent.ledger import Ledger
+            Ledger.reset_in(conn, trip_id)
+            conn.execute("DELETE FROM trip_route_days WHERE trip_id=?", (trip_id,))
             conn.execute("DELETE FROM companion_notes WHERE trip_id = ?", (trip_id,))
             conn.execute("DELETE FROM dialogue_turns WHERE trip_id = ?", (trip_id,))
             conn.execute(

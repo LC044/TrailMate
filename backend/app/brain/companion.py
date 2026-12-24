@@ -7,7 +7,8 @@ from collections import Counter
 from pathlib import Path
 
 from ..memory import connect_memory_db
-from .conversation import topic_plan
+from .conversation import ASIDE, INVITE, topic_plan
+from .conversation_return import ConversationReturn
 from .gatekeeper import ProactiveCandidate
 from .presence import PHRASES, QUIET, RISK
 from .rapport import Rapport
@@ -29,6 +30,7 @@ class TripCompanion:
     def __init__(self, db: Path, trip: str):
         self.db, self.trip = db, trip
         self.rapport = Rapport(self)
+        self.returns = ConversationReturn(self)
         self.radio = False
         self.next_radio = 0.0
         self.station = 0
@@ -106,6 +108,10 @@ class TripCompanion:
         )
         text = text.removeprefix("(车主声音略显疲惫) ").strip(" ，。！？!?~")
         self.rapport.observe(text, bb.trip_day)
+        try:
+            self.returns.observe(text, bb.trip_day, now)
+        except sqlite3.OperationalError:
+            pass
         presence = self.rapport.presence
         presence.observe(text, emotion == "tired", now)
         if QUIET.fullmatch(text) or presence.current(now) == "care":
@@ -118,8 +124,10 @@ class TripCompanion:
         if QUIET.fullmatch(text):
             return "好。"
         if text in ("重置聊天兴趣", "恢复聊天兴趣"):
+            self.returns.clear()
             with connect_memory_db(self.db) as conn:
-                conn.execute("DELETE FROM companion_notes WHERE trip_id=? AND kind='interest'", (self.trip,))
+                conn.execute("DELETE FROM companion_notes WHERE trip_id=? AND kind IN "
+                             "('interest','conversation_subject','conversation_used')", (self.trip,))
             self.topic_scores.clear()
             self._spent_day = None
             return "好，这趟路聊什么，我们重新慢慢摸索。"
@@ -331,7 +339,7 @@ class TripCompanion:
             "evidence": [e["id"] for e in photos[:count]],
         }
 
-    def icebreak(self, day, mono, unanswered, jokes):
+    def icebreak(self, day, mono, unanswered, jokes, *, context="", ask=True):
         if self._spent_day == (day, self.preference):
             return None
         with connect_memory_db(self.db) as conn:
@@ -340,12 +348,21 @@ class TripCompanion:
                 (self.trip, day),
             ).fetchall()
         jokes = [j for j in jokes if self.rapport.allows(j.get("content", ""))]
-        plan = topic_plan(history, day, self.preference, unanswered, jokes, self.topic_scores)
+        scores = self.topic_scores.copy()
+        if context:
+            scores.setdefault("旅行", 1)
+            if re.search("古镇|古城|市集|老街", context):
+                scores.setdefault("小店", 2)
+            if re.search("山|湖|海|河|草原", context):
+                scores.setdefault("想象", 2)
+        plan = topic_plan(history, day, self.preference, unanswered, jokes, scores)
         if plan is None:
             if not unanswered:
                 self._spent_day = (day, self.preference)
             return None
         tag, prompt = plan
+        if not ask and prompt.endswith(INVITE):
+            prompt = prompt.removesuffix(INVITE) + ASIDE
         return ProactiveCandidate(
             "P2",
             "silence_p2_icebreak",

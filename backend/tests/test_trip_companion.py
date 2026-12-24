@@ -74,19 +74,20 @@ async def test_custom_due_busy_and_quiet(drive):
     assert len(gate.timeline_service.list_events(1)) == 1
 
 
-async def test_observations_do_not_block_conversation(drive):
+async def test_observations_restart_icebreak_clock(drive):
     gate, bb, buddy = drive
     gate.record_external_proactive("P2", 1750)
     assert not gate.can_emit_proactive("P2", 1800)
     assert gate.can_emit_proactive("P2", 1890)
-    assert (await gate.evaluate_once(1901)).trigger_type == "silence_p2_icebreak"
-    assert gate.refresh_unanswered_backoff(1947) == 1
+    assert await gate.evaluate_once(1901) is None
+    assert (await gate.evaluate_once(2651)).trigger_type == "silence_p2_icebreak"
+    assert gate.refresh_unanswered_backoff(2697) == 1
     assert buddy.pace > 1
-    gate.mark_user_active(1950)
+    gate.mark_user_active(2700)
     assert gate.unanswered_p2_streak == 0
     assert gate.awaiting_user_reply_since == 0
-    gate.record_external_proactive("P2", 2000, True)
-    gate.mark_user_active(2002)
+    gate.record_external_proactive("P2", 2750, True)
+    gate.mark_user_active(2752)
     assert buddy.pace == 1
 
 
@@ -242,4 +243,27 @@ def test_partial_proactive_memory_and_expiry(drive):
     assert not app._playback_allowed()
     bb.cognitive_load = "low"
     receipt.deadline = 0
+    assert not app._playback_allowed()
+
+
+async def test_silent_glance_low_load_only_and_scene_expiry(drive):
+    gate, bb, buddy = drive
+    app = TrailMateOrchestrator.__new__(TrailMateOrchestrator)
+    app.gatekeeper, app.blackboard, app.companion = gate, bb, buddy
+    app.parking = Mock(suppress_chat=False)
+    app.broadcast = AsyncMock()
+    bb.cognitive_load = "high"
+    await app._silent_glance("left")
+    app.broadcast.assert_not_called()
+    bb.cognitive_load = "low"
+    await app._silent_glance("left")
+    await app._silent_glance("right")
+    app.broadcast.assert_awaited_once_with({"type": "silent_glance", "slot": "left"})
+    now = time.monotonic()
+    app._playback = Playback("scout_periodic_discovery", "P2", now + 60,
+                             start_before=now - 1, section=bb.current_section)
+    assert not app._playback_allowed()
+    app._playback.start_before = now + 5
+    assert app._playback_allowed()
+    bb.current_section += "下一段"
     assert not app._playback_allowed()

@@ -1407,6 +1407,11 @@ export function useTrailMateWs() {
 
   function handleMessage(msg: any) {
     switch (msg.type) {
+      case 'agent_task_changed':
+      case 'agent_proposal_ready':
+      case 'agent_artifact_ready':
+        window.dispatchEvent(new CustomEvent('trailmate-agent', { detail: msg }))
+        break
       case 'system_shutdown':
         window.dispatchEvent(new Event('tc-shutdown'))
         break
@@ -1620,6 +1625,13 @@ export function useTrailMateWs() {
         }
         break
       }
+      case 'silent_glance':
+        if (avatarModelId.value === 'mao_pro' && trailMateStatus.value === 'idle' &&
+            !quietListener && blackboard.cognitive_load === 'low' && blackboard.persona_stance !== 'focused_buddy' &&
+            (msg.slot === 'left' || msg.slot === 'right')) {
+          pendingGesture.value = { kind: msg.slot === 'left' ? 'look_left' : 'look_right', seq: ++gestureSeq, automatic: true }
+        }
+        break
       case 'window_snapshot': {
         latestSnapshot.value = {
           data_url: msg.data_url,

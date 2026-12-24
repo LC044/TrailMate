@@ -3,6 +3,8 @@ from collections import deque
 
 # label, scene relevance / 25, shared history / 20, urgency / 10
 PROFILES = {
+    "agent_result": ("委托进度", 16, 16, 5),
+    "conversation_return": ("接着聊", 18, 17, 5),
     "morning_departure_brief": ("启程", 18, 2, 8),
     "scout_periodic_discovery": ("窗外发现", 25, 5, 10),
     "scout_tunnel_exit": ("出隧道", 25, 6, 10),
@@ -34,6 +36,32 @@ class Initiative:
         self.response = None
         self.visual = None
         self.interrupts = deque(maxlen=2)
+        self.turns = deque(maxlen=8)
+        self.airtime = deque(maxlen=32)
+        self.last_question = 0
+        self.last_exchange = 0
+        self.reserved_until = 0
+
+    def user(self, text, now, replying):
+        if not text:
+            return
+        if replying and text.strip("。！ ，") in ("嗯", "哦", "好", "行", "知道了"):
+            self.reserved_until = now + 900
+        elif len(text) >= 5:
+            self.turns.append(now)
+            if replying:
+                self.last_exchange = now
+                self.reserved_until = 0
+
+    def pace(self, now):
+        if now < self.reserved_until:
+            return 1.5
+        if sum(0 <= now - t < 1200 for t in self.turns) >= 3:
+            return 0.85
+        return 1
+
+    def seconds(self, now):
+        return sum(duration for t, duration in self.airtime if 0 <= now - t < 600)
 
     def note(self, message):
         if not self.history or self.history[0] != message:
@@ -48,6 +76,8 @@ class Initiative:
             fresh = min(15, max(0, (now - self.last.get(topic, now - 1800)) / 120))
             need = min(10, max(0, silence * 0.8))
             score = round(scene + memory + urgency + 10 + 3 * weight + fresh + need)
+            if c.trigger_type in SCENES:
+                score += 10
             if weight <= -2 or (fresh < 2 and c.trigger_type != "cognition_offer"):
                 score = 0
             ranked.append((score, label, c))

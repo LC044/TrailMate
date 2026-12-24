@@ -39,6 +39,7 @@ frontend/dist/
 
 # Runtime SQLite DBs, user trip archives, TLS certs & heavy local model weights
 data/backups/
+data/agent/
 data/trips/*
 !data/trips/.gitkeep
 data/certs/*

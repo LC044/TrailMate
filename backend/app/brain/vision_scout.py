@@ -412,6 +412,8 @@ class ManeuverAndVisionScout:
         on_visual_snapshot: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
         is_moss_fn: Callable[[], bool] | None = None,
         on_silent_save: Callable[[], Awaitable[None]] | None = None,
+        on_scene: Callable | None = None,
+        on_glance: Callable | None = None,
     ) -> None:
         self.cfg = cfg
         self.blackboard = blackboard
@@ -425,6 +427,8 @@ class ManeuverAndVisionScout:
         self._periodic_request: asyncio.Task[httpx.Response] | None = None
         self.gatekeeper = gatekeeper
         self._on_visual_snapshot = on_visual_snapshot
+        self._on_scene = on_scene
+        self._on_glance = on_glance
         self._on_silent_save = on_silent_save
         self._is_moss_fn = is_moss_fn or (lambda: False)
 
@@ -1292,6 +1296,7 @@ class ManeuverAndVisionScout:
             category,
             topic,
             detail,
+            captured_at=start - (mono - view.mono),
             can_talk=can_talk
             and current
             and view.place
@@ -1307,6 +1312,7 @@ class ManeuverAndVisionScout:
         pre_grabbed: tuple[Image.Image, bool, WindshieldFeatures] | None = None,
         post_tunnel_exit: bool = False,
     ) -> dict[str, Any] | None:
+        started = time.monotonic()
         memory = self.visual
         bb = self.blackboard
         if bb.no_photo_zone:
@@ -1428,12 +1434,10 @@ class ManeuverAndVisionScout:
                         else f"【出长隧道光线豁然开朗】刚穿出幽暗长隧道，重见{nearest_name}外面的明亮天光与开阔山路，"
                         "请用1句平实松弛的副驾口语（32字以内，禁用“哇/哇塞”开头）感叹眼前豁然开朗，不要抛追问！"
                     )
-                    receipt = await self._on_proactive_speak(
-                        "scout_tunnel_exit",
-                        "P2",
-                        tunnel_prompt,
-                        False,
-                    )
+                    if self._on_scene and not scene_variant:
+                        receipt = self._on_scene("scout_tunnel_exit", tunnel_prompt, started, 8)
+                    else:
+                        receipt = await self._on_proactive_speak("scout_tunnel_exit", "P2", tunnel_prompt, False)
 
                     def heard_exit():
                         self._last_scenic_scout_mono = max(0.0, mono - max(0.0, cur_scenic_cd - 38.0))
@@ -1459,6 +1463,7 @@ class ManeuverAndVisionScout:
             visual_detail,
             post_tunnel_exit=post_tunnel_exit,
             demo=bool(scene_variant),
+            captured_at=started,
         )
 
     async def _publish_view(
@@ -1475,6 +1480,7 @@ class ManeuverAndVisionScout:
         can_talk=True,
         post_tunnel_exit=False,
         demo=False,
+        captured_at=None,
     ):
         memory = self.visual
         bb = self.blackboard
@@ -1549,7 +1555,14 @@ class ManeuverAndVisionScout:
             scout=res,
         )
         self.last_scout_report = dict(res, camera_slot=view.slot, starred=starred, previous=previous)
+        age = time.monotonic() - captured_at if captured_at is not None else 0
+        fleeting = post_tunnel_exit or re.search("彩虹|闪电|飞鸟|羊群|牦牛", visual_detail)
+        lifetime = 8 if fleeting else 18
+        if not demo and (age >= lifetime or view.place != ((bb.nearest_milestone or {}).get("name") or bb.current_section)):
+            can_talk = False
         if not can_talk or self._is_busy_fn() or bb.cognitive_load != "low":
+            if starred and age < 5 and self._on_glance and not self._is_busy_fn():
+                await self._on_glance(view.slot)
             if self._on_silent_save:
                 try:
                     await self._on_silent_save()
@@ -1587,7 +1600,10 @@ class ManeuverAndVisionScout:
             prompt = prompt.replace("前挡风玻璃", slot + "车窗") + "只聊风景，不提醒驾驶操作。"
         if previous:
             prompt += f" 同一路段{slot}稍早的画面是『{previous}』。自然说出两次画面里的变化，勿断定是同一物体。"
-        receipt = await self._on_proactive_speak(trig_type, prio, prompt, False)
+        if self._on_scene and not demo and prio == "P2" and captured_at is not None:
+            receipt = self._on_scene(trig_type, prompt, captured_at, lifetime)
+        else:
+            receipt = await self._on_proactive_speak(trig_type, prio, prompt, False)
 
         def heard_scene():
             if self.visual is memory:

@@ -83,6 +83,7 @@ class SlowBrain:
         self._epoch = 0
         self.preemptions = 0
         self.dialogue_busy = lambda: False
+        self.can_prepare_chat = lambda: True
         self._running = False
         self._task: asyncio.Task[None] | None = None
         self._last_prefetch_mono: float = 0.0
@@ -142,6 +143,13 @@ class SlowBrain:
                     await self.consolidate_recent_dialogue()
                     engine = self.cognition
                     bb = self.blackboard
+                    if (self.companion and engine and self.can_prepare_chat()
+                            and (bb.cognitive_load == "low" or bb.stable_cruise) and not self.dialogue_busy()
+                            and not bb.gps_unavailable and not bb.quiet_remaining_min):
+                        await self.companion.returns.prepare(
+                            bb, time.monotonic(), self._complete_background_task
+                            if self.cfg.cognition_model_enabled and bb.cognitive_load == "low" else None,
+                        )
                     if (engine and engine.items.get("daylight", {}).get("status") == "watching"
                             and bb.cognitive_load == "low" and not self.dialogue_busy()
                             and not engine.planner.current(bb)
@@ -231,7 +239,14 @@ class SlowBrain:
                 capsules_added += 1
 
         # 4. 可选大模型细粒度记忆抽取（仅当存在多轮闲聊且规则未命中时轻量调用）
-        if use_llm_enhancement and len(user_turns) >= 2 and (capsules_added + memories_added) == 0:
+        # Agent review has its own per-trip cursor, including a separate opt-out.
+        # Never send those same turns to a second background model.
+        agent_review = (
+            getattr(self.cfg, "slow_agent_mode", "off") == "active"
+            and "memory_review" in {kind.strip() for kind in self.cfg.slow_agent_tasks.split(",")}
+        )
+        if (use_llm_enhancement and not agent_review and len(user_turns) >= 2
+                and (capsules_added + memories_added) == 0):
             if self.dialogue_busy() or time.monotonic() < self._paused_until:
                 return {"turns_scanned": len(turns), "capsules_added": 0, "memories_added": 0}
             session = self.companion

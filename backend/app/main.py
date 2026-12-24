@@ -59,6 +59,9 @@ from .brain.playback import Playback
 from .brain.parking import ParkingStateManager
 from .brain.cockpit_tools import AVATAR_CATALOG, PERSONALITY_CATALOG, direct_gesture
 from .config import ROOT_DIR, settings
+from .agent.api import agent_router
+from .agent.dialogue import delegate
+from .agent.supervisor import Supervisor
 from .database import migrate_database
 from .llm_usage import usage_report
 from .mcp_g318 import create_g318_mcp_server
@@ -347,6 +350,7 @@ class TrailMateOrchestrator:
         self._playback: Playback | None = None
         self._dispatching = False
         self.companion = TripCompanion(settings.db_path, self.active_trip_id)
+        self.companion.returns.agent_enabled = settings.slow_agent_mode=="active" and "topic_plan" in settings.slow_agent_tasks
         self.gatekeeper.companion = self.companion
         self.parking = ParkingStateManager(settings, self.companion, self.timeline, self.gatekeeper)
         self.llm_router = LLMRouterManager(settings)
@@ -371,6 +375,11 @@ class TrailMateOrchestrator:
         self.gatekeeper.cognition = self.slow_brain.bind_companion(self.companion)
         self.gatekeeper.cognition_busy = lambda: self.trailmate_status != "idle" or self._playback is not None
         self.slow_brain.dialogue_busy = self.gatekeeper.cognition_busy
+        self.slow_brain.can_prepare_chat = lambda: (
+            self.gatekeeper.proactivity_level != "quiet_guard" and not self.gatekeeper.quiet_listeners
+            and not self.gatekeeper.receiving_speech(time.monotonic()) and not self.parking.suppress_chat
+            and not self.companion.radio and not self.companion.game and not self.is_moss_active()
+        )
         self.vision_scout = ManeuverAndVisionScout(
             cfg=settings,
             blackboard=self.blackboard,
@@ -383,6 +392,8 @@ class TrailMateOrchestrator:
             gatekeeper=self.gatekeeper,
             on_visual_snapshot=self._handle_scout_snapshot,
             on_silent_save=self._sync_scout_memory,
+            on_scene=self._queue_live_scene,
+            on_glance=self._silent_glance,
             is_moss_fn=self.is_moss_active,
         )
 
@@ -687,12 +698,16 @@ class TrailMateOrchestrator:
         await self.slow_brain.start()
         await self.gatekeeper.start()
         self._telemetry_task = self.spawn(self._telemetry_broadcast_loop())
+        if self is agent_service.host:
+            agent_service.start()
 
     async def shutdown(self) -> None:
         if not self._started:
             return
         self._started = False
         errors = []
+        if self is agent_service.host:
+            await agent_service.stop()
         try:
             self.parking.save(True)
         except Exception as exc:
@@ -765,6 +780,7 @@ class TrailMateOrchestrator:
         self.gps.mock_parked = False
         self.blackboard._load_estimator.reset()
         self.companion = TripCompanion(settings.db_path, self.active_trip_id)
+        self.companion.returns.agent_enabled = settings.slow_agent_mode=="active" and "topic_plan" in settings.slow_agent_tasks
         self.gatekeeper.companion = self.companion
         self.gatekeeper.cognition = self.slow_brain.bind_companion(self.companion)
         self.parking = ParkingStateManager(settings, self.companion, self.timeline, self.gatekeeper)
@@ -845,6 +861,17 @@ class TrailMateOrchestrator:
 
     async def broadcast(self, payload: dict[str, Any], *, exclude: WebSocket | None = None) -> None:
         if not self.clients:
+            return
+        if payload.get("type") == "interrupt":
+            # A stalled secondary tablet must not delay the playback client.
+            clients = [ws for ws in self.clients if ws is not exclude]
+            results = await asyncio.gather(
+                *(asyncio.wait_for(ws.send_json(payload), timeout=.035) for ws in clients),
+                return_exceptions=True,
+            )
+            for ws, result in zip(clients, results):
+                if isinstance(result, BaseException):
+                    self.clients.discard(ws)
             return
         stale: list[WebSocket] = []
         for ws in list(self.clients):
@@ -1098,9 +1125,14 @@ class TrailMateOrchestrator:
                 self.resume_until = time.monotonic() + 120
         self.asr_vad.clear_tts_playing_window()
         self._playback = None
-        trunc_info = self.working_memory.interrupt_active_turn()
+        pending_writes = []
+        trunc_info = self.working_memory.interrupt_active_turn(deferred_writes=pending_writes)
         self.trailmate_status = "listening"
-        await self.broadcast({"type": "interrupt"})
+        try:
+            await self.broadcast({"type": "interrupt"})
+        finally:
+            for record in pending_writes:
+                await asyncio.to_thread(self.working_memory.persist_assistant_turn, record)
         return trunc_info
 
     def is_moss_active(self) -> bool:
@@ -1198,6 +1230,22 @@ class TrailMateOrchestrator:
             from_voice=True,
         )
 
+    def _queue_live_scene(self, kind, prompt, captured, lifetime):
+        return self.gatekeeper.queue_scene(kind, prompt, time.monotonic(), captured=captured, lifetime=lifetime)
+
+    async def _silent_glance(self, slot):
+        now = time.monotonic()
+        gate = self.gatekeeper
+        if (slot not in ("left", "right") or now < getattr(self, "_next_glance", 0)
+                or gate.cognition_busy() or gate.receiving_speech(now) or gate.quiet_listeners
+                or gate.proactivity_level == "quiet_guard" or now < gate.quiet_until_mono
+                or now < self.companion.rest_until or self.parking.suppress_chat
+                or self.blackboard.cognitive_load != "low" or self.blackboard.gps_unavailable
+                or self.blackboard.persona_stance == "focused_buddy" or self.blackboard.no_photo_zone):
+            return
+        self._next_glance = now + 180
+        await self.broadcast({"type": "silent_glance", "slot": slot})
+
     async def _handle_scout_snapshot(self, snapshot_payload: dict[str, Any]) -> None:
         self.latest_snapshot = snapshot_payload
         await self.broadcast(snapshot_payload)
@@ -1212,6 +1260,9 @@ class TrailMateOrchestrator:
             return False
         if p.priority == "P0":
             return True
+        if p.start_before and (p.section != self.blackboard.current_section or
+                               (not p.first_audio and time.monotonic() >= p.start_before)):
+            return False
         if not p.sent and self.gatekeeper.receiving_speech(time.monotonic()):
             return False
         if p.kind in ("scout_periodic_discovery", "scout_tunnel_exit") and (
@@ -1249,6 +1300,10 @@ class TrailMateOrchestrator:
         if p:
             if not self._playback_allowed() or not p.acknowledge(turn_uid, sentence_index):
                 return
+            if p.priority == "P2" and p.first_audio:
+                now = time.monotonic()
+                self.gatekeeper.initiative.airtime.append((now, max(0, now - p.first_audio)))
+                p.first_audio = now
             p.question_heard |= any(mark in spoken_text for mark in ("？", "?", "要不要", "还是", "好吗", "吗。"))
             if len(p.heard) == 1 and p.kind.startswith(("scout_", "maneuver_")):
                 self.gatekeeper.record_external_proactive(p.priority, track_unanswered=False)
@@ -1291,6 +1346,7 @@ class TrailMateOrchestrator:
             await self.interrupt_speaking()
         self.gatekeeper._pending_p1 = None
         self.companion.game = None
+        self.companion.returns.clear()
         chronicle = await self.slow_brain.compile_day_chronicle(old_day, allow_llm_polish=True)
 
         next_day = int(target_day) if target_day is not None else (old_day + 1)
@@ -1449,6 +1505,8 @@ class TrailMateOrchestrator:
             if self._playback and self._playback.turn == turn_uid:
                 if not self._playback_allowed():
                     return
+                if not self._playback.first_audio:
+                    self._playback.first_audio = time.monotonic()
                 if not is_part:
                     self._playback.sent.add(sentence_index)
             clean_mime = raw_mime.split(";", 1)[0]
@@ -2016,6 +2074,10 @@ class TrailMateOrchestrator:
                 return
 
             local_reply = expression_reply or prepared_reply
+            if (not local_reply and not is_proactive and not force_photo and not requested_slots
+                    and not intent.need_photo and not intent.is_quiet_cmd and not intent.is_unquiet_cmd
+                    and self is agent_service.host):
+                local_reply = await delegate(agent_service, user_text, user_turn_uid)
             gesture = None if is_proactive or force_photo or requested_slots or expression_reply else direct_gesture(user_text)
             if gesture:
                 kind, reply = gesture
@@ -2034,7 +2096,7 @@ class TrailMateOrchestrator:
                     local_reply = "延时摄影目前已关闭，可以在设置里开启。"
                 if not local_reply:
                     local_reply = self.companion.listen(user_text, self.blackboard, voice_emotion, time.monotonic())
-            elif is_proactive and proactive_kind in ("cruise_aside", "road_radio", "travel_story", "travel_wish", "parking_alarm", "parking_welcome", "cognition_offer"):
+            elif is_proactive and proactive_kind in ("agent_result", "conversation_return", "cruise_aside", "road_radio", "travel_story", "travel_wish", "parking_alarm", "parking_welcome", "cognition_offer"):
                 local_reply = user_text
 
             # 1. 极速静默切换快筛拦截 (<5ms)
@@ -2050,7 +2112,7 @@ class TrailMateOrchestrator:
                 local_emotion = "calm" if intent.is_quiet_cmd or reply == "好。" or use_moss else "happy"
                 if not use_moss and self.blackboard.cognitive_load == "low":
                     local_emotion = self.companion.rapport.presence.tone(local_emotion)
-                if is_proactive and proactive_kind in ("cruise_aside", "travel_story", "cognition_offer"):
+                if is_proactive and proactive_kind in ("agent_result", "conversation_return", "cruise_aside", "travel_story", "cognition_offer"):
                     local_emotion = "care" if proactive_kind == "cognition_offer" and not use_moss else "calm"
                 await self.broadcast(
                     {
@@ -2474,6 +2536,7 @@ class TrailMateOrchestrator:
 
 
 orchestrator = TrailMateOrchestrator()
+agent_service = Supervisor(orchestrator, settings)
 power = CabinPower(orchestrator)
 
 
@@ -2529,6 +2592,7 @@ app.add_middleware(
 app.add_middleware(StandbyGate, power=power)
 app.add_middleware(AccessGateMiddleware)
 app.include_router(auth_router)
+app.include_router(agent_router(agent_service))
 
 
 app.get("/api/system/status")(power.status)

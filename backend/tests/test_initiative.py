@@ -299,3 +299,185 @@ async def test_empty_local_reply_retries_without_replaying_tools(drive, monkeypa
         assert len(calls) == 2 and all(not c["enable_tools"] for c in calls)
     finally:
         await brain.stop()
+
+
+async def test_follow_up_is_evidence_bound_and_committed_once(drive):
+    gate, bb, buddy = drive
+    buddy.listen("第一次自驾的故事还没说完", bb, "neutral", 1000)
+    await buddy.returns.prepare(bb, 1100)
+    assert not buddy.returns.pick(bb, 1100, False)
+    gate.on_dispatch.return_value = False
+    item = await gate.evaluate_once(1400)
+    assert item.trigger_type == "conversation_return" and "第一次自驾" in item.prompt
+    assert not buddy.get(1, "conversation_used", "第一次自驾")
+    gate.on_dispatch.return_value = None
+    assert (await gate.evaluate_once(1410)).prompt == item.prompt
+    assert gate.awaiting_user_reply_since == 1410
+    assert not buddy.returns.pick(bb, 1500, True)
+    assert not await gate.evaluate_once(1540)
+
+
+async def test_rolling_trip_memory_replay(drive):
+    gate, bb, buddy = drive
+    bb.current_section = "山谷"
+    for day in range(1, 8):
+        bb.trip_day = day
+        buddy = TripCompanion(buddy.db, "A")
+        gate.companion = buddy
+        start = day * 86400
+        gate.mark_user_active(start)
+        if day == 1:
+            buddy.listen("很喜欢那条古街", bb, "neutral", start)
+        if day >= 3:
+            bb.current_section = "沿河古街"
+        await buddy.returns.prepare(bb, start + 100)
+        item = await gate.evaluate_once(start + 450)
+        if day in (1, 3):
+            if day == 1:
+                assert item and "古街" in item.prompt
+                buddy.listen("想去逛逛那家博物馆", bb, "neutral", start + 500)
+            else:
+                bb.current_section = "市博物馆"
+                await buddy.returns.prepare(bb, start + 600)
+                assert "博物馆" in buddy.returns.pick(bb, start + 601, True)[2]
+                buddy.returns.heard(day, "博物馆")
+        else:
+            assert not item or item.trigger_type != "conversation_return"
+        assert not buddy.returns.pick(bb, start + 3600, True)
+
+
+async def test_return_plan_revoke_expire_and_local_generation(drive):
+    gate, bb, buddy = drive
+    buddy.listen("昨天的藏餐真好吃", bb, "neutral", 1000)
+    rank = AsyncMock(return_value=("1|藏餐里的香料很有意思", False))
+    await buddy.returns.prepare(bb, 1100, rank)
+    assert rank.call_args.kwargs["local_only"]
+    assert "昨天" not in rank.call_args.args[0]
+    assert buddy.returns.pick(bb, 1200, False)[3] == "藏餐里的香料很有意思。"
+    assert not buddy.returns.pick(bb, 3800, True)
+    buddy.listen("别再聊藏餐了", bb, "neutral", 3900)
+    bb.trip_day = 2
+    bb.current_section = "藏餐馆"
+    await buddy.returns.prepare(bb, 5000)
+    assert not buddy.returns.pick(bb, 5001, True)
+
+
+def test_recent_speech_budget_and_dynamic_rhythm(drive):
+    gate, bb, buddy = drive
+    gate.initiative.airtime.append((1020, 42))
+    assert not gate.can_emit_proactive("P2", 1100)
+    assert gate.can_emit_proactive("P1", 1100)
+    assert gate.can_emit_proactive("P2", 1621)
+    for now in range(1700, 1703):
+        gate.mark_user_active(now, "我喜欢旅行的故事")
+    assert gate.cooldown_at(1710) < 15
+    gate.initiative.response = ("聊天", 1750)
+    gate.mark_user_active(1751, "嗯")
+    assert gate.cooldown_at(1753) > 15
+    assert gate.cooldown_at(4000) == 15
+
+
+async def test_live_scene_age_and_wakeup(drive):
+    gate, bb, buddy = drive
+    kind = "scout_periodic_discovery"
+    assert not gate.queue_scene(kind, "彩虹", 1450, captured=1440, lifetime=8)
+    assert gate.queue_scene(kind, "彩虹", 1450, captured=1448, lifetime=8)
+    assert gate._scene_ready.is_set()
+    gate.on_dispatch.return_value = Playback(kind, "P2", 1600)
+    assert (await gate.evaluate_once(1451)).trigger_type == kind
+    assert gate.on_dispatch.return_value.start_before == 1456
+
+
+async def test_scenic_sharing_restarts_silence_and_never_replays(drive):
+    gate, bb, buddy = drive
+    bb.continuous_driving_min = 15
+    gate.queue_scene("scout_periodic_discovery", "山谷", 1790)
+    assert (await gate.evaluate_once(1790)).trigger_type == "scout_periodic_discovery"
+    assert await gate.evaluate_once(1900) is None
+    assert (await gate.evaluate_once(2690)).trigger_type == "silence_p2_icebreak"
+
+
+async def test_prepared_cruise_and_withdrawal_during_generation(drive):
+    gate, bb, buddy = drive
+    buddy.listen("我很喜欢老歌", bb, "neutral", 1000)
+    await buddy.returns.prepare(bb, 1100, AsyncMock(return_value=("1|老歌听久了也不会腻", False)))
+    bb.cognitive_load = "medium"
+    bb.stable_cruise = True
+    bb.speed_kmh = 85
+    item = await gate.evaluate_once(1610)
+    assert item.trigger_type == "cruise_aside" and item.prompt == "老歌听久了也不会腻。"
+
+    async def revoked(*args, **kwargs):
+        buddy.listen("不想聊藏餐", bb, "neutral", 2300)
+        return "1|藏餐里的香料很有意思", False
+
+    buddy.listen("我真的喜欢藏餐", bb, "neutral", 2250)
+    await buddy.returns.prepare(bb, 2290, revoked)
+    assert not buddy.returns.pick(bb, 2400, True)
+
+
+@pytest.mark.skipif(not os.getenv("TRAILMATE_TEST_QWEN"), reason="local Ollama candidate generation")
+async def test_local_draft(drive):
+    from app.brain.slow_brain import SlowBrain
+    gate, bb, buddy = drive
+    model = os.environ["TRAILMATE_TEST_QWEN"]
+    slow = SlowBrain(settings, bb, Mock(), Mock(), Mock(), Mock(), AsyncMock(return_value=model))
+    buddy.listen("昨天的藏餐真好吃", bb, "neutral", 1000)
+    rank = AsyncMock(wraps=slow._complete_background_task)
+    await buddy.returns.prepare(bb, 1100, rank)
+    rank.assert_awaited_once()
+    assert buddy.returns.pick(bb, 1200, False)
+    if buddy.returns.draft:
+        assert "藏餐" in buddy.returns.draft[1] and len(buddy.returns.draft[1]) <= 23
+
+
+@pytest.mark.parametrize("bad", ["1|老歌响起请立即变道", "1|今天天气真的很好", "2|老歌听久了也不会腻"])
+async def test_reject_invalid_draft_and_keep_offline_line(drive, bad):
+    _, bb, buddy = drive
+    buddy.listen("我喜欢听老歌", bb, "neutral", 1000)
+    await buddy.returns.prepare(bb, 1100, AsyncMock(return_value=(bad, False)))
+    assert not buddy.returns.draft
+    assert "有些歌" in buddy.returns.pick(bb, 1200, False)[3]
+
+
+async def test_week_on_the_road_without_replies(drive):
+    gate, bb, buddy = drive
+    for day in range(1, 8):
+        start = day * 86400
+        gate.reset_session()
+        gate.companion = TripCompanion(buddy.db, "A")
+        bb.trip_day = day
+        gate.mark_user_active(start)
+        episodes = []
+        for second in range(0, 3600, 30):
+            now = start + second
+            bb.continuous_driving_min = second / 60
+            bb.cognitive_load = "high" if 600 <= second < 1200 else "low"
+            if second == 1350:
+                assert not gate.queue_scene("scout_periodic_discovery", "山谷", now)
+            if second == 1650:
+                assert gate.queue_scene("scout_periodic_discovery", "晚霞", now)
+            item = await gate.evaluate_once(now)
+            if item:
+                assert bb.cognitive_load == "low"
+                if item.trigger_type == "silence_p2_icebreak" and episodes:
+                    assert second - episodes[-1] >= 900
+                episodes.append(second)
+        assert 1350 not in episodes and 1650 in episodes
+
+
+async def test_agent_notice_obeys_gate_and_receipt(drive):
+    gate, bb, _ = drive
+    heard = Mock()
+    gate.agent_notice = AsyncMock(return_value=("攻略分析已整理好。", heard))
+    gate.quiet_until_mono = 2010
+    assert await gate.evaluate_once(2000) is None
+    gate.agent_notice.assert_not_called()
+    receipt = Playback("agent_result", "P2", 2100, turn="notice", sent={0})
+    gate.on_dispatch.return_value = receipt
+    choice = await gate.evaluate_once(2020)
+    assert choice.trigger_type == receipt.kind
+    assert not receipt.asks and not heard.called
+    assert not receipt.acknowledge("other", 0)
+    assert receipt.acknowledge("notice", 0)
+    heard.assert_called_once()

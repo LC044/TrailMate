@@ -92,6 +92,7 @@ def test_tone_boundaries():
     assert "运动视差" in style_for_turn("为什么近处的树比远山移动快？", [])
     assert "遗书" not in check_short_reply("接个梗", "都在写遗书了", [])
     assert "至少" not in check_short_reply("没通过", "至少你努力了。", [])
+    assert "至少" not in check_short_reply("拍了一下午，照片全糊了。", "留在相册里就好，至少还有那个下午。", [])
     assert should_mount_cockpit_tools("帮我设置一个闹钟，顺便开个玩笑")
     assert not should_mount_cockpit_tools(OPENING + "明天十点提醒我")
     assert not should_mount_cockpit_tools("别给我上课，我就是想吐个槽")

@@ -16,6 +16,9 @@ class Playback:
     sent: set[int] = field(default_factory=set)
     heard: set[int] = field(default_factory=set)
     generated: bool = False
+    start_before: float = 0
+    section: str = ""
+    first_audio: float = 0
     callbacks: list[Callable[[], None]] = field(default_factory=list)
 
     def acknowledge(self, turn: str, index: int) -> bool:

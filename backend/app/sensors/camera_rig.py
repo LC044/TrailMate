@@ -285,9 +285,11 @@ for idx in range(max_dev):
             kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         try:
             proc = subprocess.run(
-                [sys.executable, "-c", script, json.dumps(sorted(exclude)), str(max_devices)],
+                [sys.executable, "-X", "utf8", "-c", script, json.dumps(sorted(exclude)), str(max_devices)],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=12,
                 check=False,
                 **kwargs,

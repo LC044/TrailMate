@@ -38,6 +38,7 @@ class ProactiveCandidate:
     created_mono: float = 0.0
     on_heard: Callable[[], None] | None = None
     topic: str = ""
+    expires: float = 0
 
 
 class AttentionGatekeeper:
@@ -64,8 +65,10 @@ class AttentionGatekeeper:
 
         self.parking = None
         self.companion = None
+        self.agent_notice = None
         self.cognition: Cognition | None = None
         self.cognition_busy = lambda: False
+        self._scene_ready = asyncio.Event()
         self._running = False
         self._task: asyncio.Task[None] | None = None
         self.quiet_listeners: set[str] = set()
@@ -73,6 +76,7 @@ class AttentionGatekeeper:
         self.reset_session()
 
     def reset_session(self) -> None:
+        self._next_notice = 0
         self.active_offer = None
         self.last_topic_mono = 0.0
         self.last_chat_mono = 0.0
@@ -98,6 +102,7 @@ class AttentionGatekeeper:
         self._last_driving_min = 0.0
 
         self.initiative = Initiative()
+        self._scene_ready.clear()
         self._backoff_until = 0.0
         self._next_cruise = 0.0
         self._speaking_until = 0.0
@@ -125,9 +130,14 @@ class AttentionGatekeeper:
         state = self.initiative
         state.visual = None
         reply, state.response = state.response, None
+        if not text or len(text) >= 5:
+            state.reserved_until = 0
+        state.user(text, mono, bool(reply and 0 <= mono - reply[1] <= 45))
         if self.companion:
             refusal = re.search("别再|不想聊|不感兴趣|别提|换个话题|不想听", text)
             engaged = re.search("继续讲|然后呢|后来呢|再讲|我喜欢|有意思|详细说|为什么|展开说|还有呢", text)
+            if reply and 0 <= mono - reply[1] <= 45 and refusal:
+                state.reserved_until = mono + 1200
             if reply and 0 <= mono - reply[1] <= 45 and (refusal or engaged):
                 self.companion.learn(reply[0], -2 if refusal else 1)
             if (self.awaiting_user_reply_since or reply and 0 <= mono - reply[1] <= 45) and not refusal and (engaged or not text):
@@ -153,6 +163,7 @@ class AttentionGatekeeper:
             if (mono - self.awaiting_user_reply_since) >= 45.0:
                 if self.companion:
                     self.companion.feedback(False)
+                    self.initiative.reserved_until = mono + 2400
                 self._backoff_until = mono + 1200
                 self.unanswered_p2_streak = min(3, self.unanswered_p2_streak + 1)
                 self.awaiting_user_reply_since = 0.0
@@ -193,11 +204,18 @@ class AttentionGatekeeper:
             return False
         if self.companion and mono < self.companion.rest_until:
             return False
-        scale = self.companion.pace if self.companion else 1
+        state = self.initiative
+        if self.airtime_full(mono):
+            return False
+        scale = (self.companion.pace if self.companion else 1) * state.pace(mono)
         gap = 60 if self.proactivity_level == "lively_bestie" else 100
         if 0 < self.last_chat_mono <= mono and mono - self.last_chat_mono < gap * scale * (1 + self.unanswered_p2_streak):
             return False
         return recent_gap >= min_gap_sec
+
+    def airtime_full(self, now):
+        limit = 60 if self.proactivity_level == "lively_bestie" else 40
+        return self.initiative.seconds(now) >= limit
 
     def load_allows(self, kind: str) -> bool:
         bb = self.blackboard
@@ -220,8 +238,9 @@ class AttentionGatekeeper:
         self.refresh_unanswered_backoff(mono)
         self.last_proactive_mono = mono
         if priority == "P2":
-            self.last_chat_mono = mono
+            self.last_chat_mono = self.last_topic_mono = mono
         if priority == "P2" and track_unanswered and self.awaiting_user_reply_since <= 0.0:
+            self.initiative.last_question = mono
             self.awaiting_user_reply_since = mono
 
     def set_quiet_mode(self, minutes: int, now_mono: float | None = None) -> None:
@@ -240,12 +259,15 @@ class AttentionGatekeeper:
 
     @property
     def current_p2_cooldown_minutes(self) -> float:
+        return self.cooldown_at(time.monotonic())
+
+    def cooldown_at(self, now):
         """按副驾主动度三档缩放 + 未回应指数退避 (最高 60m)。"""
         if self.proactivity_level == "quiet_guard":
             return 9999.0
         base = 8.0 if self.proactivity_level == "lively_bestie" else float(self.cfg.silence_trigger_minutes)
         factor = min(4, 2 ** self.unanswered_p2_streak)
-        return min(60.0, base * factor * (self.companion.pace if self.companion else 1))
+        return min(60.0, base * factor * self.initiative.pace(now) * (self.companion.pace if self.companion else 1))
 
     # ---------------- 车主口头自定义条件触发器 (event_triggers) ----------------
     def create_custom_trigger(
@@ -403,7 +425,11 @@ class AttentionGatekeeper:
                 await self.evaluate_once()
             except Exception as exc:
                 self.initiative.note("本轮跳过 · " + type(exc).__name__)
-            await asyncio.sleep(10.0)
+            try:
+                await asyncio.wait_for(self._scene_ready.wait(), timeout=10)
+                self._scene_ready.clear()
+            except asyncio.TimeoutError:
+                pass
 
     async def evaluate_once(self, now_mono: float | None = None, now_epoch: float | None = None) -> ProactiveCandidate | None:
         mono = now_mono if now_mono is not None else time.monotonic()
@@ -755,7 +781,7 @@ class AttentionGatekeeper:
         if visual:
             scene, receipt, trip, day, section = visual
             bb = self.blackboard
-            if (mono > receipt.deadline or bb.gps_unavailable or bb.no_photo_zone or
+            if (mono >= receipt.deadline or bb.gps_unavailable or bb.no_photo_zone or
                     (bb.trip_id, bb.trip_day, bb.current_section) != (trip, day, section)):
                 self.initiative.visual = None
             else:
@@ -836,6 +862,13 @@ class AttentionGatekeeper:
 
         hhmm = self.blackboard.local_time_str or time.strftime("%H:%M")
         meal_slot = meal_window(self.blackboard)
+        if (self.agent_notice and mono >= self._next_notice and not self.cognition_busy()
+                and not (self.companion and (self.companion.radio or self.companion.game))):
+            self._next_notice = mono + 15
+            notice = await self.agent_notice()
+            if notice:
+                line, heard = notice
+                pool.append(ProactiveCandidate("P2", "agent_result", line, created_mono=mono, on_heard=heard))
         engine = self.cognition
         if engine and not self.cognition_busy() and not (self.companion and (self.companion.radio or self.companion.game)):
             offer = engine.select(self.blackboard, mono, self.unanswered_p2_streak)
@@ -915,13 +948,24 @@ class AttentionGatekeeper:
             self.companion.game = None
         if self.companion and (self.companion.radio or self.companion.game):
             return await self._choose(pool, mono, effective_silence_min)
+        if (self.companion and not self._is_moss_fn() and self.blackboard.speed_kmh > 15
+                and effective_silence_min >= 6 * self.companion.pace and not self.unanswered_p2_streak
+                and self.initiative.pace(mono) <= 1):
+            planner = self.companion.returns
+            last = self.initiative.last_question
+            idea = planner.pick(self.blackboard, mono, not last or mono - last >= 1200)
+            if idea:
+                topic, word, line, _ = idea
+                day = self.blackboard.trip_day
+                pool.append(ProactiveCandidate("P2", "conversation_return", line, created_mono=mono,
+                                               topic=topic, on_heard=lambda: planner.heard(day, word)))
         if (self.companion and self.blackboard.speed_kmh > 15 and mono >= self._next_story_check
-                and effective_silence_min >= 4):
+                and effective_silence_min >= 4 * self.initiative.pace(mono)):
             self._next_story_check = mono + 60
             story = self.companion.offer(self.blackboard, mono, skip_snow=bool(engine and "snow" in engine.items))
-            if story and (story.trigger_type == "travel_story" or effective_silence_min < self.current_p2_cooldown_minutes):
+            if story and (story.trigger_type == "travel_story" or effective_silence_min < self.cooldown_at(mono)):
                 pool.append(story)
-        if self.blackboard.speed_kmh > 15.0 and effective_silence_min >= self.current_p2_cooldown_minutes:
+        if self.blackboard.speed_kmh > 15.0 and effective_silence_min >= self.cooldown_at(mono):
             if mono < self._next_topic_check:
                 return await self._choose(pool, mono, effective_silence_min)
             recall = self.recall_engine.recall_for_turn(
@@ -933,7 +977,11 @@ class AttentionGatekeeper:
             )
             jokes = recall.get("inside_jokes") or []
             if self.companion and not self._is_moss_fn():
-                cand = self.companion.icebreak(self.blackboard.trip_day,mono,self.unanswered_p2_streak,jokes)
+                cand = self.companion.icebreak(
+                    self.blackboard.trip_day, mono, self.unanswered_p2_streak, jokes,
+                    context=self.blackboard.current_section if not self.blackboard.off_route else "",
+                    ask=not self.initiative.last_question or mono - self.initiative.last_question >= 1200,
+                )
                 if cand is not None:
                     pool.append(cand)
                 else:
@@ -974,12 +1022,16 @@ class AttentionGatekeeper:
             pool.append(cand)
         return await self._choose(pool, mono, effective_silence_min)
 
-    def queue_scene(self, kind, prompt, now):
+    def queue_scene(self, kind, prompt, now, *, captured=None, lifetime=15):
         bb = self.blackboard
         if kind not in SCENES or not self.can_emit_proactive("P2", now) or bb.no_photo_zone:
             return False
-        receipt = Playback(kind, "P2", now + 22)
-        scene = ProactiveCandidate("P2", kind, prompt, created_mono=now)
+        capture = now if captured is None else captured
+        if now >= capture + lifetime:
+            return False
+        receipt = Playback(kind, "P2", capture + lifetime)
+        scene = ProactiveCandidate("P2", kind, prompt, created_mono=capture, expires=capture + lifetime)
+        self._scene_ready.set()
         self.initiative.visual = (scene, receipt, bb.trip_id, bb.trip_day, bb.current_section)
         return receipt
 
@@ -989,7 +1041,7 @@ class AttentionGatekeeper:
                 or self.blackboard.driver_mood_hint in ("tired", "mild_ams")):
             return None
         # Accelerate only the simulator's initial wait. The stability test runs in real time.
-        wait = 1 if self.blackboard.gps_source == "mock_g318" else min(10, self.current_p2_cooldown_minutes)
+        wait = 1 if self.blackboard.gps_source == "mock_g318" else min(10, self.cooldown_at(mono))
         if silence < wait:
             return None
         day = self.blackboard.trip_day
@@ -998,11 +1050,16 @@ class AttentionGatekeeper:
             return None
 
         def confirm():
-            self._next_cruise = mono + max(720, self.current_p2_cooldown_minutes * 60)
+            self._next_cruise = mono + max(720, self.cooldown_at(mono) * 60)
             buddy.save(day, "setting", "cruise", str(index + 1))
+            if idea:
+                buddy.returns.heard(day, idea[1])
 
-        line = CRUISE[(index + day - 1) % len(CRUISE)]
+        idea = None if self._is_moss_fn() else buddy.returns.pick(self.blackboard, mono, False)
+        line = idea[3] if idea else CRUISE[(index + day - 1) % len(CRUISE)]
         candidate = ProactiveCandidate("P2", "cruise_aside", line, created_mono=mono, on_heard=confirm)
+        if idea:
+            candidate.topic = idea[0]
         return await self._choose([candidate], mono, silence)
 
     async def _choose(self, pool, mono, silence):
@@ -1033,6 +1090,7 @@ class AttentionGatekeeper:
 
             winner.on_heard = confirm_scene
         if winner.trigger_type in SCENES:
+            winner.prompt += "用刚才看到的口吻回顾，别断言景物仍在眼前。"
             winner.prompt += "只说一两句，不要求看向窗外，不提问，不索要回应。"
             landmark = next((c for c in pool if c.trigger_type == "geofence_p2_scenic"), None)
             if landmark and self.blackboard.nearest_milestone:
@@ -1053,7 +1111,9 @@ class AttentionGatekeeper:
     def diagnostics(self):
         bb, state = self.blackboard, self.initiative
         now = time.monotonic()
-        if self.receiving_speech(now):
+        if self.airtime_full(now):
+            reason = "最近播报较多，暂缓打扰"
+        elif self.receiving_speech(now):
             reason = "正在收音或识别"
         elif self.proactivity_level == "quiet_guard" or self.quiet_listeners or self.quiet_until_mono > now:
             reason = "安静模式"
@@ -1072,7 +1132,10 @@ class AttentionGatekeeper:
         else:
             reason = "等待合适话题"
         return {"reason": reason, "silence": round((now - max(self.last_topic_mono, self.last_user_active_mono))/60, 1),
-                "cooldown": round(self.current_p2_cooldown_minutes, 1), "missed": self.unanswered_p2_streak,
+                "cooldown": round(self.cooldown_at(now), 1), "missed": self.unanswered_p2_streak,
+                "airtime": round(state.seconds(now), 1), "pace": state.pace(now),
+                "last_question_sec": round(now - state.last_question) if state.last_question else None,
+                "last_exchange_sec": round(now - state.last_exchange) if state.last_exchange else None,
                 "ranking": state.ranking, "recent": list(state.history),
                 "interests": self.companion.topic_scores if self.companion else {}}
 
@@ -1085,7 +1148,7 @@ class AttentionGatekeeper:
         asks = cand.trigger_type in ("mealtime_town_prompt", "cognition_offer") or (
             cand.trigger_type == "silence_p2_icebreak" and not self.unanswered_p2_streak and not self._is_moss_fn()
         )
-        if cand.trigger_type == "cognition_offer":
+        if cand.trigger_type in ("cognition_offer", "conversation_return"):
             asks = "？" in cand.prompt or "?" in cand.prompt
         if cand.prompt.startswith(OPENING):
             asks = cand.prompt.endswith(INVITE)
@@ -1098,8 +1161,10 @@ class AttentionGatekeeper:
             result.asks = asks
             if cand.trigger_type == "silence_p2_icebreak":
                 self._next_topic_check = now_mono + 300
-            if cand.trigger_type in SCENES:
-                result.deadline = min(result.deadline, cand.created_mono + 30)
+            if cand.trigger_type in SCENES and cand.expires:
+                result.start_before = cand.expires
+                result.section = self.blackboard.current_section
+                result.deadline = min(result.deadline, cand.expires + 15)
 
         def commit():
             if self.companion is not session:
@@ -1108,8 +1173,6 @@ class AttentionGatekeeper:
             self.record_external_proactive(cand.priority, heard, asks and not isinstance(result, Playback))
             if cand.trigger_type in PROFILES:
                 self.initiative.heard(cand, heard)
-            if cand.trigger_type in ("silence_p2_icebreak", "road_radio", "cruise_aside"):
-                self.last_topic_mono = heard
             if self._pending_p1 is cand:
                 self._pending_p1 = None
             if cand.on_heard:
