@@ -1424,9 +1424,10 @@ class TripManager:
         pts: list[str] = []
         for r in rows:
             ts_iso = str(r["recorded_at"] or "").replace(" ", "T") + "Z"
+            ele = "" if r["altitude_m"] is None else f'<ele>{float(r["altitude_m"]):.1f}</ele>'
             pts.append(
                 f'      <trkpt lat="{float(r["lat"]):.6f}" lon="{float(r["lng"]):.6f}">'
-                f'<ele>{float(r["altitude_m"] or 0):.1f}</ele><time>{ts_iso}</time></trkpt>'
+                f'{ele}<time>{ts_iso}</time></trkpt>'
             )
         body = "\n".join(pts)
         return (
@@ -2031,7 +2032,8 @@ class BlackboxArchiver:
                     trip_id, lat, lng, altitude_m, speed_kmh, heading_deg, satellites, network_tier, is_simulated
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (trip_id, lat, lng, alt, speed, heading, sats, network_tier, is_sim),
+                (trip_id, lat, lng, None if telemetry.get("altitude_source") == "unknown" else alt,
+                 speed, heading, sats, network_tier, is_sim),
             )
             conn.commit()
 

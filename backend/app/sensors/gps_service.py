@@ -388,6 +388,7 @@ class GPSService:
         fallback_altitude_m: float | None = None,
         now_mono: float | None = None,
         accuracy_m: float | None = None,
+        terrain_altitude_m: float | None = None,
     ) -> dict[str, Any]:
         """
         接收车内手机/平板 (如开源 GPSLogger / Traccar / 网页直推) 离线北斗/GPS 遥测包：
@@ -429,6 +430,9 @@ class GPSService:
             self.state.altitude_source = "sensor"
             self.state.altitude_m = round(float(altitude_m), 1)
             self._phone_altitude = (now, lat, lng, self.state.altitude_m)
+        elif terrain_altitude_m is not None and math.isfinite(terrain_altitude_m):
+            self.state.altitude_m = float(terrain_altitude_m)
+            self.state.altitude_source = "terrain"
         elif fallback_altitude_m is not None and fallback_altitude_m > 0:
             self.state.altitude_m = round(float(fallback_altitude_m), 1)
             used_roadbook_alt = True
@@ -466,6 +470,8 @@ class GPSService:
         return {
             "ok": True,
             "gps_source": "phone_push",
+            "altitude_source": self.state.altitude_source,
+            "device_altitude_provided": self.state.altitude_source == "sensor",
             "lat": self.state.lat,
             "lng": self.state.lng,
             "altitude_m": self.state.altitude_m,

@@ -8,6 +8,8 @@ from contextlib import closing
 from datetime import date, timedelta
 
 from ..agent.track import summarize
+from ..config import settings
+from ..roadbook.terrain import region_name
 from .cockpit_tools import COCKPIT_TOOLS_SCHEMA
 from .trip_math import NUMBER, _integer, calculate_trip_answer
 
@@ -173,6 +175,30 @@ async def direct_reply(host, text):
     if not s or len(s) > 100:
         return None
     bb = host.blackboard
+    identity = getattr(host, "get_companion_identity", None)
+    name = identity().get("assistant_name") if callable(identity) else None
+    if isinstance(name, str) and name:
+        s = re.sub(rf"^(?:{re.escape(name)}[，,]?){{1,2}}", "", s)
+        if not s:
+            return "嗯，我在。"
+    if s in {"不需要", "不用了", "不用啦", "没事了", "不用了谢谢", "不用了，谢谢"}:
+        return "好。"
+    if re.fullmatch(r"(?:现在)?几点(?:钟)?(?:了|啊|啦|呢)?", s):
+        return f"现在是{bb.local_time_str}。"
+    if re.fullmatch(r"你确定(?:咱们|我们|我)?(?:现在)?在.{2,9}吗", s) or re.fullmatch(
+        r"(?:你确定|你知道|告诉我|请问)?[，,]?(?:现在)?(?:咱们|我们|我|车子)?(?:现在|当前|这是)?"
+        r"(?:到哪[里儿]?了?|在哪[里儿]?了?|在什么地方|在哪个城市|到什么地方了|"
+        r"(?:真的|真|到底|不是|不)在[\u4e00-\u9fff]{2,9}(?:吗|么))"
+        r"(?:啊|呀|呢|啦|吗)?", s
+    ):
+        if bb.gps_source == "mock_g318":
+            return "现在是模拟行程，没法确认真实位置。"
+        if bb.gps_unavailable or not bb.gps_fix_fresh:
+            return "还没有新的定位，暂时不知道到哪儿了。"
+        place = await asyncio.to_thread(region_name, settings.db_path.parent / "terrain", bb.lat, bb.lng)
+        if place and bb.gps_fix_fresh:
+            return f"按刚才的定位，咱们在{place}附近。"
+        return "有定位坐标，但还没核实地名。"
     if WITHDRAW.search(s) and re.search("改道|按原路线|目的地|提醒|记账|行程", s):
         return "好，这次不做新操作。"
     m = re.fullmatch(
@@ -194,6 +220,10 @@ async def direct_reply(host, text):
         if "海拔" in s:
             if bb.altitude_source in ("unknown", "unavailable", "none"):
                 return "暂时没有可靠的海拔数据。"
+            if bb.altitude_source == "terrain":
+                return f"按地形估算，这里地面海拔约{bb.altitude_m:.0f}米。"
+            if bb.altitude_source == "roadbook":
+                return f"按附近路书点估算，海拔约{bb.altitude_m:.0f}米。"
             return f"当前海拔约{bb.altitude_m:.0f}米。"
         return f"当前时速约{bb.speed_kmh:.0f}公里。"
     if re.fullmatch(

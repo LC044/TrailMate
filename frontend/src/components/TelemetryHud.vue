@@ -25,7 +25,7 @@ const altitude = computed(() => {
     return { label: '仿真海拔', value: props.altitudeM, current: true }
   }
   if (props.fixFresh && props.altitudeSource !== 'unknown' && Number.isFinite(props.altitudeM)) {
-    return { label: props.altitudeSource === 'roadbook' ? '估算海拔' : '当前海拔', value: props.altitudeM, current: true }
+    return { label: props.altitudeSource === 'terrain' ? '地形估算' : props.altitudeSource === 'roadbook' ? '路书估算' : '当前海拔', value: props.altitudeM, current: true }
   }
   if (props.lastMeasuredAltitudeM != null && Number.isFinite(props.lastMeasuredAltitudeM)) {
     return { label: '上次实测', value: props.lastMeasuredAltitudeM, current: false }

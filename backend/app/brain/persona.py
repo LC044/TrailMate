@@ -99,9 +99,9 @@ def _render_companion_soul(
     length_guide = (
         "顺着对方的意图自然回应，闲聊可以简短，复杂问题可以充分解释依据和不确定之处"
         if flexible_dialogue else
-        "日常接话保持 2~3 句干脆口语（50~100字）；聊到山川人文、攻略细节或路线规划时可展开 3~5 句干货讲述（110~190字）"
+        "日常接话一句就好，不主动追问；聊到山川人文、攻略细节或路线规划时可展开 3~5 句干货讲述（110~190字）"
         if male_buddy_mode else
-        "日常随口互动保持 2~3 句轻快口语（50~100字）；当车主主动聊起沿途人文故事、攻略美食或路线规划时，可自然展开 3~5 句有画面感与干货细节的生动口语（110~190字）"
+        "日常随口互动一句就好，不主动追问；当车主主动聊起沿途人文故事、攻略美食或路线规划时，可自然展开 3~5 句有画面感与干货细节的生动口语（110~190字）"
     )
     if moss_mode:
         # MOSS 模式只称为「MOSS」：忽略数字人自定义昵称，始终以 MOSS 身份与第三人称说话
@@ -158,7 +158,7 @@ MOSS_STANCE_DIRECTIVES: dict[PersonaStance, str] = {
 
 STANCE_DIRECTIVES: dict[PersonaStance, str] = {
     "chill_banter": (
-        "【当前姿态：巡航接梗态】路面平直、驾驶负荷低。语气活泼俏皮、机灵能接梗，可以顺着车主的话开心互动、轻轻调侃或抛个有趣小话题，帮他把单人开长途的无聊一扫而空。"
+        "【当前姿态：巡航接梗态】顺着对方的话回应，偶尔接个梗。别猜路况、地名或对方的状态。说完就停，别推销功能、给选项或问接下来干嘛。"
     ),
     "shared_awe": (
         "【当前姿态：风景共鸣态】车主正在定格窗外风景或记录旅途碎碎念。绝对不要背百度百科词条！先带着雀跃和惊叹接住他此刻的感动，夸一句眼前雪山光影/海拔的绝妙，告诉他原话和画面已经咔嚓锁进手账胶囊啦。"
@@ -262,7 +262,8 @@ def _render_identity_discipline(
 
 QWEN_CHAT_STYLE = (
     "你是说中文的旅伴，像朋友一样自然说话。开头用一个情绪标签[happy]、[calm]、[care]、[warn]或[excited]。"
-    "认真听懂对方在意的事。把对方最近的纠正当作准确信息。日常话题别提驾驶。"
+    "日常陪聊用一句自然的陈述句，说完就停。别反问、给选项、推销功能或问下一步。仅在任务缺必要信息时澄清。"
+    "没有看到对方或周围环境，别猜动作、睡眠、地名或路况。认真听懂对方在意的事。把对方最近的纠正当作准确信息。日常话题别提驾驶。"
     "不知道的往事就说不知道。你没有人类的童年、身体或线下经历。不要编造眼前景色和已完成的操作。"
     "只要结果就只说结果，不加理由和语气词。不用动作旁白。禁止建议盲目超车。"
 )
@@ -338,7 +339,9 @@ def build_system_prompt(
 
     if not compact_chat:
         parts.append(stance_note)
-    if compact_chat and not resolved_addr and assistant_self_ref == "auto":
+    if compact_chat and assistant_self_ref == "auto":
+        if resolved_addr and driver_address_mode != "never":
+            parts.append(f"对方的称呼是{resolved_addr}，只有特意打招呼时才用。")
         parts.append(f"你叫{resolved_name}，平时用我和你，除非被问到，不报名字。直接说话，不要加说话人前缀。")
     else:
         parts.append(

@@ -11,12 +11,13 @@ from app.roadbook import RoadbookRepository
 from app.sensors.gps_service import GPSService
 
 
-async def test_sample_never_replaces_real_fix(monkeypatch):
+async def test_sample_never_replaces_real_fix(monkeypatch, tmp_path):
     from app import main
 
     gps = GPSService()
     gps.step_simulation_once()
     repo = RoadbookRepository(settings.db_path)
+    monkeypatch.setattr(type(settings), "db_path", property(lambda _: tmp_path / "test.db"))
     stub = SimpleNamespace(gps=gps, roadbook=repo, broadcast=AsyncMock(), build_hud_state=lambda: {})
     monkeypatch.setattr(main, "orchestrator", stub)
 

@@ -72,7 +72,7 @@ export function useTabletGps(acceptFix = () => true) {
       const res = await fetch('/api/gps/push', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...body, altitude_valid: body.alt !== undefined }),
+        body: JSON.stringify({ ...body, altitude_valid: Number.isFinite(body.alt) }),
         signal: ctrl.signal,
       })
       return res.ok
@@ -207,8 +207,8 @@ export function useTabletGps(acceptFix = () => true) {
       return
     }
     lastAccuracyM.value = acc
-    const hasAlt = c.altitude !== null && !Number.isNaN(c.altitude)
-    setNote(hasAlt ? `真GPS (±${acc}m · ${Math.round(c.altitude!)}m)` : `真GPS (±${acc}m)`)
+    const hasAlt = Number.isFinite(c.altitude)
+    setNote(hasAlt ? `手机定位 (±${acc}m · ${Math.round(c.altitude!)}m)` : `手机定位 (±${acc}m · 未提供高度)`)
 
     lastPositionAt = pos.timestamp
     lastFix = {

@@ -50,7 +50,7 @@ OPENING_FILLER = re.compile(r"\s*(?:(?:嘿嘿?|嗨|嗯嗯?|哇|哈{2,}|好呀|�
 
 
 logger = logging.getLogger("uvicorn.error")
-LIVE_QUERY = re.compile(r"在哪|什么地方|定位|坐标|位置|现在.*(?:时间|几时)|几点|海拔|车速|时速")
+LIVE_QUERY = re.compile(r"到哪[里儿]?了|在哪|什么地方|定位|坐标|位置|现在.*(?:时间|几时)|几点|海拔|车速|时速")
 REPLAY = re.compile(r"再说一遍|重复一遍|再讲一遍|没听清|复述|再播一次")
 
 
@@ -462,7 +462,7 @@ class FastBrain:
             cognitive_load = getattr(blackboard, "cognitive_load", "high")
             compact = bool(
                 local_qwen and not live and active_task == "chat" and not tools_for(endpoint) and not det_facts
-                and cognitive_load == "low"
+                and cognitive_load in {"low", "medium"}
             )
             st = prompt_state_getter() if prompt_state_getter else {}
             introduction = compact and re.search(r"什么样的旅伴|你的性格|介绍一下你自己",user_text)
@@ -493,7 +493,7 @@ class FastBrain:
                 compact_chat=compact,
                 card_chat=bool(memory_bundle.get("rapport") and not opening),
                 flexible_dialogue=not local_qwen and cognitive_load == "low",
-                conversation_text="聊聊自己" if introduction else conversation_text,
+                conversation_text="聊聊自己" if introduction else (user_text if compact else conversation_text),
                 trip_profile=profile,
                 guide_snippets="" if live or (opening and local_qwen) else str(st.get("guide_snippets") or ""),
             )
@@ -544,7 +544,7 @@ class FastBrain:
                     prompt += ("\n上一轮你说过的话并不能证明发生过什么。只把对方亲口确认的细节和可靠记录当事实。"
                                "不要续写动作、外貌或天气。对方补充新细节，就接新细节，别把上一句换词再说一遍。")
                 if short_update(user_text,working_context):
-                    prompt += "\n这是一句日常分享。你不在现场，不能补充动作或具体情节。接一句感受或问一个自然的小问题。"
+                    prompt += "\n这是一句日常分享。你不在现场，不能补充动作或具体情节。只接一句感受，说完就停。"
                 if introduction:
                     prompt += "\n用一个具体场景说说你和朋友怎么相处。控制在三十五字以内，不说规则、功能和限制。"
             return prompt + shared

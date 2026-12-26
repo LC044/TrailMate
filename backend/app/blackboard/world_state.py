@@ -297,11 +297,13 @@ class WorldStateBlackboard:
         altitude = f"{int(self.altitude_m)}m"
         if self.altitude_source == "unknown":
             altitude = "未知"
+        elif self.altitude_source == "terrain":
+            altitude = "地形估算" + altitude
         elif self.altitude_source == "roadbook":
             altitude = "路书估算" + altitude
         base_block = (
             f"[世界状态黑板] 行程:Day{self.trip_day} {self.local_time_str} | 路段:{self.current_section} | "
-            f"坐标:{self.lat:.4f}N,{self.lng:.4f}E | 海拔:{altitude}(30min爬升+{int(self.climb_30m_m)}m) | "
+            f"禁止猜测所在地名或路况 | 海拔:{altitude}(30min爬升+{int(self.climb_30m_m)}m) | "
             f"车速:{int(self.speed_kmh)}km/h | 驾驶负荷:{load_cn}(2min转向累计{int(self.yaw_change_2min_deg)}°) | "
             f"连续驾驶:{int(self.continuous_driving_min)}min | {route_line} | "
             f"前方节点:{ahead_desc} | 最近92#油站:{gas_desc} | 最近医疗吸氧:{hosp_desc} | 最近供氧住宿:{oxy_desc} | "

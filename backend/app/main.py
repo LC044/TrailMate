@@ -2492,7 +2492,7 @@ class TrailMateOrchestrator:
         from .memory import connect_memory_db
 
         alt = altitude_m if altitude_m is not None else fallback_altitude_m
-        alt_val = round(float(alt), 1) if alt is not None else 0.0
+        alt_val = round(float(alt), 1) if alt is not None else None
         rec_at = _dt.fromtimestamp(recorded_ts_sec).strftime("%Y-%m-%d %H:%M:%S")
         tier = getattr(self.fast_brain, "network_tier", "L1") or "L1"
         with connect_memory_db(settings.db_path) as conn:
@@ -2985,9 +2985,16 @@ async def push_phone_gps(request: Request):
     if orchestrator.gps.mode == "simulation":
         return {"ok": False, "ignored": True, "reason": "simulation"}
 
-    # Legacy clients use zero for missing altitude. Only infer near a known waypoint.
+    from .roadbook.terrain import read_elevation
+
+    valid = str(merged.get("altitude_valid")).lower()
+    if valid in {"false", "0"} or (alt == 0 and valid not in {"true", "1"}):
+        alt = None
+    terrain_alt = None
     fallback_alt: float | None = None
-    if alt is None or (alt == 0 and str(merged.get("altitude_valid")).lower() not in {"true", "1"}):
+    if alt is None:
+        terrain_alt = await asyncio.to_thread(read_elevation, settings.db_path.parent / "terrain", lat, lng)
+    if alt is None and terrain_alt is None:
         rctx = orchestrator.roadbook.get_route_context(lat, lng, 0.0)
         nearest = rctx.get("nearest")
         if nearest and nearest["direct_dist_km"] <= 3.0:
@@ -3015,7 +3022,7 @@ async def push_phone_gps(request: Request):
             speed_kmh=speed_kmh,
             heading_deg=hdg,
             satellites=sat,
-            fallback_altitude_m=fallback_alt,
+            fallback_altitude_m=terrain_alt if terrain_alt is not None else fallback_alt,
         )
 
     res = orchestrator.gps.ingest_phone_gps(
@@ -3027,6 +3034,7 @@ async def push_phone_gps(request: Request):
         satellites=sat,
         accuracy_m=_to_opt_float(merged.get("accuracy", merged.get("accuracy_m"))),
         device_id=device_id,
+        terrain_altitude_m=terrain_alt,
         fallback_altitude_m=fallback_alt,
     )
     await orchestrator.broadcast(orchestrator.build_hud_state())
