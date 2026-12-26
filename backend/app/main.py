@@ -378,6 +378,7 @@ class TrailMateOrchestrator:
         self.slow_brain.dialogue_busy = self.gatekeeper.cognition_busy
         self.slow_brain.can_prepare_chat = lambda: (
             self.gatekeeper.proactivity_level != "quiet_guard" and not self.gatekeeper.quiet_listeners
+            and not self.gatekeeper.chat_hold(time.monotonic())
             and not self.gatekeeper.receiving_speech(time.monotonic()) and not self.parking.suppress_chat
             and not self.companion.radio and not self.companion.game and not self.is_moss_active()
         )
@@ -847,6 +848,11 @@ class TrailMateOrchestrator:
                 "cruise_mode": self.roadbook.route_mode == "cruise",
             }
             climb_30m = 0.0
+        frames = self.camera_rig.recent_scout_frames()
+        if tel["gps_source"] != "mock_g318":
+            hardware = self.camera_rig.hud_camera_status()["live"]
+            frames = {key: frame for key, frame in frames.items() if key in hardware}
+        self.blackboard.live_views = tuple(frames)
         self.blackboard.update_from_sensors(
             telemetry=tel,
             route_ctx=route_ctx,
@@ -1076,7 +1082,8 @@ class TrailMateOrchestrator:
             self.spawn(
                 self.vision_scout.on_telemetry_tick(
                     telemetry=tel_dict,
-                    enable_vision_scout=bool(prof["enable_vision_scout"]) and parking.fresh and not v,
+                    enable_vision_scout=bool(prof["enable_vision_scout"]) and parking.fresh and not v
+                    and (tel_dict["gps_source"] == "mock_g318" or "front" in self.blackboard.live_views),
                     proactivity_level=str(prof["proactivity_level"]),
                 )
             )
@@ -1284,6 +1291,8 @@ class TrailMateOrchestrator:
             return False
         return p.priority == "P1" or (
             self.gatekeeper.proactivity_level != "quiet_guard" and self.gatekeeper.load_allows(p.kind)
+            and not self.blackboard.gps_unavailable and not self.gatekeeper.chat_hold(time.monotonic())
+            and (p.kind != "travel_wish" or bool(self.blackboard.live_views) and not self.blackboard.no_photo_zone)
         )
 
     def _finish_playback(self):
@@ -2104,7 +2113,7 @@ class TrailMateOrchestrator:
             elif is_proactive and proactive_kind == "agent_result" and not await agent_service.notice_current():
                 self._generation_finished(True)
                 return
-            elif is_proactive and proactive_kind in ("agent_result", "conversation_return", "cruise_aside", "road_radio", "travel_story", "travel_wish", "parking_alarm", "parking_welcome", "cognition_offer"):
+            elif is_proactive and proactive_kind in ("morning_departure_brief", "sunset_golden_hour", "agent_result", "conversation_return", "cruise_aside", "road_radio", "travel_story", "travel_wish", "parking_alarm", "parking_welcome", "cognition_offer"):
                 local_reply = user_text
 
             # 1. 极速静默切换快筛拦截 (<5ms)
@@ -3866,6 +3875,13 @@ async def set_interest_consent(req: InterestConsent) -> dict[str, Any]:
         return {"ok": False}
     engine.cancel()
     return {"ok": True, "enabled": bool(engine.interests.weights)}
+
+
+@app.get("/api/proactive/motion-preview")
+async def motion_preview() -> dict[str, Any]:
+    from .brain.drive_preview import preview
+
+    return {"steps": await asyncio.to_thread(preview, settings)}
 
 
 @app.get("/api/proactive/cognition/replay")

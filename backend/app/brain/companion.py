@@ -351,6 +351,8 @@ class TripCompanion:
         scores = self.topic_scores.copy()
         if context:
             scores.setdefault("旅行", 1)
+            scores.setdefault("吃喝", 1)
+            scores.setdefault("小店", 1)
             if re.search("古镇|古城|市集|老街", context):
                 scores.setdefault("小店", 2)
             if re.search("山|湖|海|河|草原", context):
@@ -495,12 +497,12 @@ class TripCompanion:
             options.append(
                 (3, f"done-{day}", f"我今天的小愿望，{wish['title']}，已经实现啦。")
             )
-        elif day <= len(self.wishes):
+        elif day <= len(self.wishes) and bb.live_views and not bb.no_photo_zone:
             options.append(
                 (
                     1,
                     f"wish-{day}",
-                    f"今天我想{wish['title']}。我会自己留意，你安心开车。",
+                    f"我想{wish['title']}。",
                 )
             )
         for _, key, line in sorted(options, reverse=True):

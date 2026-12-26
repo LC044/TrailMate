@@ -30,6 +30,9 @@ CRUISE = (
 
 class Initiative:
     def __init__(self):
+        self.events = deque(maxlen=256)
+        self.pause_until = 0
+        self.pause_reason = ""
         self.history = deque(maxlen=8)
         self.ranking = []
         self.last = {}
@@ -42,11 +45,20 @@ class Initiative:
         self.last_exchange = 0
         self.reserved_until = 0
 
+    def pause(self, now, duration, reason):
+        if now + duration >= self.pause_until:
+            self.pause_until, self.pause_reason = now + duration, reason
+            self.visual = None
+            self.note(reason)
+
     def user(self, text, now, replying):
         if not text:
             return
+        if replying:
+            self.events.append((now, "reply", "回应"))
         if replying and text.strip("。！ ，") in ("嗯", "哦", "好", "行", "知道了"):
             self.reserved_until = now + 900
+            self.pause(now, 300, "简短回应，留点安静")
         elif len(text) >= 5:
             self.turns.append(now)
             if replying:
@@ -94,4 +106,5 @@ class Initiative:
         topic = candidate.topic or label
         self.last[topic] = now
         self.response = (topic, now)
+        self.events.append((now, "heard", label))
         self.note("已播出 · " + label)

@@ -117,6 +117,7 @@ class AttentionGatekeeper:
     def interrupted(self, now):
         state = self.initiative
         state.interrupts.append(now)
+        state.events.append((now, "interrupt", "打断"))
         state.response = None
         self.awaiting_user_reply_since = 0
         if len(state.interrupts) == 2 and now - state.interrupts[0] < 600 and self.companion:
@@ -133,11 +134,16 @@ class AttentionGatekeeper:
         if not text or len(text) >= 5:
             state.reserved_until = 0
         state.user(text, mono, bool(reply and 0 <= mono - reply[1] <= 45))
+        if re.search("我想听会儿歌|让我听会儿歌|我在听歌|我在听音乐|先听歌|想安静一会", text):
+            state.pause(mono, 900, "留时间听歌或休息")
+        elif re.search("陪我聊|继续聊|可以说话了|唱完了聊|主动点", text):
+            state.pause_until = state.reserved_until = 0
         if self.companion:
             refusal = re.search("别再|不想聊|不感兴趣|别提|换个话题|不想听", text)
             engaged = re.search("继续讲|然后呢|后来呢|再讲|我喜欢|有意思|详细说|为什么|展开说|还有呢", text)
             if reply and 0 <= mono - reply[1] <= 45 and refusal:
                 state.reserved_until = mono + 1200
+                state.pause(mono, 600, "对方不想聊，暂停主动话题")
             if reply and 0 <= mono - reply[1] <= 45 and (refusal or engaged):
                 self.companion.learn(reply[0], -2 if refusal else 1)
             if (self.awaiting_user_reply_since or reply and 0 <= mono - reply[1] <= 45) and not refusal and (engaged or not text):
@@ -168,6 +174,14 @@ class AttentionGatekeeper:
                 self.unanswered_p2_streak = min(3, self.unanswered_p2_streak + 1)
                 self.awaiting_user_reply_since = 0.0
         return self.unanswered_p2_streak
+
+    def chat_hold(self, now):
+        bb, state = self.blackboard, self.initiative
+        if bb.driving.remaining(now):
+            return bb.driving.reason
+        if now < state.pause_until:
+            return state.pause_reason
+        return ""
 
     def can_emit_proactive(
         self,
@@ -200,7 +214,7 @@ class AttentionGatekeeper:
             return kind == "parking_alarm" or (mono - eff_proactive) >= min(25.0, min_gap_sec)
 
         # P2 闲聊/风景发现：安静档、中/高驾驶负荷或最小间隔未满时严格静默
-        if not self.load_allows(kind) or self.proactivity_level == "quiet_guard" or self.blackboard.gps_unavailable:
+        if self.chat_hold(mono) or not self.load_allows(kind) or self.proactivity_level == "quiet_guard" or self.blackboard.gps_unavailable:
             return False
         if self.companion and mono < self.companion.rest_until:
             return False
@@ -500,7 +514,7 @@ class AttentionGatekeeper:
                             f"【P2风景共鸣打卡】抵达『{nearest['name']}』附近(海拔{nearest['altitude_m']}m)。"
                             f"看点：{nearest.get('photo_spot_hint') or nearest.get('cultural_story', '')}。{scenic_tail}"
                         ),
-                        auto_photo=not no_photo,
+                        auto_photo=not no_photo and bool(self.blackboard.live_views),
                         created_mono=mono,
                     )
 
@@ -776,6 +790,11 @@ class AttentionGatekeeper:
             return parking_event
         if self.parking and self.parking.suppress_chat:
             return None
+        if self.chat_hold(mono):
+            if self.initiative.visual:
+                self.initiative.note("驾驶状态变化，取消窗外话题")
+                self.initiative.visual = None
+            return None
         pool = [scenic] if scenic else []
         visual = self.initiative.visual
         if visual:
@@ -784,6 +803,7 @@ class AttentionGatekeeper:
             if (mono >= receipt.deadline or bb.gps_unavailable or bb.no_photo_zone or
                     (bb.trip_id, bb.trip_day, bb.current_section) != (trip, day, section)):
                 self.initiative.visual = None
+                self.initiative.note("窗外发现已过期或路段改变，取消播报")
             else:
                 pool.append(scene)
 
@@ -812,35 +832,18 @@ class AttentionGatekeeper:
                 )
             if self.can_emit_proactive("P2", mono) and driving_min <= 5 and mono - eff_user < 300:
                 is_cruise = self.blackboard.is_cruise_mode
-                dep_tail = (
-                    "请以 MOSS 第三人称输出2句简练庄重的起航通告，汇报当前坐标、自由巡航状态与实时路况！"
-                    if is_cruise and self._is_moss_fn()
-                    else (
-                        "请用2句元气满满的副驾口吻开启今天说走就走的自由巡航，提醒系好安全带、想停就停！"
-                        if is_cruise
-                        else (
-                            "请以 MOSS 第三人称输出2句简练庄重的起航通告，汇报当前坐标、终点剩余航程及前方首站路况！"
-                            if self._is_moss_fn()
-                            else "请用2句元气满满的副驾口吻开启今天的新征程并简述前方第一站看点！"
-                        )
-                    )
-                )
-                dep_route_text = (
-                    "今天不设目的地，自由巡航，想往哪开就往哪开"
-                    if is_cruise
-                    else f"距终点{self.blackboard.destination_name}约{int(self.blackboard.dist_to_lhasa_km)}km"
-                )
-                if self.blackboard.off_route:
-                    dep_route_text = "当前在规划路线外，剩余里程未知"
-                    dep_tail = "简短问候，不推测当前道路、里程或前方站点。"
+                line = "出发啦，今天咱们走到哪儿算哪儿。"
+                if self._is_moss_fn():
+                    line = "驾驶员，MOSS 已就位。"
+                elif self.blackboard.off_route:
+                    line = "咱们出发了，我陪你慢慢走。"
+                elif not is_cruise and self.blackboard.destination_name and self.blackboard.dist_to_lhasa_km > 0:
+                    line = f"出发啦，按路书到{self.blackboard.destination_name}还有约{round(self.blackboard.dist_to_lhasa_km)}公里。"
                 cand = ProactiveCandidate(
                     priority="P2",
                     trigger_type="morning_departure_brief",
                     on_heard=lambda: self._departed_days.add(day_key),
-                    prompt=(
-                        f"【Day{self.blackboard.trip_day}发车领航简报】车辆刚刚起步出发！当前在{loc_nm}，{dep_route_text}。"
-                        f"前方天气缓存：{self.blackboard.prefetched_brief or '暂无，不推测路况'}。{dep_tail}"
-                    ),
+                    prompt=line,
                     auto_photo=False,
                     created_mono=mono,
                 )
@@ -918,27 +921,13 @@ class AttentionGatekeeper:
 
         sunset_key = f"{self.blackboard.trip_id}:D{self.blackboard.trip_day}"
         dl_solar = (self.blackboard.daylight_window or {}).get("solar") or {}
-        in_true_golden_hour = (
-            (dl_solar.get("phase") == "golden_hour")
-            if dl_solar
-            else ("17:15" <= hhmm <= "18:05")
-        )
-        if in_true_golden_hour and sunset_key not in self._sunset_prompted_days and self.blackboard.speed_kmh > 10.0:
-            true_sunset = dl_solar.get("sunset_hhmm") or "傍晚"
-            true_dusk = dl_solar.get("civil_dusk_hhmm") or "入夜"
-            sunset_tail = (
-                "请以 MOSS 第三人称通报黄金光学采样窗口与入夜暗冰倒计时：提示可随时语音触发0ms光学锁帧，并须在彻底天黑结冰前驶入城镇宿营！"
-                if self._is_moss_fn()
-                else "提醒车主留意窗外日照金山或晚霞，喊一声就能0ms锁帧拍大片，同时提醒拍完趁天黑结暗冰前稳步进镇！"
-            )
+        if (dl_solar.get("phase") == "golden_hour" and dl_solar.get("sunset_hhmm")
+                and sunset_key not in self._sunset_prompted_days and self.blackboard.speed_kmh > 10.0):
             cand = ProactiveCandidate(
                 priority="P2",
                 trigger_type="sunset_golden_hour",
                 on_heard=lambda: self._sunset_prompted_days.add(sunset_key),
-                prompt=(
-                    f"【当地真实日落黄金光线提醒】现在{hhmm}已进入当地日落前黄金光线窗口（当地今日{true_sunset}日落、{true_dusk}彻底天黑结冰，当前在{loc_nm}，海拔{int(self.blackboard.altitude_m)}m）。"
-                    f"{sunset_tail}"
-                ),
+                prompt=f"按当地时间算，今天大约{dl_solar['sunset_hhmm']}日落。",
                 auto_photo=False,
                 created_mono=mono,
             )
@@ -1028,6 +1017,7 @@ class AttentionGatekeeper:
             return False
         capture = now if captured is None else captured
         if now >= capture + lifetime:
+            self.initiative.note("画面过期，取消播报")
             return False
         receipt = Playback(kind, "P2", capture + lifetime)
         scene = ProactiveCandidate("P2", kind, prompt, created_mono=capture, expires=capture + lifetime)
@@ -1046,7 +1036,7 @@ class AttentionGatekeeper:
             return None
         day = self.blackboard.trip_day
         index = int(buddy.get(day, "setting", "cruise") or 0)
-        if index >= (2 if buddy.preference == "少聊" else len(CRUISE)):
+        if index >= (2 if buddy.preference == "少聊" else 5):
             return None
 
         def confirm():
@@ -1054,9 +1044,26 @@ class AttentionGatekeeper:
             buddy.save(day, "setting", "cruise", str(index + 1))
             if idea:
                 buddy.returns.heard(day, idea[1])
+            elif anchor:
+                buddy.save(day, "cruise_anchor", anchor, "1")
 
         idea = None if self._is_moss_fn() else buddy.returns.pick(self.blackboard, mono, False)
-        line = idea[3] if idea else CRUISE[(index + day - 1) % len(CRUISE)]
+        anchor = ""
+        if idea:
+            line = idea[3]
+        else:
+            bb = self.blackboard
+            # Never fill a time slot just because the timer elapsed.
+            minutes = bb.continuous_driving_min
+            if 60 <= minutes < 65 and not buddy.get(day, "cruise_anchor", "hour"):
+                anchor = "hour"
+                line = "不知不觉，咱们已经连续开了一个小时。"
+            elif index == 0:
+                line = CRUISE[(day - 1) % len(CRUISE)]
+            else:
+                self._next_cruise = mono + 60
+                self.initiative.note("平稳巡航，没有新的话题")
+                return None
         candidate = ProactiveCandidate("P2", "cruise_aside", line, created_mono=mono, on_heard=confirm)
         if idea:
             candidate.topic = idea[0]
@@ -1111,7 +1118,9 @@ class AttentionGatekeeper:
     def diagnostics(self):
         bb, state = self.blackboard, self.initiative
         now = time.monotonic()
-        if self.airtime_full(now):
+        if self.chat_hold(now):
+            reason = self.chat_hold(now)
+        elif self.airtime_full(now):
             reason = "最近播报较多，暂缓打扰"
         elif self.receiving_speech(now):
             reason = "正在收音或识别"
@@ -1131,7 +1140,14 @@ class AttentionGatekeeper:
             reason = "等待发言间隔"
         else:
             reason = "等待合适话题"
-        return {"reason": reason, "silence": round((now - max(self.last_topic_mono, self.last_user_active_mono))/60, 1),
+        events = [(t, kind, label) for t, kind, label in state.events if 0 <= now - t <= 3600]
+        planner = self.companion.returns if self.companion else None
+        return {"prepared": len([row for row in planner.prepared if row[0] == bb.trip_day and row[3] > now]) if planner else 0,
+                "driving": bb.driving.label, "live_views": bb.live_views,
+                "hold_seconds": max(bb.driving.remaining(now), 0, round(state.pause_until - now)),
+                "hour": {key: sum(k == key for _, k, _ in events) for key in ("heard", "reply", "interrupt")},
+                "timeline": [{"ago": round(now - t), "label": label} for t, _, label in reversed(events[-6:])],
+                "reason": reason, "silence": round((now - max(self.last_topic_mono, self.last_user_active_mono))/60, 1),
                 "cooldown": round(self.cooldown_at(now), 1), "missed": self.unanswered_p2_streak,
                 "airtime": round(state.seconds(now), 1), "pace": state.pace(now),
                 "last_question_sec": round(now - state.last_question) if state.last_question else None,

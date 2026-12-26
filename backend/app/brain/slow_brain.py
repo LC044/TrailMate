@@ -148,7 +148,7 @@ class SlowBrain:
                             and not bb.gps_unavailable and not bb.quiet_remaining_min):
                         await self.companion.returns.prepare(
                             bb, time.monotonic(), self._complete_background_task
-                            if self.cfg.cognition_model_enabled and bb.cognitive_load == "low" else None,
+                            if self.cfg.cognition_model_enabled else None,
                         )
                     if (engine and engine.items.get("daylight", {}).get("status") == "watching"
                             and bb.cognitive_load == "low" and not self.dialogue_busy()

@@ -116,7 +116,7 @@ class ConversationReturn:
             self.model_after = now + 900
             subjects = "、".join(f"{i+1}.{r[1]}" for i, r in enumerate(rows))
             prompt = (
-                f"可选名词：{subjects}。选其中一个名词，以该名词开头写一句有趣的日常感想，"
+                f"可选名词：{subjects}。选其中一个名词，以该名词开头，像朋友接着上次的话随口说个具体细节，不编造见闻或经历，不写比喻和鸡汤，"
                 "只写八至二十个汉字，不用人称代词，不提问，不给建议。"
                 "只输出一行，格式为编号|名词和感想。"
             )

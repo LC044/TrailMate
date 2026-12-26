@@ -137,7 +137,10 @@ async function inspectCognition(replay: boolean) {
       const state = data.initiative
       if (state) {
         cognitionLines.value.unshift(
-          `主动聊天 · ${state.reason}`,
+          `主动聊天 · ${state.reason}${state.hold_seconds ? ' · 还剩 ' + state.hold_seconds + ' 秒' : ''}`,
+          `行驶状态 · ${state.driving || '未知'} · ${state.live_views?.length ? '近期画面 ' + state.live_views.join(' / ') : '暂无实时画面'}`,
+          `慢脑已备选 ${state.prepared ?? 0} 条 · 近一小时话题 ${state.hour?.heard ?? 0} 次 · 45 秒内接话 ${state.hour?.reply ?? 0} 次 · 打断 ${state.hour?.interrupt ?? 0} 次`,
+          ...(state.timeline ?? []).map((event: {ago: number; label: string}) => `距今 ${event.ago} 秒 · ${event.label}`),
           `沉默 ${state.silence} 分钟 · 破冰间隔 ${state.cooldown} 分钟 · 未接话 ${state.missed} 次`,
           `近十分钟主动播报约 ${state.airtime ?? 0} 秒 · ${state.pace > 1 ? "减少打扰" : state.pace < 1 ? "交流活跃" : "正常节奏"}`,
           ...state.ranking.map((row: {label: string; score: number}) => `上轮候选 · ${row.label} · ${row.score} 分`),
@@ -148,6 +151,22 @@ async function inspectCognition(replay: boolean) {
     }
   } catch {
     cognitionLines.value = ['暂时无法读取慢脑状态']
+  } finally {
+    readingCognition.value = false
+  }
+}
+async function previewDriving() {
+  readingCognition.value = true
+  try {
+    const response = await fetch('/api/proactive/motion-preview', { cache: 'no-store', signal: AbortSignal.timeout(5000) })
+    if (!response.ok) throw new Error()
+    const { steps } = await response.json()
+    cognitionLines.value = [
+      '模拟 80 秒 · 仅检查能否开口，不影响实际行程',
+      ...steps.map((s: { stage: string; line: string }) => s.stage + ' · ' + s.line),
+    ]
+  } catch {
+    cognitionLines.value = ['暂时无法预览行驶状态']
   } finally {
     readingCognition.value = false
   }
@@ -645,6 +664,7 @@ function formatHHMM(ts: string): string {
         <div class="sim-group">
           <span class="sim-label">主动聊天与关怀</span>
           <button class="sim-chip" type="button" :disabled="readingCognition" @click="inspectCognition(false)">刷新状态</button>
+          <button class="sim-chip" type="button" :disabled="readingCognition" @click="previewDriving">路况预演</button>
           <button v-if="canSimulate" class="sim-chip" type="button" :disabled="readingCognition" @click="inspectCognition(true)">离线回放</button>
         </div>
         <div v-if="cognitionLines.length" class="cognition-preview" aria-live="polite">

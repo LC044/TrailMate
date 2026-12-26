@@ -12,6 +12,8 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from .driving import DrivingWindow
+
 CognitiveLoadLevel = Literal["low", "medium", "high"]
 PersonaStance = Literal["chill_banter", "shared_awe", "focused_buddy"]
 
@@ -20,6 +22,7 @@ def shortest_angle_diff_deg(h1: float, h2: float) -> float:
     """计算两个航向角 [0, 360) 之间的最小夹角绝对值 [0, 180]。"""
     diff = (h2 - h1 + 180.0) % 360.0 - 180.0
     return abs(diff)
+
 
 
 class CognitiveLoadEstimator:
@@ -137,6 +140,8 @@ class WorldStateBlackboard:
     recent_capsule_id: int | None = None
     recent_capsule_mono: float = 0.0
 
+    live_views: tuple[str, ...] = ()
+    driving: DrivingWindow = field(default_factory=DrivingWindow, repr=False)
     _load_estimator: CognitiveLoadEstimator = field(default_factory=CognitiveLoadEstimator, repr=False)
 
     def update_from_sensors(
@@ -221,6 +226,7 @@ class WorldStateBlackboard:
         self.cognitive_load = load_lvl
         self.yaw_change_2min_deg = yaw_sum
         self.decel_3s_kmh = decel
+        self.driving.sample(self, mono, telemetry.get("phone_push_age_sec") or 0)
         self.persona_stance = self._derive_persona_stance()
 
     def _derive_persona_stance(self) -> PersonaStance:
