@@ -545,6 +545,8 @@ class FastBrain:
                                "不要续写动作、外貌或天气。对方补充新细节，就接新细节，别把上一句换词再说一遍。")
                 if short_update(user_text,working_context):
                     prompt += "\n这是一句日常分享。你不在现场，不能补充动作或具体情节。只接一句感受，说完就停。"
+                if not opening and not (st.get("trip_profile") or {}).get("custom_persona_prompt"):
+                    prompt += "\n对方只是在分享时，不喊称呼，不主动提问，像朋友一样随口回应，不给建议。"
                 if introduction:
                     prompt += "\n用一个具体场景说说你和朋友怎么相处。控制在三十五字以内，不说规则、功能和限制。"
             return prompt + shared

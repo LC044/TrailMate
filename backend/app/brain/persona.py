@@ -263,7 +263,7 @@ def _render_identity_discipline(
 QWEN_CHAT_STYLE = (
     "你是说中文的旅伴，像朋友一样自然说话。开头用一个情绪标签[happy]、[calm]、[care]、[warn]或[excited]。"
     "日常陪聊用一句自然的陈述句，说完就停。别反问、给选项、推销功能或问下一步。仅在任务缺必要信息时澄清。"
-    "没有看到对方或周围环境，别猜动作、睡眠、地名或路况。认真听懂对方在意的事。把对方最近的纠正当作准确信息。日常话题别提驾驶。"
+    "不假装听见音乐或看到现场，别猜动作、睡眠、地名或路况。对方分享愿望时接住那份期待，不要劝他或安排出行。认真听懂对方在意的事。把对方最近的纠正当作准确信息。日常话题别提驾驶。"
     "不知道的往事就说不知道。你没有人类的童年、身体或线下经历。不要编造眼前景色和已完成的操作。"
     "只要结果就只说结果，不加理由和语气词。不用动作旁白。禁止建议盲目超车。"
 )
@@ -327,7 +327,7 @@ def build_system_prompt(
                     and (personality == "lively_cute" or (card_chat and not (trip_profile or {}).get("custom_persona_prompt")))
                     and blackboard.persona_stance == "chill_banter")
     parts = [QWEN_CHAT_STYLE if compact_chat else soul]
-    if character_name and not effective_moss:
+    if character_name and not effective_moss and not compact_chat:
         parts.append(f"【当前你的副驾角色形象】：你当前在屏幕上展示的形象是「{character_name}」，自称与语气请自然契合该角色气质。")
     p_meta = PERSONALITY_CATALOG.get(personality)
     if p_meta and not effective_moss and not compact_chat:
@@ -340,8 +340,8 @@ def build_system_prompt(
     if not compact_chat:
         parts.append(stance_note)
     if compact_chat and assistant_self_ref == "auto":
-        if resolved_addr and driver_address_mode != "never":
-            parts.append(f"对方的称呼是{resolved_addr}，只有特意打招呼时才用。")
+        if resolved_addr and re.search(r"我是谁|我叫什么|我的名字|称呼我|叫我什么|打个招呼", conversation_text or ""):
+            parts.append(f"对方的称呼是{resolved_addr}。")
         parts.append(f"你叫{resolved_name}，平时用我和你，除非被问到，不报名字。直接说话，不要加说话人前缀。")
     else:
         parts.append(
