@@ -339,7 +339,7 @@ def build_system_prompt(
 
     if not compact_chat:
         parts.append(stance_note)
-    if compact_chat and assistant_self_ref == "auto":
+    if compact_chat and assistant_self_ref in {"auto", "first_person"}:
         if resolved_addr and re.search(r"我是谁|我叫什么|我的名字|称呼我|叫我什么|打个招呼", conversation_text or ""):
             parts.append(f"对方的称呼是{resolved_addr}。")
         parts.append(f"你叫{resolved_name}，平时用我和你，除非被问到，不报名字。直接说话，不要加说话人前缀。")

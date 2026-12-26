@@ -93,12 +93,13 @@ async def test_profile_is_scoped_to_local_casual_chat(monkeypatch, local, uttera
             assert (params["temperature"], params["top_p"], params["max_tokens"]) == (0.55, 0.85, 192)
 
 
-def test_small_talk_keeps_avatar_and_vocative_out_of_the_scene():
+@pytest.mark.parametrize("self_ref", ["auto", "first_person"])
+def test_small_talk_keeps_avatar_and_vocative_out_of_the_scene(self_ref):
     def prompt(text):
         return build_system_prompt(
             WorldStateBlackboard(cognitive_load="medium"), "", compact_chat=True,
             assistant_name="小周", driver_address="老周", driver_address_mode="often",
-            character_name="星瞳", conversation_text=text,
+            character_name="星瞳", conversation_text=text, assistant_self_ref=self_ref,
         )
 
     casual = prompt("终于下班了")
