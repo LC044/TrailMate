@@ -237,6 +237,7 @@ export function useTabletGps(acceptFix = () => true) {
     tabletGpsActive.value = false
     lastPositionAt = 0
     lastFix = null
+    lastAccuracyM.value = null
   }
 
   function startTabletGps() {

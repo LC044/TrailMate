@@ -71,7 +71,7 @@ const {
   submitting: authSubmitting,
   submitPassword: submitAuthPassword,
 } = useAccessGuard()
-const { tabletGpsActive, tabletGpsNote, toggleTabletGps } = useTabletGps(() => telemetry.gps_mode !== 'simulation')
+const { tabletGpsActive, tabletGpsNote, lastAccuracyM, toggleTabletGps } = useTabletGps(() => telemetry.gps_mode !== 'simulation')
 const showPreflightDrawer = ref(false)
 const drawerInitialTab = ref<'trip' | 'vocab' | 'models' | 'preflight'>('trip')
 const showFullDashboard = ref(false)
@@ -149,10 +149,10 @@ const unifiedLinkBadge = computed(() => {
   }
   if (tabletGpsActive.value) {
     const raw = tabletGpsNote.value || ''
-    const isLocked = raw.startsWith('真GPS') && telemetry.gps_source === 'phone_push' && telemetry.gps_fix_fresh
+    const isLocked = lastAccuracyM.value !== null && telemetry.gps_source === 'phone_push' && telemetry.gps_fix_fresh
     return {
       text: isLocked ? `${netStr} · GPS` : `${netStr} · 搜星中`,
-      detail: raw.startsWith('真GPS') ? (isLocked ? '平板定位在线' : '等待定位更新') : raw || '本机定位采集中',
+      detail: raw || (isLocked ? '手机定位在线' : '等待定位更新'),
       cls: isLocked ? 'live' : 'warn',
       icon: 'satellite' as const,
     }
