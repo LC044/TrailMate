@@ -40,7 +40,7 @@ class DrivingWindow:
         elif self.moving and speed <= 16:
             self.moving = False
             self.slowdowns.append(now)
-        while self.slowdowns and self.slowdowns[0] < now - 120:
+        while self.slowdowns and self.slowdowns[0] < now - 180:
             self.slowdowns.popleft()
         turn = (
             self.last_heading is not None

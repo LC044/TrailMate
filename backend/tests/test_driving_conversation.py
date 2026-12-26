@@ -109,3 +109,14 @@ async def test_departure_without_picture(cabin):
     item = await g.evaluate_once(1050)
     assert item.trigger_type == "morning_departure_brief"
     assert not item.auto_photo and "雪山" not in item.prompt and "【" not in item.prompt
+
+
+def test_long_slow_traffic_no_gaps(cabin):
+    g, bb = cabin
+    for t in range(0, 3601, 2):
+        motion(bb, t, 15 if t % 80 < 40 else 30)
+        if t >= 160:
+            assert not g.can_emit_proactive("P2", 1000 + t)
+    for t in range(3602, 3821, 2):
+        motion(bb, t, 45)
+    assert g.can_emit_proactive("P2", 4820)
