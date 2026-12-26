@@ -26,6 +26,12 @@
 
 安装、模型配置、隐私与复测请见[慢脑运行指南](agent_worker/README.md)。另见[需求与验收](docs/slow_brain_agent_requirements.md)及[技术设计](docs/slow_brain_agent_design.md)。
 
+## NAS 连接 Windows 显卡主机
+
+在显卡主机安装好项目的 CosyVoice3 环境和 Ollama 模型后，可在 Windows 当前用户的启动文件夹放置快捷方式。目标程序为项目下的 `data\models\cosyvoice_engine\.venv\Scripts\pythonw.exe`，参数为 `"项目绝对路径\scripts\start_gpu_services.py" --nas NAS局域网IPv4地址`。需让 Ollama 随登录启动。助手默认每三分钟检查并预热 `qwen3.5:9b`，可用 `--model` 指定其他模型。显存会保持占用。删除快捷方式后下次登录不再启动。
+
+助手启动的 CosyVoice 只接受本机与所指定 NAS 的访问。在 NAS 语音设置中填写 `http://显卡主机地址:9880/tts`，系统优先读取 `/tts_stream` 分片，对只支持旧接口的服务回退到 `/tts`。对话模型使用该主机的 Ollama 连接，后台与离线槽可独立设置。启动日志在 `data/gpu-service/`。
+
 ## 核心特性
 
 - **通用多旅程与口头动态改道**：多旅程隔离 + 一键模板；途中直接说*“接下来不去理塘了，先拐去塔公草原”*，AI 自动重算里程与前方路书（`update_trip_itinerary`）并写入 `[🗺️ 动态改道]` 锚点；支持自定义人设、外部攻略按路段检索、正式发车“重置 Day 1”以及自然日自动跨天结算。

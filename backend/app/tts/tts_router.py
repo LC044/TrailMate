@@ -380,38 +380,41 @@ class TTSRouter:
             return
 
         client = self._get_local_cosy_client()
-        if not self.custom_remote_tts_url and base_target.endswith("/tts"):
-            stream_url = base_target + "_stream"
+        target = httpx.URL(base_target)
+        path = target.path.rstrip("/")
+        if path.endswith(("/tts", "/tts_stream")):
+            stream_url = target.copy_with(path=path.removesuffix("_stream") + "_stream")
+            # Never replay a sentence if the connection breaks after its first frame.
             try:
                 async with client.stream(
-                    "POST",
-                    stream_url,
-                    json={"text": clean_text, "preset": active_preset},
+                    "POST", stream_url, json={"text": clean_text, "preset": active_preset},
                 ) as resp:
                     if resp.status_code == 200:
-                        self.cosyvoice_ready = True
-                        self._cosy_retry_after_mono = 0.0
                         buf = bytearray()
-                        yielded_any = False
-                        async for raw_bytes in resp.aiter_bytes():
-                            if not raw_bytes:
-                                continue
-                            buf.extend(raw_bytes)
+                        async for block in resp.aiter_bytes():
+                            buf.extend(block)
                             while len(buf) >= 5:
-                                is_last_flag, frame_len = struct.unpack(">BI", buf[:5])
-                                if len(buf) < 5 + frame_len:
+                                last, size = struct.unpack_from(">BI", buf)
+                                if last not in (0, 1) or not 128 < size <= 16 * 1024 * 1024:
+                                    raise ValueError("Invalid CosyVoice frame header")
+                                if len(buf) < 5 + size:
                                     break
-                                frame = bytes(buf[5 : 5 + frame_len])
-                                del buf[: 5 + frame_len]
-                                if len(frame) > 128:
-                                    yielded_any = True
-                                    yield (frame, "audio/wav" if is_last_flag else "audio/wav;part=1")
-                        if yielded_any:
-                            return
-                    elif resp.status_code == 503:
+                                frame = bytes(buf[5:5 + size])
+                                del buf[:5 + size]
+                                if not (frame.startswith(b"RIFF") and frame[8:12] == b"WAVE"):
+                                    raise ValueError("Expected WAV frame")
+                                self.cosyvoice_ready = True
+                                self._cosy_retry_after_mono = 0.0
+                                yield frame, "audio/wav" if last else "audio/wav;part=1"
+                                if last:
+                                    return
+                        raise ValueError("Incomplete CosyVoice stream")
+                    # Only older services without a streaming endpoint need a second POST.
+                    if resp.status_code not in (404, 405, 501) or path.endswith("/tts_stream"):
+                        self.cosyvoice_ready = False
                         self._cosy_retry_after_mono = now + 5.0
                         return
-            except Exception:
+            except (httpx.HTTPError, ValueError, OSError):
                 self.cosyvoice_ready = False
                 self._cosy_retry_after_mono = now + 10.0
                 return

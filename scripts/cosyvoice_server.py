@@ -988,6 +988,7 @@ def post_tts(req: TTSRequest) -> Response:
 def main() -> None:
     global runtime_holder
     parser = argparse.ArgumentParser(description="TrailMate Local CosyVoice RTX 4090 Server")
+    parser.add_argument("--allow-client", action="append", default=[], help="Restrict LAN requests to this IP (repeatable)")
     parser.add_argument("--host", type=str, default="0.0.0.0")
     parser.add_argument("--port", type=int, default=9880)
     parser.add_argument("--model-dir", type=Path)
@@ -1003,7 +1004,16 @@ def main() -> None:
             model_dir, use_rl = LEGACY_WEIGHTS_DIR, False
     runtime_holder = CosyVoice2Runtime(model_dir, rl=use_rl)
     runtime_holder.load()
-    uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
+    if args.allow_client:
+        allowed = {"127.0.0.1", "::1", *args.allow_client}
+
+        @app.middleware("http")
+        async def restrict_clients(request, call_next):
+            if not request.client or request.client.host not in allowed:
+                return JSONResponse(status_code=403, content={"error": "client_not_allowed"})
+            return await call_next(request)
+
+    uvicorn.run(app, host=args.host, port=args.port, log_level="warning", proxy_headers=False)
 
 
 if __name__ == "__main__":
