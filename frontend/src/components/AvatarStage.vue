@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onUnmounted, ref, watch } from 'vue'
 import CameraPreview from './CameraPreview.vue'
 import CameraIndicators from './CameraIndicators.vue'
+import AgentNotice from './AgentNotice.vue'
 import HudIcon, { stripEmoji } from './HudIcon.vue'
 import Live2dAvatarCanvas, {
   AVATAR_PRESETS,
@@ -44,6 +45,8 @@ const props = defineProps<{
   autoMossHazard: boolean
   mossTakeoverActive: boolean
   pendingGesture: GestureEvent | null
+  taskTripId?: string
+  taskConnected?: boolean
   toolActionBadge: string
   subtitle: string
   userTranscript: string
@@ -818,6 +821,7 @@ function runQuickPrompt(text: string, withPhoto = false, slots?: string[]) {
 
     <!-- 纯净大视野角色舞台（无悬浮杂物遮挡角色头部） -->
     <div class="character-stage">
+      <AgentNotice v-if="taskTripId && personaStance !== 'focused_buddy'" :trip-id="taskTripId" :connected="!!taskConnected" />
       <!-- 规整三标签「副驾形象 / 声线与性格 / 收音与唤醒」设置面板 -->
       <div v-if="activePopover === 'studio'" class="studio-drawer" @click.stop>
         <nav class="studio-tabs">

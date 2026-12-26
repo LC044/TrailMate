@@ -148,7 +148,8 @@ async def test_deepseek_receives_original_dialogue(monkeypatch, text):
         assert "昨天聊过茶杯" in prompt and "海边小路" in prompt
         assert all(term not in prompt for term in (QWEN_CHAT_STYLE, "六到十二", "110~190", "最多四十字"))
         if "九点半" in text:
-            assert params["tools"]
+            # Pure arithmetic needs no reminder tools or other side effects.
+            assert "tools" not in params
 
 
 @pytest.mark.asyncio

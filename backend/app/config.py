@@ -37,7 +37,7 @@ class Settings(BaseSettings):
     llm_bg_base_url: str = ""
     llm_bg_model: str = ""
     slow_agent_mode: str = "off"
-    slow_agent_tasks: str = "guide_analysis,route_plan,memory_review,commitment_review,topic_plan,daily_review,artifact_job"
+    slow_agent_tasks: str = "quick_lookup,guide_analysis,route_plan,memory_review,commitment_review,topic_plan,daily_review,artifact_job"
     slow_agent_allow_cloud: bool = False
     slow_agent_allow_exec: bool = False
     slow_agent_lease_sec: int = 30

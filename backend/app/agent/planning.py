@@ -105,7 +105,7 @@ def unresolved_conditions(goal, constraints):
     ) and not constraints.get("latest_min"):
         missing.append("请在行程规划中填写当地最晚抵达时间，当前无法核验各日天光")
     if re.search(
-        "(?:订好|订了|预订了|已订|订过).{0,8}(?:住宿|酒店|民宿|宾馆)|(?:住宿|酒店|民宿|宾馆).{0,6}(?:订好|已订|不能换)",
+        "(?:订好|订了|预订了|已订|订过).{0,8}(?:住宿|酒店|民宿|宾馆)|(?:住宿|酒店|民宿|宾馆).{0,6}(?:订好|已订|不能换|别动|不变)",
         text,
     ) and not constraints.get("fixed_stays"):
         missing.append("请在行程规划中选择已订住宿对应的路线节点")

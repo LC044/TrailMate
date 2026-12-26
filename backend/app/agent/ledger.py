@@ -9,6 +9,7 @@ from contextlib import closing, contextmanager
 from uuid import uuid4
 
 KINDS = {
+    "quick_lookup",
     "route_plan",
     "guide_analysis",
     "daily_review",
@@ -75,6 +76,8 @@ def public(row):
             data[key] = json.loads(data[key])
     data["input"].pop("guides", None)
     state = data["status"]
+    if data["kind"] == "quick_lookup" and state == "cancelled":
+        data["payload"] = None
     data["result_heard"] = bool(data["result_heard"])
     data["state"] = state
     data["step"] = {
@@ -204,20 +207,55 @@ class Ledger:
             )
         return self.diagnostics(trip)
 
+    def hud(self, trip):
+        with self.db(False) as db:
+            row = db.execute(
+                """SELECT t.kind,r.status,a.payload,a.valid_until FROM agent_tasks t
+              JOIN agent_trip_state s USING(trip_id,epoch)
+              JOIN agent_runs r ON r.task_id=t.task_id AND r.revision=t.current_revision
+              LEFT JOIN agent_results a ON a.task_id=t.task_id AND a.revision=t.current_revision
+              WHERE t.trip_id=? AND t.source='user'
+                AND r.route_revision=s.route_revision AND r.evidence_revision=s.evidence_revision
+                AND r.consent_revision=s.consent_revision AND r.deadline>?
+                AND (r.status IN ('queued','running') OR r.updated_at>?)
+                AND (a.valid_until IS NULL OR a.valid_until>?)
+              ORDER BY r.updated_at DESC,t.rowid DESC LIMIT 1""",
+                (trip, self.now(), self.now() - 12000, self.now()),
+            ).fetchone()
+            if not row:
+                return None
+            detail = ""
+            if (
+                row["kind"] == "quick_lookup"
+                and row["payload"]
+                and row["status"] in ("partial", "succeeded")
+            ):
+                detail = json.loads(row["payload"])["summary"]
+            elif row["status"] in (
+                "waiting_approval",
+                "partial",
+                "succeeded",
+                "waiting_input",
+            ):
+                detail = "停车后可在手账里查看"
+            return {"kind": row["kind"], "status": row["status"], "detail": detail}
+
     def pending_notice(self, trip):
         now = self.now()
         with self.db(False) as db:
             row = db.execute(
-                """SELECT t.kind,r.task_id,r.revision,r.status
+                """SELECT t.kind,r.task_id,r.revision,r.status,CASE WHEN t.kind='quick_lookup' THEN a.payload END AS payload
                 FROM agent_tasks t JOIN agent_trip_state s USING(trip_id,epoch)
                 JOIN agent_runs r ON r.task_id=t.task_id AND r.revision=t.current_revision
                 JOIN agent_results a ON a.task_id=r.task_id AND a.revision=r.revision
                 WHERE t.trip_id=? AND t.source='user' AND a.valid_until>?
                 AND r.updated_at BETWEEN ? AND ?
+                AND r.route_revision=s.route_revision AND r.evidence_revision=s.evidence_revision
+                AND r.consent_revision=s.consent_revision
                 AND ((t.kind='route_plan' AND r.status='waiting_approval' AND EXISTS
                      (SELECT 1 FROM agent_proposals p WHERE p.result_id=a.result_id
                       AND p.status='pending' AND p.expires_at>?))
-                  OR (t.kind IN ('guide_analysis','artifact_job','daily_review')
+                  OR (t.kind IN ('quick_lookup','guide_analysis','artifact_job','daily_review','route_plan')
                       AND r.status IN ('partial','succeeded')))
                 AND NOT EXISTS (SELECT 1 FROM agent_events e WHERE e.task_id=r.task_id
                     AND e.revision=r.revision AND e.event_key='result_heard')
@@ -242,7 +280,7 @@ class Ledger:
                 dict(r)
                 for r in db.execute(
                     """
-                SELECT e.seq AS event_seq,t.trip_id,t.epoch,e.task_id,e.revision,e.type AS state
+                SELECT e.seq AS event_seq,t.kind,t.source,t.trip_id,t.epoch,e.task_id,e.revision,e.type AS state
                 FROM agent_events e JOIN agent_tasks t USING(task_id)
                 JOIN agent_trip_state s USING(trip_id,epoch)
                 WHERE t.trip_id=? AND e.seq>? ORDER BY e.seq LIMIT 100
@@ -304,12 +342,11 @@ class Ledger:
                  AND r.status IN ('queued','running','waiting_network','scheduled','paused','waiting_input','waiting_approval')""",
             (state["trip_id"], state["epoch"], task),
         ).fetchone()[0]
-        if count >= 16:
-            source = db.execute(
-                "SELECT source FROM agent_tasks WHERE task_id=?", (task,)
-            ).fetchone()[0]
-            if count >= 64 or source != "user":
-                raise Conflict("QUEUE_FULL")
+        kind, source = db.execute(
+            "SELECT kind,source FROM agent_tasks WHERE task_id=?", (task,)
+        ).fetchone()
+        if count >= 64 or (count >= 16 and source != "user"):
+            raise Conflict("QUEUE_FULL")
         constraints = data.get("constraints")
         if isinstance(constraints, dict) and "itinerary_version" in constraints:
             from .planning import itinerary, signature
@@ -332,7 +369,7 @@ class Ledger:
                 state["evidence_revision"],
                 uid(),
                 now,
-                now + 86400000,
+                now + (120000 if kind == "quick_lookup" else 86400000),
                 now,
             ),
         )
@@ -399,7 +436,14 @@ class Ledger:
             rev, status = row["revision"], row["status"]
             if rev != expected_revision:
                 raise Conflict("OLD_REVISION")
-            if action == "cancel" and status in ACTIVE:
+            if action == "cancel" and (
+                status in ACTIVE
+                or (
+                    row["kind"] == "quick_lookup"
+                    and status in ("partial", "succeeded")
+                    and row["valid_until"] > self.now()
+                )
+            ):
                 self.transition(db, row, "cancelled")
                 db.execute(
                     "UPDATE agent_commitments SET state='cancelled' WHERE task_id=? AND state='watching'",
@@ -442,6 +486,8 @@ class Ledger:
                     data["allow_cloud"] = bool(
                         retain_cloud and data.get("allow_cloud") is True
                     )
+                    if row["kind"] == "quick_lookup":
+                        data["allow_maps"] = False
                     previous = data.get("constraints")
                     if isinstance(previous, dict) and isinstance(constraints, dict):
                         before = previous.get("instruction")
@@ -485,7 +531,7 @@ class Ledger:
             )
             return result
 
-    def claim(self, trip, kinds=KINDS):
+    def claim(self, trip, kinds=KINDS, *, cloud_only=False):
         now = self.now()
         with self.db() as db:
             rows = db.execute(
@@ -505,6 +551,11 @@ class Ledger:
                 elif row["status"] == "running" and row["attempt"] >= 4:
                     self.transition(db, row, "failed", "WORKER_LOST")
                 elif chosen is None and row["kind"] in kinds:
+                    if cloud_only and (
+                        row["source"] != "user"
+                        or json.loads(row["input"]).get("allow_cloud") is not True
+                    ):
+                        continue
                     chosen = row
             if chosen is None:
                 return None

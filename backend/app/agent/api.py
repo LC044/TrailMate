@@ -146,6 +146,10 @@ def agent_router(service):
     async def itinerary_options():
         return await call(options)
 
+    @api.get("/hud")
+    async def hud():
+        return await call(store.hud) if service.enabled else None
+
     @api.get("/tasks")
     async def listing(
         before: int | None = None,

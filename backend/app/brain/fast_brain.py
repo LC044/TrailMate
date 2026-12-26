@@ -31,7 +31,7 @@ from ..llm_usage import stream_chat
 from ..memory import MemoryRecallEngine
 from ..model_process import stop_process
 from ..roadbook import RoadbookRepository
-from .cockpit_tools import COCKPIT_TOOLS_SCHEMA
+from .dispatch import select_tools, valid_args
 from .llm_router import LLMRouterManager, _needs_system_proxy, _should_disable_reasoning
 from .rapport import companion_context
 from .trip_math import calculate_trip_answer
@@ -437,8 +437,11 @@ class FastBrain:
         cloud_ep = self.llm_router.resolve_cloud_endpoint(active_task, network_tier=self.network_tier)
         use_rich_cloud_ctx = (cloud_ep is not None) and (not cloud_ep.is_local) and (self.network_tier == "L1")
 
+        selected = select_tools(user_text) if not opening and not primary_image_url else []
+        executed = set()
+
         def tools_for(endpoint):
-            if primary_image_url:
+            if not selected:
                 return False
             tuned = endpoint.is_local and endpoint.model in ("qwen3.5:9b", "qwen3.5:4b")
             rapport = memory_bundle.get("rapport")
@@ -458,8 +461,7 @@ class FastBrain:
             local_qwen = endpoint.is_local and endpoint.model in ("qwen3.5:9b", "qwen3.5:4b")
             cognitive_load = getattr(blackboard, "cognitive_load", "high")
             compact = bool(
-                local_qwen
-                and not live and active_task == "chat" and not tools_for(endpoint) and not det_facts
+                local_qwen and not live and active_task == "chat" and not tools_for(endpoint) and not det_facts
                 and cognitive_load == "low"
             )
             st = prompt_state_getter() if prompt_state_getter else {}
@@ -581,7 +583,10 @@ class FastBrain:
                 yield answer
                 return
             local_qwen = endpoint.is_local and endpoint.model in ("qwen3.5:9b", "qwen3.5:4b")
+            if not tools_for(endpoint) and not live and not primary_image_url:
+                window = min(window, 6)
             kwargs = dict(
+                executed=executed,
                 base_url=endpoint.base_url,
                 api_key=endpoint.api_key,
                 model=endpoint.model,
@@ -671,6 +676,9 @@ class FastBrain:
                 if provider_used:
                     return
 
+        if not provider_used and executed:
+            yield "操作已提交，没能确认结果，请核对记录。", "tool_interrupted"
+            return
         if not provider_used:
             started = time.monotonic()
             logger.info("llm_route target=offline reason=%s", "no_primary" if cloud_ep is None else "primary_unavailable")
@@ -687,6 +695,9 @@ class FastBrain:
                     return
 
         # 3. 终极零外部依赖路书+跨天记忆融合应答器 (永不报错保底)
+        if not provider_used and executed:
+            yield "操作已提交，没能确认结果，请核对记录。", "tool_interrupted"
+            return
         if not provider_used and opening:
             if fallback := offline_opening(user_text):
                 yield fallback, "local_opening"
@@ -723,6 +734,7 @@ class FastBrain:
         first_token_timeout: float | None = None,
         sys_prompt_rebuilder: Callable[[], str] | None = None,
         route: str = "cloud",
+        executed: set | None = None,
     ) -> AsyncIterator[str]:
         timeout_sec = first_token_timeout or self.llm_router.first_token_timeout_sec
         http_client = self._get_http_client(base_url, timeout_sec)
@@ -793,8 +805,11 @@ class FastBrain:
                 create_kwargs.update(temperature=temperature, top_p=0.85, presence_penalty=0.1, max_tokens=192)
             if _should_disable_reasoning(model) and model not in self._no_reasoning_param_models:
                 create_kwargs["reasoning_effort"] = "none"
-            if enable_tools and not image_data_url:
-                create_kwargs["tools"] = COCKPIT_TOOLS_SCHEMA
+            allowed = select_tools(original_question) if enable_tools and not image_data_url else []
+            if allowed:
+                create_kwargs["tools"] = allowed
+            if executed is None:
+                executed = set()
 
             requested = time.monotonic()
             first_text = True
@@ -857,7 +872,21 @@ class FastBrain:
             if tool_calls_acc:
                 tool_results = []
                 recalled_photo_url: str | None = None
+                validated = []
                 for tc in tool_calls_acc.values():
+                    schema = next((s["function"] for s in allowed if s["function"]["name"] == tc["name"]), None)
+                    try:
+                        args = json.loads(tc["args"] or "{}")
+                    except ValueError:
+                        args = None
+                    if not valid_args(schema, args):
+                        yield "这次没确认好操作和参数，请再说具体一点。"
+                        return
+                    validated.append((tc, (tc["name"], json.dumps(args, sort_keys=True))))
+                for tc, key in validated:
+                    if key in executed:
+                        continue
+                    executed.add(key)
                     res = await self._execute_l1_tool(tc["name"], tc["args"], blackboard)
                     if isinstance(res, dict) and tc["name"] == "recall_timeline_moment":
                         # 提取时间轴存档照片给支持多模态的模型直接重看，同时避免超长 base64 塞进纯文本 JSON
@@ -869,12 +898,12 @@ class FastBrain:
                                 recalled_photo_url = p_url
                             clean_moments.append(m_copy)
                         res = {**res, "moments": clean_moments}
-                    tool_results.append(f"[{tc['name']}执行完成]: {json.dumps(res, ensure_ascii=False)}")
+                    tool_results.append(f"[{tc['name']}返回]: {json.dumps(res, ensure_ascii=False)}")
                 # 工具执行可能已切换人物形象、音色、性格或动态路线，立即重建最新人设 System Prompt 让新状态当场生效！
                 refreshed_sys_prompt = sys_prompt_rebuilder() if sys_prompt_rebuilder else sys_prompt
                 followup = (
                     f"车主刚才说：{user_text}\n"
-                    f"你已成功执行座舱工具：\n"
+                    f"根据以下真实返回回答，失败或未确认不得声称已成功：\n"
                     + "\n".join(tool_results)
                     + "\n请直接以当前生效的最新角色身份与性格口吻，用1~3句自然鲜活的口语回应车主（不要暴露JSON或函数名）："
                 )

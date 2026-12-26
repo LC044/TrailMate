@@ -29,7 +29,7 @@ services:
       LLM_BG_BASE_URL: "${LLM_BG_BASE_URL:-}"
       LLM_BG_MODEL: "${LLM_BG_MODEL:-}"
       SLOW_AGENT_MODE: "${SLOW_AGENT_MODE:-off}"
-      SLOW_AGENT_TASKS: "${SLOW_AGENT_TASKS:-guide_analysis,route_plan,memory_review,commitment_review,topic_plan,daily_review,artifact_job}"
+      SLOW_AGENT_TASKS: "${SLOW_AGENT_TASKS:-quick_lookup,guide_analysis,route_plan,memory_review,commitment_review,topic_plan,daily_review,artifact_job}"
       SLOW_AGENT_ALLOW_CLOUD: "${SLOW_AGENT_ALLOW_CLOUD:-false}"
       SLOW_AGENT_ALLOW_EXEC: "false"
       SLOW_AGENT_WORKSPACE_QUOTA_MB: "${SLOW_AGENT_WORKSPACE_QUOTA_MB:-1024}"

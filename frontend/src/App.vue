@@ -227,6 +227,7 @@ async function toggleQuiet() {
     :data-tab="portraitTab" @pointerdown="ensureAudioContext">
     <!-- 左屏 44%: 纯净数字人舞台 + 底部语音对讲坞 (支持独立滚动，绝不裁切) -->
     <AvatarStage
+      :task-trip-id="tripProfile.trip_id" :task-connected="connected"
       :class="{ immersive: portraitTab === 'companion' }"
       :camera-status="connected ? capabilities.camera_status : null"
       :available-slots="blackboard.available_cameras"

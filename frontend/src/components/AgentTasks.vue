@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref, watch } from 'vue'
 
 const props = defineProps<{ tripId: string }>()
 interface Observation {
@@ -52,7 +52,7 @@ interface Task {
   evidence_refs?: string[]
 }
 const names: Record<string,string> = {
-  route_plan: '行程规划', guide_analysis: '攻略分析', daily_review: '今日复盘',
+  quick_lookup: '途中查询', route_plan: '行程规划', guide_analysis: '攻略分析', daily_review: '今日复盘',
   artifact_job: '制作报告', memory_review: '梳理记忆', topic_plan: '准备话题', commitment_review: '整理约定',
 }
 const statuses: Record<string,string> = {
@@ -62,6 +62,7 @@ const statuses: Record<string,string> = {
   stale:'已失效', waiting_input:'需要补充资料', applying:'正在应用', reconciling:'核对中',
 }
 const tips: Record<string,string> = {
+  NEED_LOCATION_OR_FILTER:'请补充可查询的地点、距离或城市名', TRIP_CHANGED:'切换旅程后已暂停查询',
   EVENING:'晚上七点后停车时整理', WORKER_ERROR:'后台进程意外退出，请重试', REJECTED:'已保留原行程',
   WORKSPACE_FULL:'工作区已满，请清理不再需要的委托', EXPIRED:'本次分析或确认已过期',
   PREEMPTED:'正在优先响应前台，稍后继续', SHUTDOWN:'上次停机时已保存进度',
@@ -250,7 +251,7 @@ async function submit(task?: Task, action = '') {
       const guides = kind.value === 'guide_analysis' ? await Promise.all(files.value.map(async file =>
         ({name:file.name, text:new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer())}))) : []
       await api('tasks', { goal: goal.value.trim(), kind: kind.value, constraints,source_refs,guides,
-        allow_maps: kind.value === 'route_plan' && maps.value, allow_cloud: !!config.value?.cloud && cloud.value })
+        allow_maps: ['quick_lookup','route_plan'].includes(kind.value) && maps.value, allow_cloud: kind.value !== 'quick_lookup' && !!config.value?.cloud && cloud.value })
       route.value = undefined
       required.value = stays.value = []
       duration.value = {}
@@ -301,6 +302,7 @@ function changed(e: Event) {
   const data = (e as CustomEvent).detail
   if (data.trip_id === props.tripId && data.event_seq > seq) void refresh()
 }
+watch(kind, () => { maps.value = cloud.value = false })
 onMounted(() => {
   void refresh()
   window.addEventListener('trailmate-agent', changed)
@@ -323,7 +325,7 @@ onUnmounted(() => {
         <option v-for="k in config.kinds" :key="k" :value="k">{{ names[k] }}</option>
       </select>
       <textarea v-model="goal" maxlength="2000" rows="3" aria-label="委托内容"
-        :placeholder="kind === 'guide_analysis' ? '找出已导入攻略中有冲突的安排' : '帮我检查当前行程，列出需要提前确认的事项'" />
+        :placeholder="kind === 'quick_lookup' ? '附近有加油站吗' : kind === 'guide_analysis' ? '找出已导入攻略中有冲突的安排' : '帮我检查当前行程，列出需要提前确认的事项'" />
       <template v-if="kind === 'guide_analysis'">
         <label>临时对比攻略 <input type="file" accept=".txt,.md" multiple ref="picker" @change="selectFiles" /></label>
         <small>可选最多四份 UTF-8 文本，每份最多 240 KB。未选择文件时使用本旅程已导入的攻略。长文按关键词抽取相关段落。</small>
@@ -368,7 +370,11 @@ onUnmounted(() => {
         <label><input v-model="conversation" type="checkbox" /> 本地附件包含近期已记录的对话</label>
         <label><input v-model="enrich" type="checkbox" /> 使用模型补充建议</label>
       </template>
-      <label v-if="config.cloud"><input v-model="cloud" type="checkbox" /> 本次允许云端分析委托、路线名称及{{ ['artifact_job','daily_review'].includes(kind) ? '分日轨迹统计' : '所选攻略' }}</label>
+      <template v-if="kind === 'quick_lookup'">
+        <small>可输入“前方30公里内有充电站吗”或“成都天气怎么样”。地点距离按直线估算，默认查本地路书和天气缓存。</small>
+        <label><input v-model="maps" type="checkbox" /> 允许本次向地图或天气服务发送位置或城市名</label>
+      </template>
+      <label v-else-if="config.cloud"><input v-model="cloud" type="checkbox" /> 本次允许云端分析委托、路线名称及{{ ['artifact_job','daily_review'].includes(kind) ? '分日轨迹统计' : '所选攻略' }}</label>
       <button class="send" :disabled="pending || !goal.trim() || !kind">交给旅伴</button>
     </form>
     <p role="status" v-if="note">{{ note }}</p>

@@ -15,6 +15,7 @@ from .approval_sync import reconcile
 from .gateway import evidence_gateway
 from .guides import citations, documents, paragraphs
 from .ledger import Conflict, Ledger, Missing, digest, encode
+from .lookup import run_lookup
 from .planning import RoadTimes, evaluate, unresolved_conditions
 from .reports import REPORTS, Reports
 from .retention import collect
@@ -23,6 +24,7 @@ from .schedule import advance, assess
 
 logger = logging.getLogger(__name__)
 
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "host.docker.internal"}
 PRIVATE_TEXT = re.compile(
     r"(?i)sk-[\w-]{12,}|1[3-9]\d{9}|\d{1,3}\.\d{5,}|(?:api[_ -]?key|bearer|password)\s*[:= ]"
     r"|身份证|密码|密钥|病历|用药|血压|银行卡|家庭住址|声纹|原始录音|[\w.+-]+@[\w.-]+\.\w+"
@@ -40,6 +42,7 @@ def sensitive(value):
 WORKER = ROOT_DIR / "agent_worker"
 PYTHON = WORKER / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 BUDGET = {
+    "quick_lookup": (0, 2, 0, 0, 8),
     "route_plan": (8, 20, 3000, 48000, 180),
     "guide_analysis": (8, 16, 2000, 48000, 180),
     "memory_review": (2, 4, 1000, 10000, 45),
@@ -61,11 +64,14 @@ class Supervisor:
         self.next_scan = 0
         self.next_sync = 0
         self.resume_after = 0
+        self.notice_key = None
         self.workspace_bytes = 0
         self.directory = directory or ROOT_DIR / "data" / "agent"
         self.reports = Reports(self)
         self.task = None
         self.notifier = None
+        self.lookup_task = None
+        self.lookup_ready = asyncio.Event()
         self.refreshes = set()
         self.last_error = None
         self.shadow_result = None
@@ -95,6 +101,8 @@ class Supervisor:
         ):
             return None
 
+        self.notice_key = (trip, item["task_id"], item["revision"])
+
         async def save():
             try:
                 await asyncio.to_thread(
@@ -108,6 +116,8 @@ class Supervisor:
             self.refreshes.add(task)
             task.add_done_callback(self.refreshes.discard)
 
+        if item["kind"] == "quick_lookup":
+            return json.loads(item["payload"])["summary"], heard
         label = {
             "route_plan": "行程方案",
             "guide_analysis": "攻略分析",
@@ -121,14 +131,49 @@ class Supervisor:
         }[item["status"]]
         return label + suffix, heard
 
+    async def notice_current(self):
+        trip = self.host.active_trip_id
+        try:
+            item = await asyncio.wait_for(
+                asyncio.to_thread(self.store.pending_notice, trip), 0.05
+            )
+        except (sqlite3.Error, TimeoutError):
+            return False
+        return bool(
+            self.enabled
+            and item
+            and self.host.active_trip_id == trip
+            and self.notice_key == (trip, item["task_id"], item["revision"])
+        )
+
     def start(self):
         if self.enabled and not self.task:
             self.host.gatekeeper.agent_notice = self.notice
             self.task = asyncio.create_task(self.poll())
             self.notifier = asyncio.create_task(self.notify())
+            if "quick_lookup" in self.kinds:
+                self.lookup_task = asyncio.create_task(self.lookup_loop())
 
         elif self.settings.slow_agent_mode == "shadow" and not self.task:
             self.task = asyncio.create_task(self.shadow())
+
+    async def lookup_loop(self):
+        # This lane uses only CPU and read-only providers. Never queue behind an Agent.
+        while self.enabled:
+            self.lookup_ready.clear()
+            try:
+                job = await asyncio.to_thread(
+                    self.store.claim, self.host.active_trip_id, {"quick_lookup"}
+                )
+                if job:
+                    await self.run(job)
+                    continue
+            except (Conflict, Missing, sqlite3.Error):
+                pass
+            try:
+                await asyncio.wait_for(self.lookup_ready.wait(), 1)
+            except TimeoutError:
+                pass
 
     async def shadow(self):
         self.shadow_result = "running"
@@ -164,7 +209,7 @@ class Supervisor:
         if self.notifier:
             self.host.gatekeeper.agent_notice = None
         if self.task:
-            tasks = [t for t in (self.task, self.notifier) if t]
+            tasks = [t for t in (self.task, self.notifier, self.lookup_task) if t]
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
@@ -234,8 +279,13 @@ class Supervisor:
             try:
                 if self.busy():
                     self.resume_after = time.monotonic() + 5
-                if self.enabled and time.monotonic() >= self.resume_after:
-                    if time.monotonic() >= self.next_scan:
+                foreground = time.monotonic() < self.resume_after
+                if self.enabled and (
+                    not foreground
+                    or self.settings.slow_agent_allow_cloud
+                    and self.remote_available()
+                ):
+                    if not foreground and time.monotonic() >= self.next_scan:
                         self.next_scan = time.monotonic() + 20
                         self.workspace_bytes = await asyncio.to_thread(collect, self)
                         if (
@@ -287,11 +337,18 @@ class Supervisor:
                         await asyncio.sleep(5)
                         continue
                     job = await asyncio.to_thread(
-                        self.store.claim, self.host.active_trip_id, self.kinds
+                        self.store.claim,
+                        self.host.active_trip_id,
+                        self.kinds - {"quick_lookup"},
+                        cloud_only=foreground,
                     )
                     if job:
                         await self.run(job)
-                    elif PYTHON.exists() and time.monotonic() >= self.next_sync:
+                    elif (
+                        not foreground
+                        and PYTHON.exists()
+                        and time.monotonic() >= self.next_sync
+                    ):
                         self.next_sync = time.monotonic() + 10
                         await reconcile(self, PYTHON, WORKER)
             except (Missing, Conflict):
@@ -364,6 +421,13 @@ class Supervisor:
             "evidence": evidence,
         }
 
+    def remote_available(self):
+        if self.host.fast_brain.network_tier != "L1":
+            return False
+        resolve = getattr(self.host.llm_router, "resolve_cloud_endpoint", None)
+        ep = resolve and resolve("background", "L1")
+        return bool(ep and urlsplit(ep.base_url).hostname not in LOCAL_HOSTS)
+
     def endpoint(self, job):
         router = self.host.llm_router
         tier = self.host.fast_brain.network_tier
@@ -372,24 +436,20 @@ class Supervisor:
             and job["source"] == "user"
             and json.loads(job["input"]).get("allow_cloud") is True
         )
-        local_hosts = {
-            "localhost",
-            "127.0.0.1",
-            "::1",
-            "host.docker.internal",
-        }
         if tier == "L1" and hasattr(router, "resolve_cloud_endpoint"):
             endpoint = router.resolve_cloud_endpoint("background", "L1")
-            if endpoint and urlsplit(endpoint.base_url).hostname in local_hosts:
+            if endpoint and urlsplit(endpoint.base_url).hostname in LOCAL_HOSTS:
                 return endpoint, False
             if endpoint and cloud:
                 return endpoint, True
         endpoint = router.resolve_local_endpoint("background")
-        if urlsplit(endpoint.base_url).hostname not in local_hosts:
+        if urlsplit(endpoint.base_url).hostname not in LOCAL_HOSTS:
             return None, False
         return endpoint, False
 
     async def run(self, job):
+        if job["kind"] == "quick_lookup":
+            return await run_lookup(self, job)
         start = time.monotonic()
 
         async def finish(status, reason="", **kwargs):

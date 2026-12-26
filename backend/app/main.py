@@ -61,6 +61,7 @@ from .brain.cockpit_tools import AVATAR_CATALOG, PERSONALITY_CATALOG, direct_ges
 from .config import ROOT_DIR, settings
 from .agent.api import agent_router
 from .agent.dialogue import delegate
+from .brain.dispatch import direct_reply
 from .agent.supervisor import Supervisor
 from .database import migrate_database
 from .llm_usage import usage_report
@@ -1496,6 +1497,9 @@ class TrailMateOrchestrator:
                 STATES[self.expression].emotion if self.expression in STATES and tone not in ("warn", "care") else tone
             ),
         ):
+            if (not sent_count and self._playback and self._playback.kind == "agent_result"
+                    and not await agent_service.notice_current()):
+                return
             if not sent_count:
                 logging.getLogger("uvicorn.error").info(
                     "tts_first_audio turn=%s sentence=%d provider=%s elapsed_ms=%d",
@@ -1582,7 +1586,7 @@ class TrailMateOrchestrator:
             user_query=user_query,
             current_section=self.blackboard.current_section,
             ahead_names=ahead_names,
-        )
+        ) if user_query else ""
         return {
             "moss_mode": use_moss,
             "male_buddy_mode": is_male,
@@ -2038,7 +2042,7 @@ class TrailMateOrchestrator:
                 or explicit_moss
                 or hazard_moss
             )
-            p_state = self.current_prompt_state(force_moss=(explicit_moss or hazard_moss), user_query=user_text)
+            p_state = self.current_prompt_state(force_moss=(explicit_moss or hazard_moss))
             is_male_buddy = bool(p_state["male_buddy_mode"])
             turn_voice_override = "moss" if use_moss else None
             is_moss_takeover = bool(use_moss and self.tts.voice_preset != "moss")
@@ -2047,9 +2051,14 @@ class TrailMateOrchestrator:
             prepared_reply = None
             if not is_proactive:
                 user_turn_uid = self.working_memory.append_user_turn(user_text, self.blackboard.trip_day)
+                if not (expression_reply or force_photo or requested_slots or intent.need_photo):
+                    prepared_reply = await direct_reply(self, user_text)
+                    if (not prepared_reply and not intent.is_quiet_cmd and not intent.is_unquiet_cmd
+                            and self is agent_service.host):
+                        prepared_reply = await delegate(agent_service, user_text, user_turn_uid)
                 if self.gatekeeper.cognition:
                     engine = self.gatekeeper.cognition
-                    if not force_photo and not requested_slots:
+                    if not (prepared_reply or expression_reply or force_photo or requested_slots):
                         prepared_reply = engine.prepared_reply(user_text, self.blackboard, time.monotonic())
                         if not prepared_reply:
                             prepared_reply = await engine.planner.listen(user_text, self.blackboard)
@@ -2074,11 +2083,7 @@ class TrailMateOrchestrator:
                 return
 
             local_reply = expression_reply or prepared_reply
-            if (not local_reply and not is_proactive and not force_photo and not requested_slots
-                    and not intent.need_photo and not intent.is_quiet_cmd and not intent.is_unquiet_cmd
-                    and self is agent_service.host):
-                local_reply = await delegate(agent_service, user_text, user_turn_uid)
-            gesture = None if is_proactive or force_photo or requested_slots or expression_reply else direct_gesture(user_text)
+            gesture = None if is_proactive or force_photo or requested_slots or local_reply else direct_gesture(user_text)
             if gesture:
                 kind, reply = gesture
                 result = await self.handle_cockpit_tool("trigger_avatar_gesture", {"gesture": kind})
@@ -2096,6 +2101,9 @@ class TrailMateOrchestrator:
                     local_reply = "延时摄影目前已关闭，可以在设置里开启。"
                 if not local_reply:
                     local_reply = self.companion.listen(user_text, self.blackboard, voice_emotion, time.monotonic())
+            elif is_proactive and proactive_kind == "agent_result" and not await agent_service.notice_current():
+                self._generation_finished(True)
+                return
             elif is_proactive and proactive_kind in ("agent_result", "conversation_return", "cruise_aside", "road_radio", "travel_story", "travel_wish", "parking_alarm", "parking_welcome", "cognition_offer"):
                 local_reply = user_text
 
