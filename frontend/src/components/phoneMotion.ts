@@ -45,16 +45,59 @@ export class Calibration {
     const front = unit(flat),
       right = cross(front, up)
     const threshold = Math.max(0.09, 1.6 * Math.sqrt(this.variance / this.count))
-    let smooth: Vec = [0, 0, 0],
-      tilt = 0
-    return (g: Vec, w: Vec, linear: Vec | null, dt: number): Forces => {
+    let smooth: Vec = [0, 0, 0]
+    let estimate = up
+    let changed = 0,
+      aligned = 0,
+      invalid = 0,
+      shock = 0
+    let paused = false,
+      displaced = false
+    const cos = (degrees: number) => Math.cos((degrees * Math.PI) / 180)
+    const suspect = cos(24),
+      restored = cos(14)
+    // Keep the original reference. A displaced mount must not silently become
+    // the new car frame. null drops an isolated outlier without losing the lease.
+    return (g: Vec, w: Vec, linear: Vec | null, elapsed: number): Forces | string | null => {
+      const dt = Math.min(0.1, Math.max(0, elapsed))
       const angular = sub(w, this.bias)
       const a = linear || sub(g, this.gravity)
-      const vertical = sub(g, linear || [0, 0, 0])
-      // Reject abrupt handling immediately and persistent mount changes.
-      tilt = dot(unit(vertical), up) < 0.94 ? tilt + dt : 0
-      if (tilt > 0.45 || norm(angular) > 95 || norm(a) > 16 || norm(cross(angular, up)) > 55)
-        throw Error('手机可能已移动，请停车重新校准')
+      const vertical = linear ? sub(g, linear) : g
+      const rotation = norm(angular)
+      const extreme = rotation > 95 || norm(a) > 16 || norm(cross(angular, up)) > 55
+      const gravityError = Math.abs(norm(vertical) - norm(this.gravity))
+      // Without gravity separation, a long braking manoeuvre can mimic tilt.
+      // Only trust near-1g observations when updating the mount estimate.
+      const credible = !extreme && rotation < 35 && gravityError < (linear ? 1.2 : 0.55)
+      if (elapsed > 0.6) {
+        smooth = [0, 0, 0]
+        changed = aligned = invalid = shock = 0
+        estimate = up
+        paused = true
+      }
+      shock = extreme ? shock + dt : Math.max(0, shock - 2 * dt)
+      invalid = norm(vertical) < 2 || norm(vertical) > 18 ? invalid + dt : 0
+      if (credible) {
+        const direction = unit(vertical)
+        estimate = sub(estimate, scale(sub(estimate, direction), 1 - Math.exp(-dt / 0.35)))
+        const directionCos = dot(direction, up)
+        const offAxis = directionCos < suspect && dot(unit(estimate), up) < suspect
+        const recover = displaced ? restored : suspect
+        const back = directionCos > recover && dot(unit(estimate), up) > recover
+        changed = offAxis ? changed + dt : Math.max(0, changed - 2 * dt)
+        aligned = back ? aligned + dt : 0
+      } else {
+        aligned = 0
+        changed = Math.max(0, changed - dt)
+      }
+      if (changed >= 0.3 || shock >= 0.2 || invalid >= 2) paused = true
+      if (changed >= 3) displaced = true
+      if (paused && aligned >= 0.5) paused = displaced = false
+      if (paused) {
+        smooth = [0, 0, 0]
+        return displaced ? '支架角度持续变化 · 复位可恢复，换位置请停车重校' : '体感暂缓 · 稳定后自动恢复'
+      }
+      if (extreme || (credible && dot(unit(vertical), up) < suspect)) return null
       smooth = sub(smooth, scale(sub(smooth, a), 1 - Math.exp(-dt / 0.045)))
       const clean = (v: number) => (Math.abs(v) < threshold ? 0 : v)
       return {

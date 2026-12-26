@@ -88,6 +88,13 @@ export function usePhoneImu(tel: Fix, send: (data: Forces | null) => boolean) {
     hz.value = 0
     link.value = meters.value = ''
   }
+  function pause(reason: string) {
+    if (ready.value) send(null)
+    ready.value = false
+    motionFeed.local = undefined
+    link.value = meters.value = ''
+    note.value = reason
+  }
   function handle(e: DeviceMotionEvent) {
     const now = performance.now()
     const raw = e.accelerationIncludingGravity,
@@ -95,8 +102,12 @@ export function usePhoneImu(tel: Fix, send: (data: Forces | null) => boolean) {
       acc = e.acceleration
     const g = vector(raw?.x, raw?.y, raw?.z),
       w = vector(rate?.beta, rate?.gamma, rate?.alpha)
-    if (!g || !w) return
-    if (last && now - last > 600) return stop('采样中断 · 请停车重校')
+    if (!g || !w || document.hidden) return
+    if (last && now - last > 600) {
+      sampleCount = hz.value = 0
+      if (!filter) calibration = new Calibration()
+      else pause('采样恢复 · 正在确认支架角度')
+    }
     const dt = (now - last) / 1000
     last = now
     if (!sampleCount) windowStart = now
@@ -104,7 +115,7 @@ export function usePhoneImu(tel: Fix, send: (data: Forces | null) => boolean) {
     if (now - windowStart >= 1000) {
       hz.value = Math.round(((sampleCount - 1) * 1000) / (now - windowStart))
       sampleCount = 0
-      if (hz.value < 15) return stop('采样低于 15 Hz · 使用 GPS')
+      if (hz.value < 15 && !filter) return stop('采样低于 15 Hz · 使用 GPS')
     }
     try {
       if (!filter) {
@@ -113,12 +124,29 @@ export function usePhoneImu(tel: Fix, send: (data: Forces | null) => boolean) {
         calibration.add(g, w)
         note.value = '静止校准 · ' + Math.max(0, Math.ceil(5 - (now - start) / 1000)) + ' 秒'
         if (now - start < 5000) return
-        filter = calibration.finish()
+        try {
+          filter = calibration.finish()
+        } catch (err) {
+          if (
+            calibration.variance / calibration.count > 0.12 ||
+            calibration.gyroVariance / calibration.count > 2
+          ) {
+            calibration = new Calibration()
+            note.value = '等待稳定 · 自动重试'
+            return
+          }
+          throw err
+        }
         ready.value = true
         note.value = '已校准'
         return
       }
       const f = filter(g, w, vector(acc?.x, acc?.y, acc?.z), dt)
+      if (hz.value < 15) return pause('等待采样稳定 · 使用 GPS')
+      if (typeof f === 'string') return pause(f)
+      if (!f) return
+      ready.value = true
+      note.value = '已校准'
       motionFeed.local = { ...f, at: now }
       if (now - sent < 98) return
       sent = now
@@ -180,7 +208,11 @@ export function usePhoneImu(tel: Fix, send: (data: Forces | null) => boolean) {
     note.value = '等待加速度计与陀螺仪'
     window.addEventListener('devicemotion', handle)
     watchdog = window.setInterval(() => {
-      if (performance.now() - (last || start) > (last ? 600 : 3000)) stop('缺少连续传感器数据 · 使用 GPS')
+      if (performance.now() - (last || start) > (last ? 600 : 3000)) {
+        if (!filter) return stop('缺少连续传感器数据 · 使用 GPS')
+        hz.value = 0
+        pause('采样中断 · 等待自动恢复')
+      }
     }, 200)
   }
 
@@ -236,7 +268,10 @@ export function usePhoneImu(tel: Fix, send: (data: Forces | null) => boolean) {
   function hide() {
     if (document.hidden) {
       endPreview()
-      if (active.value) stop('页面已转入后台 · 请停车重校')
+      if (filter) {
+        pause('页面已转入后台 · 等待恢复')
+        last = performance.now() - 1000
+      } else if (active.value) stop('页面已转入后台 · 请停车校准')
     }
   }
   function status(e: Event) {
