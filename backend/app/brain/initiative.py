@@ -3,6 +3,7 @@ from collections import deque
 
 # label, scene relevance / 25, shared history / 20, urgency / 10
 PROFILES = {
+    "drive_note": ("行驶变化", 24, 8, 8),
     "agent_result": ("委托进度", 16, 16, 5),
     "conversation_return": ("接着聊", 18, 17, 5),
     "morning_departure_brief": ("启程", 18, 2, 8),

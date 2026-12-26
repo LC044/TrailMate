@@ -42,6 +42,21 @@ const emit = defineEmits<{
 }>()
 
 const panelOpen = ref(false)
+const driveSummary = ref('')
+watch(() => [panelOpen.value, props.tripId, props.tripDay, props.timelineEvents[0]?.id], async (_, __, cleanup) => {
+  driveSummary.value = ''
+  if (!panelOpen.value) return
+  const ctrl = new AbortController()
+  cleanup(() => ctrl.abort())
+  try {
+    const r = await fetch('/api/driving/day', { signal: ctrl.signal, cache: 'no-store' })
+    if (!r.ok) return
+    const result = await r.json()
+    if (!ctrl.signal.aborted && result.trip === props.tripId && result.day === props.tripDay) {
+      driveSummary.value = result.summary
+    }
+  } catch { /* The timeline stays available offline. */ }
+})
 const panelMode = ref<'journal' | 'sim'>('journal')
 const journalTab = ref<'timeline' | 'capsules' | 'triggers' | 'chronicles' | 'tasks'>('timeline')
 const taskBadge = ref('')
@@ -192,7 +207,7 @@ const latestTimeline = computed(() => props.timelineEvents[0] || null)
 const latestEventIcon = computed(() => {
   const t = latestTimeline.value?.event_type
   if (t === 'journal_snap') return 'camera' as const
-  if (t === 'maneuver_highlight') return 'zap' as const
+  if (t === 'maneuver_highlight' || t?.startsWith('drive_')) return 'zap' as const
   if (t === 'route_change') return 'waypoint' as const
   return 'message' as const
 })
@@ -534,6 +549,7 @@ function formatHHMM(ts: string): string {
           <!-- 1. 今日事件时间轴视图 -->
           <AgentTasks v-if="journalTab === 'tasks'" :key="tripId" :trip-id="tripId" />
           <template v-else-if="journalTab === 'timeline'">
+            <div v-if="driveSummary" class="drive-summary"><strong>今日行驶</strong> {{ driveSummary }}</div>
             <OvernightPlan :key="tripDay" :trip="tripId" :day="tripDay" />
             <div v-if="timelineEvents.length === 0" class="empty-tip">
               今日暂无事件锚点（有意义的对话、随手记、动态改道或超车高光将自动记入时间轴，可随时让 AI 回溯）
@@ -1258,6 +1274,11 @@ function formatHHMM(ts: string): string {
   color: var(--text-secondary);
 }
 
+.drive-summary {
+  color: #c7d5e4; background: #101922; border-radius: 10px; padding: 10px 14px;
+  margin-bottom: 10px; font-size: 14px; line-height: 1.7;
+}
+.drive-summary strong { color: #78e8ce; margin-right: 8px; }
 .cognition-preview {
   background: #090a0f;
   color: #d1e0ed;

@@ -202,6 +202,7 @@ class GPSService:
         self.serial_connected: bool = False
         self.phone_packets_received: int = 0
         self._last_phone_push_mono: float = 0.0
+        self.motion_fix: tuple[float, float | None, float | None] | None = None
         self.mock_parked = False
         self._serial_fix_mono = 0.0
         self._gga_mono = 0.0
@@ -223,6 +224,7 @@ class GPSService:
         if self.mode == mode:
             return
         self.mode = mode
+        self.motion_fix = None
         self.mock_parked = False
         self.state.forced_network_tier = None
         self._scenario_net_hint = None
@@ -459,6 +461,12 @@ class GPSService:
 
         self._accuracy_m = accuracy_m if accuracy_m and 0 < accuracy_m < math.inf else None
         self._gsv.clear()
+        self.motion_fix = (
+            now,
+            self.state.speed_kmh if speed_kmh is not None and speed_kmh >= 0 else None,
+            self.state.heading_deg if (heading_deg is not None and 0 <= heading_deg <= 360)
+            or (had_prev_phone and dist_km >= 0.025 and dt <= 5) else None,
+        )
         self._last_phone_push_mono = now
         self.phone_packets_received += 1
         self.state.simulated = False
@@ -601,6 +609,9 @@ class GPSService:
             self._gga_mono = time.monotonic()
         if "RMC," in line:
             self._serial_fix_mono = time.monotonic()
+            fields = line.split(",")
+            self.motion_fix = (self._serial_fix_mono, candidate.speed_kmh if fields[7] else None,
+                               candidate.heading_deg if fields[8] else None)
         self._record_history()
 
     @property
@@ -622,6 +633,7 @@ class GPSService:
             return self.state
         self.state.altitude_source = "simulation"
         if self.mock_parked:
+            self.motion_fix = (time.monotonic(), 0.0, None)
             self.state.speed_kmh = 0
             return self.state
         scen = self._resolve_scenario()
@@ -657,6 +669,7 @@ class GPSService:
         else:
             self._scenario_net_hint = self.state.forced_network_tier
 
+        self.motion_fix = (time.monotonic(), self.state.speed_kmh, self.state.heading_deg)
         self._record_history()
         return self.state
 

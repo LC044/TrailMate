@@ -644,6 +644,7 @@ export const AVATAR_PRESETS: AvatarPreset[] = [
  * - 兼容标准口型 (ParamMouthOpenY)、大写参数 (PARAM_MOUTH_OPEN_Y) 与 Cubism Pro 五元音口型 (ParamA/I/U/E/O) 0ms 频谱同步。
  */
 import { onMounted, onUnmounted, ref, watch } from 'vue'
+import { DriveMotion, type DrivePulse } from './driveMotion'
 import * as PIXI from 'pixi.js'
 import { Live2DModel } from 'pixi-live2d-display-lipsyncpatch/cubism4'
 import { MaoAttention, MaoMotion, maoStates, type MaoAction } from './maoMotion'
@@ -654,6 +655,7 @@ Live2DModel.registerTicker(PIXI.Ticker)
 
 const props = defineProps<{
   parkingPose?: string
+  driveMotion?: DrivePulse | null
   avatarId: Exclude<AvatarModelId, 'moss_core'>
   emotion: 'happy' | 'excited' | 'care' | 'warn' | 'thinking' | 'calm'
   status: 'idle' | 'listening' | 'thinking' | 'speaking'
@@ -929,6 +931,16 @@ function bindLive2dRealtimeHooks(model: any) {
   const cheekParam = pickParam('ParamCheek', 'PARAM_CHEEK')
   const angleZParam = pickParam('ParamAngleZ', 'PARAM_ANGLE_Z')
   const angleYParam = pickParam('ParamAngleY', 'PARAM_ANGLE_Y')
+  const inertia = new DriveMotion()
+  const bodyZ = pickParam('ParamBodyAngleZ', 'PARAM_BODY_ANGLE_Z')
+  const bodyY = pickParam('ParamBodyAngleY', 'PARAM_BODY_ANGLE_Y')
+  const brows = [pickParam('ParamBrowLY', 'PARAM_BROW_L_Y'), pickParam('ParamBrowRY', 'PARAM_BROW_R_Y')].filter(Boolean)
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
+  const add = (id: string, value: number, limit: number) => {
+    if (!id) return
+    const base = core.getParameterValueById(id) || 0
+    core.setParameterValueById(id, Math.max(-limit, Math.min(limit, base + value)))
+  }
   const hasEyeSmile = paramIds.includes('ParamEyeLSmile')
 
   const eyeParams = [pickParam('ParamEyeLOpen', 'PARAM_EYE_L_OPEN'), pickParam('ParamEyeROpen', 'PARAM_EYE_R_OPEN')].filter(Boolean)
@@ -1041,6 +1053,22 @@ function bindLive2dRealtimeHooks(model: any) {
         internal.motionManager.state.currentGroup === '' || now < pointerUntil
       attention.update(core, now, blocked ? undefined : props.status, !!props.cruising)
       mao.update(core, now)
+    }
+
+    // Keep the immediate physical response small even when gestures are suppressed.
+    const frameTime = performance.now()
+    const still = !!props.parkingPose || document.hidden || reduced.matches || props.emotion === 'warn'
+    inertia.receive(props.driveMotion, frameTime, still)
+    const movement = inertia.sample(frameTime, still || !props.driveMotion)
+    if (movement) {
+      const gain = props.quietMotion ? 0.38 : 1
+      add(bodyZ, movement.roll * 4 * gain, 10)
+      add(bodyY, movement.pitch * 4 * gain, 10)
+      add(angleZParam, movement.roll * 5 * gain, 30)
+      add(angleYParam, movement.pitch * 6 * gain, 30)
+      if (props.driveMotion?.kind === 'brake' && movement.pitch < 0 && !speaking) {
+        for (const brow of brows) add(brow, -movement.pitch * 0.25 * gain, 1)
+      }
     }
   })
 }

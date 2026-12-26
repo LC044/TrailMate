@@ -325,6 +325,7 @@ export function useTrailMateWs() {
     gps_snr_db: null as number | null,
     gps_accuracy_m: null as number | null,
     gps_fix_fresh: undefined as boolean | undefined,
+    drive_motion: null as import('../components/driveMotion').DrivePulse | null,
     continuous_driving_min: 0,
     trip_day: 1,
     simulated: false,
@@ -1462,6 +1463,15 @@ export function useTrailMateWs() {
           playWakeAlertChime(false)
         } else if (msg.event === 'standby') {
           playWakeAlertChime(true)
+        }
+        break
+      }
+      case 'drive_events': {
+        const incoming = (msg.events as TimelineEventItem[]).filter(e =>
+          e.trip_id === tripProfile.trip_id && e.trip_day === blackboard.trip_day)
+        if (incoming.length) {
+          const unique = new Map([...timelineEvents.value, ...incoming].map(e => [e.id, e]))
+          timelineEvents.value = Array.from(unique.values()).sort((a, b) => b.id - a.id).slice(0, 40)
         }
         break
       }

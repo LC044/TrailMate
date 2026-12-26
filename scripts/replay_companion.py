@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 from app.blackboard import WorldStateBlackboard
 from app.brain.cognition import Cognition
 from app.brain.companion import TripCompanion
+from app.brain.drive_events import DriveEvents
 from app.brain.drive_preview import motion
 from app.brain.gatekeeper import AttentionGatekeeper
 from app.brain.llm_router import ResolvedLLMEndpoint
@@ -69,6 +70,8 @@ async def replay(rows, db, video=None, model=False, wav=None):
     board = WorldStateBlackboard(trip_id="preview", trip_day=1)
     buddy = TripCompanion(db, "preview")
     history = []
+    detector = DriveEvents()
+    journal = []
     events = []
     brain = tts = scout = None
     repo = SimpleNamespace(db_path=db, get_route_context=lambda *a, **kw: {})
@@ -173,6 +176,26 @@ async def replay(rows, db, video=None, model=False, wav=None):
                 altitude_source="sensor" if "altitude_m" in values else "unknown",
                 **values,
             )
+            for event in detector.sample(
+                "preview",
+                now,
+                speed if board.gps_fix_fresh else None,
+                heading,
+                board.altitude_m,
+                board.altitude_source,
+                board.driving.label == "反复走停",
+            ):
+                gate.observe_drive(event.kind, now)
+                journal.append(
+                    {
+                        "second": t,
+                        "kind": event.kind,
+                        "title": event.title,
+                        "detail": event.detail,
+                        "roll": event.roll,
+                        "pitch": event.pitch,
+                    }
+                )
             scene = row.get("scene", "")
             if row.get("speech"):
                 gate.mark_user_active(now, row["speech"])
@@ -241,6 +264,7 @@ async def replay(rows, db, video=None, model=False, wav=None):
         "counts": dict(stats),
         "dispatched": len(events),
         "timeline": events,
+        "driving_events": journal,
         "motion": history,
     }
 

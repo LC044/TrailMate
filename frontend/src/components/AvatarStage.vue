@@ -24,6 +24,7 @@ const props = defineProps<{
   cameraStatus: CameraStatus | null
   availableSlots: string[]
   parkingPose?: string
+  driveMotion?: import('./driveMotion').DrivePulse | null
   maoExpression: boolean
   expressionPicker: number
   expressionId: string
@@ -1381,6 +1382,7 @@ function runQuickPrompt(text: string, withPhoto = false, slots?: string[]) {
         v-bind="showThree ? { modelId: selectedThree.id, modelName: selectedThree.name } : {
           allowAttention: silentMoves && allowAttention && activePopover === 'none' && !aiSpeakingOrTail,
           cruising,
+          driveMotion: silentMoves && activePopover === 'none' ? driveMotion : null,
         }"
         :quiet-motion="quietMotion"
         ref="avatarStageRef"

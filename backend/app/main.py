@@ -54,6 +54,7 @@ from .brain import (
 )
 from .brain.companion import TripCompanion
 from .brain.cognition_demo import replay_cognition
+from .brain.drive_events import DriveEvents, archive as archive_drive, day_summary
 from .brain.expression import STATES, STYLES, custom_command, expression_command
 from .brain.playback import Playback
 from .brain.parking import ParkingStateManager
@@ -298,6 +299,7 @@ class TrailMateOrchestrator:
         self.working_memory = WorkingMemory(settings.db_path, self.active_trip_id)
         self.capsules = CapsuleService(settings.db_path, self.active_trip_id, settings.journals_dir)
         self.recall = MemoryRecallEngine(settings.db_path, self.active_trip_id)
+        self.drive_events = DriveEvents()
         self.timeline = TimelineService(settings.db_path, self.active_trip_id)
         self.ledger = ExpenseAndRangeService(settings.db_path)
         self.media_studio = TimelapseReelAndImportService(settings.db_path, settings.trips_dir)
@@ -347,6 +349,7 @@ class TrailMateOrchestrator:
             ledger_service=self.ledger,
             is_moss_fn=self.is_moss_active,
         )
+        self.gatekeeper.gps_events_enabled = True
         self.gatekeeper.proactivity_level = self._cached_trip_profile["proactivity_level"]
         self._playback: Playback | None = None
         self._dispatching = False
@@ -864,7 +867,39 @@ class TrailMateOrchestrator:
             available_cameras=self.camera_rig.available_slots,
             prefetched_brief="" if not tel["gps_fix_fresh"] or route_ctx.get("off_route") else self.recall.get_active_prefetch_brief(route_ctx.get("ahead") or []),
         )
+        if getattr(self, "_started", False):
+            self._observe_drive(tel, frames)
         return route_ctx
+
+    def _observe_drive(self, tel, frames):
+        fix = self.gps.motion_fix
+        if not fix or not tel["gps_fix_fresh"] or not 0 <= time.monotonic() - fix[0] <= 5:
+            return
+        bb = self.blackboard
+        scope = (self.active_trip_id, bb.trip_day, bb.gps_source, tel.get("phone_device"), tel.get("scenario_name"))
+        observed, speed, heading = fix
+        if (tel.get("gps_accuracy_m") or 0) > 60:
+            speed = None
+        if speed is None:
+            self.gatekeeper.drive_note = None
+        events = self.drive_events.sample(scope, observed, speed, heading, bb.altitude_m, bb.altitude_source,
+                                          bb.driving.label == "反复走停")
+        if not events:
+            return
+        for event in events:
+            self.gatekeeper.observe_drive(event.kind, observed)
+        position = dict(location_name=bb.current_section, lat=bb.lat, lng=bb.lng,
+                        altitude_m=bb.altitude_m, speed_kmh=bb.speed_kmh, now_mono=observed)
+        profile = self._cached_trip_profile
+        photo = frames.get("front") if profile["enable_vision_scout"] and not bb.no_photo_zone else None
+        self.spawn(self._save_drive(self.active_trip_id, bb.trip_day, events, position,
+                                    time.strftime("%Y-%m-%d %H:%M:%S"), self.camera_rig.trips_dir, photo,
+                                    float(profile.get("timelapse_min_free_gb", 2.0))))
+
+    async def _save_drive(self, trip, day, *args):
+        rows = await asyncio.to_thread(archive_drive, settings.db_path, trip, day, *args)
+        if rows and self.active_trip_id == trip and self.blackboard.trip_day == day:
+            await self.broadcast({"type": "drive_events", "events": rows})
 
     async def broadcast(self, payload: dict[str, Any], *, exclude: WebSocket | None = None) -> None:
         if not self.clients:
@@ -918,6 +953,7 @@ class TrailMateOrchestrator:
         if route_ctx is None:
             route_ctx = self._sync_blackboard()
         tel = self.gps.hud_telemetry()
+        tel["drive_motion"] = self.drive_events.hud(time.monotonic()) if tel["gps_fix_fresh"] else None
         prof = self._cached_trip_profile
         range_status = self.get_live_ledger_summary()["range_status"]
         return {
@@ -1276,6 +1312,8 @@ class TrailMateOrchestrator:
         if p.kind in ("scout_periodic_discovery", "scout_tunnel_exit") and (
             self.blackboard.no_photo_zone or self.blackboard.gps_unavailable
         ):
+            return False
+        if p.kind == "drive_note" and (self.blackboard.speed_kmh < 12 or self.blackboard.persona_stance == "focused_buddy"):
             return False
         if p.kind == "cognition_offer":
             engine, offer = self.gatekeeper.cognition, self.gatekeeper.active_offer
@@ -2113,7 +2151,7 @@ class TrailMateOrchestrator:
             elif is_proactive and proactive_kind == "agent_result" and not await agent_service.notice_current():
                 self._generation_finished(True)
                 return
-            elif is_proactive and proactive_kind in ("morning_departure_brief", "sunset_golden_hour", "agent_result", "conversation_return", "cruise_aside", "road_radio", "travel_story", "travel_wish", "parking_alarm", "parking_welcome", "cognition_offer"):
+            elif is_proactive and proactive_kind in ("drive_note", "morning_departure_brief", "sunset_golden_hour", "agent_result", "conversation_return", "cruise_aside", "road_radio", "travel_story", "travel_wish", "parking_alarm", "parking_welcome", "cognition_offer"):
                 local_reply = user_text
 
             # 1. 极速静默切换快筛拦截 (<5ms)
@@ -3461,6 +3499,12 @@ async def delete_capsule_item(capsule_id: int) -> dict[str, Any]:
     ok = orchestrator.capsules.delete_capsule(capsule_id)
     await orchestrator.broadcast({"type": "memory_sync", "overview": orchestrator.build_memory_overview()})
     return {"ok": ok}
+
+
+@app.get("/api/driving/day")
+async def get_driving_day() -> dict[str, Any]:
+    return await asyncio.to_thread(day_summary, settings.db_path, orchestrator.active_trip_id,
+                                   orchestrator.blackboard.trip_day)
 
 
 @app.get("/api/timeline")

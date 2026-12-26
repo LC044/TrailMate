@@ -232,6 +232,7 @@ async function toggleQuiet() {
       :camera-status="connected ? capabilities.camera_status : null"
       :available-slots="blackboard.available_cameras"
       :parking-pose="parking.pose"
+      :drive-motion="connected && telemetry.gps_fix_fresh ? telemetry.drive_motion : null"
       :avatar-model-id="avatarModelId"
       :allow-attention="blackboard.cognitive_load === 'low' && quietRemainingMin <= 0 && !showFullDashboard && !showPreflightDrawer"
       :cruising="connected && telemetry.speed_kmh >= 15 && telemetry.speed_kmh < 95"

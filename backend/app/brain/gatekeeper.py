@@ -60,6 +60,7 @@ class AttentionGatekeeper:
         self.on_dispatch = on_dispatch
         self.timeline_service = timeline_service
         self.ledger_service = ledger_service
+        self.gps_events_enabled = False
         self._is_moss_fn = is_moss_fn or (lambda: False)
         self.proactivity_level: str = "standard_buddy"
 
@@ -76,6 +77,8 @@ class AttentionGatekeeper:
         self.reset_session()
 
     def reset_session(self) -> None:
+        self.drive_note = None
+        self.last_drive_note = None
         self._next_notice = 0
         self.active_offer = None
         self.last_topic_mono = 0.0
@@ -107,10 +110,45 @@ class AttentionGatekeeper:
         self._next_cruise = 0.0
         self._speaking_until = 0.0
 
+    def observe_drive(self, kind, now):
+        bb = self.blackboard
+        if kind in ("bends", "traffic", "fast", "brake"):
+            self.drive_note = None
+        if (self.proactivity_level == "quiet_guard" or self.quiet_listeners
+                or now < self.quiet_until_mono or self.receiving_speech(now)
+                or self.last_drive_note is not None and now - self.last_drive_note < 900):
+            return
+        lines = {
+            "brake": (65, 100, "刚才车速降得挺快，你还好吗？"),
+            "flow": (5, 50, "刚才走走停停的，这会儿总算顺了点。"),
+            "straight": (5, 55, "刚才那段弯挺密的，辛苦啦。"),
+        }
+        if kind in lines and self.drive_note is None:
+            wait, ttl, line = lines[kind]
+            self.drive_note = (bb.trip_id, bb.trip_day, bb.gps_source, now, now + wait, now + ttl, kind, line)
+
+    def _drive_candidate(self, mono):
+        if not self.drive_note:
+            return None
+        trip, day, source, start, ready, end, kind, line = self.drive_note
+        bb = self.blackboard
+        if (mono >= end or (trip, day, source) != (bb.trip_id, bb.trip_day, bb.gps_source)
+                or bb.gps_unavailable or self.last_user_active_mono > start or self.last_proactive_mono > start
+                or self.unanswered_p2_streak or (kind == "flow" and bb.speed_kmh < 30)):
+            self.drive_note = None
+            return None
+        if mono < ready or bb.speed_kmh < 12 or bb.cognitive_load != "low" or bb.persona_stance == "focused_buddy":
+            return None
+        def commit():
+            self.last_drive_note = mono
+            self.drive_note = None
+        return ProactiveCandidate("P2", "drive_note", line, created_mono=start, expires=end, on_heard=commit)
+
     def receiving_speech(self, now):
         return now < self._speaking_until or self.input_busy()
 
     def voice_onset(self):
+        self.drive_note = None
         self._speaking_until = time.monotonic() + 35
         self.initiative.visual = None
 
@@ -796,6 +834,9 @@ class AttentionGatekeeper:
                 self.initiative.visual = None
             return None
         pool = [scenic] if scenic else []
+        note = self._drive_candidate(mono)
+        if note:
+            pool.append(note)
         visual = self.initiative.visual
         if visual:
             scene, receipt, trip, day, section = visual
@@ -1164,7 +1205,7 @@ class AttentionGatekeeper:
         asks = cand.trigger_type in ("mealtime_town_prompt", "cognition_offer") or (
             cand.trigger_type == "silence_p2_icebreak" and not self.unanswered_p2_streak and not self._is_moss_fn()
         )
-        if cand.trigger_type in ("cognition_offer", "conversation_return"):
+        if cand.trigger_type in ("cognition_offer", "conversation_return", "drive_note"):
             asks = "？" in cand.prompt or "?" in cand.prompt
         if cand.prompt.startswith(OPENING):
             asks = cand.prompt.endswith(INVITE)
@@ -1177,7 +1218,7 @@ class AttentionGatekeeper:
             result.asks = asks
             if cand.trigger_type == "silence_p2_icebreak":
                 self._next_topic_check = now_mono + 300
-            if cand.trigger_type in SCENES and cand.expires:
+            if (cand.trigger_type in SCENES or cand.trigger_type == "drive_note") and cand.expires:
                 result.start_before = cand.expires
                 result.section = self.blackboard.current_section
                 result.deadline = min(result.deadline, cand.expires + 15)

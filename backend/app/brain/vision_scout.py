@@ -902,6 +902,7 @@ class ManeuverAndVisionScout:
         )
 
         # 跟踪连续发卡弯状态：弯中绝对闭嘴，出弯回直稳定 5 秒后夸赞
+        gps_events = getattr(self.gatekeeper, "gps_events_enabled", False) is True
         if self.blackboard.yaw_change_2min_deg >= 200.0 and speed >= 18.0:
             self._in_hairpin_session = True
             self._hairpin_straight_since = 0.0
@@ -914,7 +915,7 @@ class ManeuverAndVisionScout:
                     self._in_hairpin_session = False
                     self._hairpin_straight_since = 0.0
                     if (
-                        proactivity_level != "quiet_guard"
+                        not gps_events and proactivity_level != "quiet_guard"
                         and (mono - self._last_maneuver_mono) >= maneuver_cd
                         and self._can_speak_now("P2", mono, min_gap_sec=35.0)
                     ):
@@ -953,7 +954,7 @@ class ManeuverAndVisionScout:
         if self.blackboard.cognitive_load == "high" or self._in_hairpin_session:
             return None
         if (
-            cnt_3s >= 2
+            not gps_events and cnt_3s >= 2
             and max_3s >= 34.0
             and (max_3s - speed) >= 20.0
             and (mono - self._last_maneuver_mono) >= 40.0
@@ -992,7 +993,7 @@ class ManeuverAndVisionScout:
                     return await self._handle_overtake_completed(
                         before_img, nearest_name, min_8s, speed, mono
                     )
-            elif (speed - min_8s) >= 22.0 and self._yaw_sum_within(15.0, mono) < 35.0:
+            elif not gps_events and (speed - min_8s) >= 22.0 and self._yaw_sum_within(15.0, mono) < 35.0:
                 self._last_maneuver_mono = mono
                 self.timeline_service.record_event(
                     trip_day=self.blackboard.trip_day,
