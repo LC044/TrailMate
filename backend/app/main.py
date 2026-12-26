@@ -54,6 +54,7 @@ from .brain import (
 )
 from .brain.companion import TripCompanion
 from .brain.cognition_demo import replay_cognition
+from .sensors.phone_imu import PhoneImu
 from .brain.drive_events import DriveEvents, archive as archive_drive, day_summary
 from .brain.expression import STATES, STYLES, custom_command, expression_command
 from .brain.playback import Playback
@@ -300,6 +301,7 @@ class TrailMateOrchestrator:
         self.capsules = CapsuleService(settings.db_path, self.active_trip_id, settings.journals_dir)
         self.recall = MemoryRecallEngine(settings.db_path, self.active_trip_id)
         self.drive_events = DriveEvents()
+        self.phone_imu = PhoneImu()
         self.timeline = TimelineService(settings.db_path, self.active_trip_id)
         self.ledger = ExpenseAndRangeService(settings.db_path)
         self.media_studio = TimelapseReelAndImportService(settings.db_path, settings.trips_dir)
@@ -871,6 +873,10 @@ class TrailMateOrchestrator:
             self._observe_drive(tel, frames)
         return route_ctx
 
+    def imu_scope(self):
+        return (self.active_trip_id, self.blackboard.trip_day, self.gps.state.gps_source,
+                self.gps.state.phone_device)
+
     def _observe_drive(self, tel, frames):
         fix = self.gps.motion_fix
         if not fix or not tel["gps_fix_fresh"] or not 0 <= time.monotonic() - fix[0] <= 5:
@@ -886,6 +892,8 @@ class TrailMateOrchestrator:
                                           bb.driving.label == "反复走停")
         if not events:
             return
+        if not tel.get("simulated"):
+            events = [self.phone_imu.confirm(e, observed, self.imu_scope()) for e in events]
         for event in events:
             self.gatekeeper.observe_drive(event.kind, observed)
         position = dict(location_name=bb.current_section, lat=bb.lat, lng=bb.lng,
@@ -4276,6 +4284,14 @@ async def delete_voiceprint(role: str | None = None) -> dict[str, Any]:
     return {"ok": True, "voiceprint": vp}
 
 
+async def relay_imu(source, data):
+    # Best effort only. Never wait for a slow display on the speech receive loop.
+    await asyncio.gather(*(
+        asyncio.wait_for(client.send_json({"type": "imu_motion", "data": data}), 0.06)
+        for client in list(orchestrator.clients) if client is not source
+    ), return_exceptions=True)
+
+
 @app.websocket("/ws/hud")
 async def ws_hud_endpoint(ws: WebSocket) -> None:
     if access_password_enabled() and not is_ws_authorized(ws):
@@ -4292,6 +4308,8 @@ async def ws_hud_endpoint(ws: WebSocket) -> None:
     orchestrator.clients.add(ws)
     pending_hold = ""
     owner = uuid.uuid4().hex
+    imu_status = None
+    last_imu = 0.0
     try:
         await ws.send_json(orchestrator.build_hud_state())
         await ws.send_json({"type": "memory_sync", "overview": orchestrator.build_memory_overview()})
@@ -4316,7 +4334,24 @@ async def ws_hud_endpoint(ws: WebSocket) -> None:
             if power.state != "running":
                 break
             mtype = msg.get("type")
-            if mtype == "speech_onset":
+            if mtype == "imu":
+                sensor = orchestrator.phone_imu
+                now = time.monotonic()
+                if msg.get("data") is None or orchestrator.gps.state.simulated:
+                    sensor.release(owner)
+                    imu_status = None
+                    continue
+                if now - last_imu < 0.07:
+                    continue
+                last_imu = now
+                data = sensor.ingest(owner, msg["data"], now, orchestrator.imu_scope())
+                accepted = data is not None
+                if imu_status != accepted:
+                    imu_status = accepted
+                    await ws.send_json({"type": "imu_status", "accepted": accepted})
+                if accepted and len(orchestrator.clients) > 1:
+                    orchestrator.spawn(relay_imu(ws, data))
+            elif mtype == "speech_onset":
                 await orchestrator.handle_speech_onset()
             elif mtype == "speech_active":
                 if msg.get("active") is True:
@@ -4359,6 +4394,7 @@ async def ws_hud_endpoint(ws: WebSocket) -> None:
         pass
     finally:
         orchestrator.clients.discard(ws)
+        orchestrator.phone_imu.release(owner)
         orchestrator._recording_clients.discard(owner)
         orchestrator.gatekeeper.quiet_listeners.discard(owner)
         if pending_hold:

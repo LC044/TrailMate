@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { usePhoneImu } from './composables/usePhoneImu'
+import { computed, reactive, ref, watch } from 'vue'
 import AvatarStage from './components/AvatarStage.vue'
 import HudIcon from './components/HudIcon.vue'
 import JourneyDashboard from './components/JourneyDashboard.vue'
@@ -57,12 +58,14 @@ const {
   holdSpeech,
   setQuietListener,
   setSpeechActive,
+  sendImu,
   notifySpeechOnset,
   sendUserText,
   sendInterrupt,
   refreshMemoryOverview,
 } = useTrailMateWs()
 
+const imu = reactive(usePhoneImu(telemetry, sendImu))
 useWakeLock()
 const {
   gateVisible: authGateVisible,
@@ -184,7 +187,7 @@ const unifiedLinkBadge = computed(() => {
 })
 
 const linkTitle = computed(() =>
-  [unifiedLinkBadge.value.text, unifiedLinkBadge.value.detail, gpsReading.value?.detail].filter(Boolean).join(' · ')
+  [unifiedLinkBadge.value.text, unifiedLinkBadge.value.detail, gpsReading.value?.detail, imu.preview ? '体感预演' : imu.note].filter(Boolean).join(' · ')
 )
 
 const preflightBadge = computed(() => {
@@ -312,6 +315,7 @@ async function toggleQuiet() {
               <path d="M6 5q5 5 0 10" :opacity="gpsReading.level >= 2 ? 1 : 0.25" />
               <path d="M10 3q7 7 0 14" :opacity="gpsReading.level >= 3 ? 1 : 0.25" />
             </svg>
+            <i v-if="imu.active || imu.preview" class="imu-state" :class="{ ready: imu.ready }">{{ imu.preview ? '预演' : 'IMU' }}</i>
             <span v-if="!connected">重连中</span>
             <span v-else-if="telemetry.simulated">仿真</span>
             <span v-else-if="!telemetry.gps_fix_fresh">等待定位</span>
@@ -324,6 +328,7 @@ async function toggleQuiet() {
             <HudIcon name="stop" :size="21" />
           </button>
           <WindowSnap
+            :imu="imu"
             :key="tripProfile.trip_id"
             :trip-id="tripProfile.trip_id"
             :snapshot="latestSnapshot"
@@ -537,6 +542,8 @@ async function toggleQuiet() {
   font-weight: 700;
 }
 
+.imu-state { color: #fbbf24; font: 600 10px/1 system-ui; }
+.imu-state.ready { color: #5eead4; }
 .link-pill { padding: 0 5px; }
 .gps-waves { width: 16px; height: 20px; margin-left: -6px; }
 .link-pill.live, .parking-pill { color: #5eead4; }

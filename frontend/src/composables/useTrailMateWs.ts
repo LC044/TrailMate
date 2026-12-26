@@ -1,3 +1,4 @@
+import { motionFeed, type Forces } from '../components/phoneMotion'
 import { speechRate, voiceTiming } from './voiceTiming'
 import { isGesture, replyGesture, requestGesture, type Gesture, type GestureEvent } from './dialogueGestures'
 import { onMounted, onUnmounted, reactive, ref } from 'vue'
@@ -1416,6 +1417,12 @@ export function useTrailMateWs() {
       case 'system_shutdown':
         window.dispatchEvent(new Event('tc-shutdown'))
         break
+      case 'imu_status':
+        window.dispatchEvent(new CustomEvent('imu-ack',{ detail:msg.accepted }))
+        break
+      case 'imu_motion':
+        motionFeed.remote = msg.data ? {...msg.data, at:performance.now()} : undefined
+        break
       case 'telemetry_tick': {
         if (!isPlayingQueue) {
           trailMateStatus.value = msg.copilot_status || 'idle'
@@ -1666,6 +1673,12 @@ export function useTrailMateWs() {
     }
   }
 
+  function sendImu(data: Forces|null) {
+    if (ws?.readyState !== WebSocket.OPEN || ws.bufferedAmount > 4096) return false
+    ws.send(JSON.stringify({type:'imu',data}))
+    return true
+  }
+
   function notifySpeechOnset() {
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({ type: 'speech_onset' }))
@@ -1801,6 +1814,7 @@ export function useTrailMateWs() {
     holdSpeech,
     setQuietListener,
     setSpeechActive,
+    sendImu,
     notifySpeechOnset,
     sendUserText,
     sendInterrupt,

@@ -644,6 +644,7 @@ export const AVATAR_PRESETS: AvatarPreset[] = [
  * - 兼容标准口型 (ParamMouthOpenY)、大写参数 (PARAM_MOUTH_OPEN_Y) 与 Cubism Pro 五元音口型 (ParamA/I/U/E/O) 0ms 频谱同步。
  */
 import { onMounted, onUnmounted, ref, watch } from 'vue'
+import { Suspension, currentMotion, motionFeed } from './phoneMotion'
 import { DriveMotion, type DrivePulse } from './driveMotion'
 import * as PIXI from 'pixi.js'
 import { Live2DModel } from 'pixi-live2d-display-lipsyncpatch/cubism4'
@@ -655,6 +656,7 @@ Live2DModel.registerTicker(PIXI.Ticker)
 
 const props = defineProps<{
   parkingPose?: string
+  allowImu?: boolean
   driveMotion?: DrivePulse | null
   avatarId: Exclude<AvatarModelId, 'moss_core'>
   emotion: 'happy' | 'excited' | 'care' | 'warn' | 'thinking' | 'calm'
@@ -931,6 +933,7 @@ function bindLive2dRealtimeHooks(model: any) {
   const cheekParam = pickParam('ParamCheek', 'PARAM_CHEEK')
   const angleZParam = pickParam('ParamAngleZ', 'PARAM_ANGLE_Z')
   const angleYParam = pickParam('ParamAngleY', 'PARAM_ANGLE_Y')
+  const suspension = new Suspension()
   const inertia = new DriveMotion()
   const bodyZ = pickParam('ParamBodyAngleZ', 'PARAM_BODY_ANGLE_Z')
   const bodyY = pickParam('ParamBodyAngleY', 'PARAM_BODY_ANGLE_Y')
@@ -1057,16 +1060,19 @@ function bindLive2dRealtimeHooks(model: any) {
 
     // Keep the immediate physical response small even when gestures are suppressed.
     const frameTime = performance.now()
-    const still = !!props.parkingPose || document.hidden || reduced.matches || props.emotion === 'warn'
-    inertia.receive(props.driveMotion, frameTime, still)
-    const movement = inertia.sample(frameTime, still || !props.driveMotion)
+    const still = (!!props.parkingPose && !motionFeed.preview) || document.hidden || reduced.matches || props.emotion === 'warn'
+    const forces = !still && props.allowImu ? currentMotion(frameTime) : undefined
+    const body = suspension.sample(frameTime, forces)
+    inertia.receive(props.driveMotion, frameTime, still || !!body)
+    const fallback = inertia.sample(frameTime, still || !!body || !props.driveMotion)
+    const movement = body || fallback
     if (movement) {
       const gain = props.quietMotion ? 0.38 : 1
       add(bodyZ, movement.roll * 4 * gain, 10)
       add(bodyY, movement.pitch * 4 * gain, 10)
-      add(angleZParam, movement.roll * 5 * gain, 30)
-      add(angleYParam, movement.pitch * 6 * gain, 30)
-      if (props.driveMotion?.kind === 'brake' && movement.pitch < 0 && !speaking) {
+      add(angleZParam, (body?.headRoll ?? movement.roll) * 5 * gain, 30)
+      add(angleYParam, (body?.headPitch ?? movement.pitch) * 6 * gain, 30)
+      if ((body ? movement.pitch < -0.35 : props.driveMotion?.kind === 'brake') && movement.pitch < 0 && !speaking) {
         for (const brow of brows) add(brow, -movement.pitch * 0.25 * gain, 1)
       }
     }

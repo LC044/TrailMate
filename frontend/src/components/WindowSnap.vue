@@ -13,6 +13,7 @@ import type {
 } from '../composables/useTrailMateWs'
 
 const props = defineProps<{
+  imu: import('vue').UnwrapRef<ReturnType<typeof import('../composables/usePhoneImu').usePhoneImu>>
   tripId: string
   snapshot: {
     data_url: string
@@ -41,7 +42,9 @@ const emit = defineEmits<{
   (e: 'refreshMemory'): void
 }>()
 
+const confirmClear = ref(false)
 const panelOpen = ref(false)
+watch(panelOpen, () => { confirmClear.value=false })
 const driveSummary = ref('')
 watch(() => [panelOpen.value, props.tripId, props.tripDay, props.timelineEvents[0]?.id], async (_, __, cleanup) => {
   driveSummary.value = ''
@@ -497,7 +500,7 @@ function formatHHMM(ts: string): string {
           @click="toggleSim"
         >
           <HudIcon name="sliders" :size="14" />
-          <span>仿真</span>
+          <span>仿真 · IMU</span>
         </button>
         <button class="jp-btn amber" type="button" @click="downloadJournalZip">
           <HudIcon name="download" :size="14" />
@@ -676,6 +679,26 @@ function formatHHMM(ts: string): string {
 
       <!-- 仿真联调视图 (含任务5视觉观察哨跟车/超车/急刹/看景仿真) -->
       <div v-else class="jp-body">
+        <section class="imu-box">
+          <strong>手机体感 · {{ imu.note }} {{ imu.hz ? imu.hz+' Hz' : '' }} {{ imu.link }}</strong>
+          <p>{{ imu.meters || '停车时固定手机，屏幕朝车尾，保持静止 5 秒。横竖屏均可。' }}</p>
+          <div class="sim-group">
+            <button class="sim-chip active" v-if="!imu.preview" :disabled="imu.moving()" @click="imu.begin()">{{ imu.active ? '重新校准' : '启用并校准' }}</button>
+            <button class="sim-chip" v-if="imu.active" @click="imu.stop()">关闭体感</button>
+            <button class="sim-chip" v-if="imu.preview" @click="imu.endPreview()">停止预演</button>
+            <template v-if="!imu.active && !imu.preview">
+              <button class="sim-chip" :disabled="imu.moving()" @click="imu.play(true); closePanel()">动作预演</button>
+              <button class="sim-chip" :disabled="imu.moving() || !imu.count" @click="imu.play(false); closePanel()">回放记录</button>
+            </template>
+          </div>
+          <label v-if="imu.ready"><input type="checkbox" v-model="imu.record"> 本机记录最近 60 秒，含定位和速度</label>
+          <div v-if="imu.count" class="sim-group">
+            <span>本机 {{ imu.count }} 帧</span>
+            <button class="sim-chip" @click="imu.download()">导出 JSON</button>
+            <button v-if="!imu.record" class="sim-chip" @click="confirmClear ? (imu.clear(), confirmClear=false) : confirmClear=true">{{ confirmClear ? '再次点击清空' : '清空' }}</button>
+          </div>
+          <span v-if="imu.storage">{{ imu.storage }}</span>
+        </section>
         <p v-if="!canSimulate" class="status-inline">真实模式已禁用路线仿真，可在发车自检中切换。</p>
         <div class="sim-group">
           <span class="sim-label">主动聊天与关怀</span>
@@ -1261,6 +1284,19 @@ function formatHHMM(ts: string): string {
   line-height: 1.55;
   color: var(--text-secondary);
 }
+
+.imu-box {
+  background: #10141b;
+  padding: 12px;
+  border: 1px solid #293642;
+  border-radius: 12px;
+  font-size: 13px;
+  color: #cbd5e1;
+  font-variant-numeric: tabular-nums;
+}
+.imu-box strong { color: #84e3ce; }
+.imu-box p { margin: 6px 0; }
+.imu-box .sim-group { margin: 7px 0; }
 
 .sim-group {
   display: flex;

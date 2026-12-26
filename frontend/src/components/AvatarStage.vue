@@ -1382,6 +1382,7 @@ function runQuickPrompt(text: string, withPhoto = false, slots?: string[]) {
         v-bind="showThree ? { modelId: selectedThree.id, modelName: selectedThree.name } : {
           allowAttention: silentMoves && allowAttention && activePopover === 'none' && !aiSpeakingOrTail,
           cruising,
+          allowImu: silentMoves && activePopover === 'none',
           driveMotion: silentMoves && activePopover === 'none' ? driveMotion : null,
         }"
         :quiet-motion="quietMotion"
