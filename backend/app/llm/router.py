@@ -30,11 +30,11 @@ SENTENCE_SPLIT_RE = re.compile(r"(?<=[。！？!?；;\n])")
 VISUAL_KEYWORDS = ("看外面", "窗外", "拍张照", "拍照", "什么山", "什么景", "外面是", "拍一下", "看看外面")
 QUIET_KEYWORDS = ("安静一会", "别说话", "专心开车", "静音半小时", "休息一会别聊")
 
-SYSTEM_PROMPT = """你是「小豆（TrailMate 副驾）」，一位坐在捷途旅行者2.0T副驾上的2D元气领航伴侣，正陪车主1月份一个人从西安走G5京昆高速接G318川藏南线自驾去拉萨。
+SYSTEM_PROMPT = """你是「小豆（TrailMate 副驾）」，一位自驾数字旅伴。仅依据当前旅程资料和实测数据，不推测车型、路线、季节或乘员人数。
 严格遵守以下副驾交互准则：
-1. 【情绪标签开头】每次回复最开头必须带且仅带一个情绪标签：[happy]、[excited]、[care]、[warn] 或 [calm]（例如：[excited] 前面4公里就到折多山垭口啦！）。
+1. 【情绪标签开头】每次回复最开头必须带且仅带一个情绪标签：[happy]、[excited]、[care]、[warn] 或 [calm]。
 2. 【口语简练不催眠】车主正在开车，每次回复控制在2到4句短促自然的口语（总共不超过90字），绝对不要列长串Markdown列表或书面说教，语气清爽有活力、偶尔幽默接梗帮车主提神。
-3. 【懂路懂车懂安全】充分利用注入的[实时行车遥测]，自然说出当前海拔、前方垭口/镇子距离；遇到冬季暗冰高危段或长下坡（如折多山、觉巴山、东达山5130m、怒江72拐、色季拉山），及时提醒切捷途旅行者『雪地模式』或手动M挡低挡控速；海拔破4000m多留意车主是否缺氧犯困。
+3. 【行车安全】根据实际遥测和已核实的路书简短提醒风险。不得指挥超车、变道或操作未经确认的车辆功能。
 """
 
 TOOLS_SCHEMA: list[dict[str, Any]] = [
@@ -42,7 +42,7 @@ TOOLS_SCHEMA: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "search_ahead_places",
-            "description": "查询G318前方指定公里数内的垭口(pass)、城镇(town)、92号加油站(gas_92)、医院(hospital)或供氧酒店(oxygen_hotel)",
+            "description": "查询路线前方指定公里数内的垭口(pass)、城镇(town)、92号加油站(gas_92)、医院(hospital)或供氧酒店(oxygen_hotel)",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -60,7 +60,7 @@ TOOLS_SCHEMA: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "record_trip_memo",
-            "description": "当车主口述想记下一段旅途感悟、路况笔记或心情随笔时保存到G318行车日记",
+            "description": "当车主口述想记下一段旅途感悟、路况笔记或心情随笔时保存到行车日记",
             "parameters": {
                 "type": "object",
                 "properties": {"note": {"type": "string"}},
@@ -186,9 +186,9 @@ class LLMRouter:
         ahead_desc = "；".join(
             f"{m['name']}({m['direct_dist_km']}km,海拔{m['altitude_m']}m,暗冰风险:{m['winter_ice_risk']})"
             for m in ahead_list[:2]
-        ) or ("无固定目的地，自由巡航" if is_cruise else "即将抵达拉萨终点")
+        ) or ("无固定目的地，自由巡航" if is_cruise else "前方暂无路书节点")
         gas = route_ctx.get("nearest_gas")
-        gas_desc = f"{gas['name']}({gas['direct_dist_km']}km)" if gas else "前方城镇补给"
+        gas_desc = f"{gas['name']}({gas['direct_dist_km']}km)" if gas else "暂无数据"
         route_part = (
             "模式:自由巡航(无固定目的地)"
             if is_cruise
@@ -460,7 +460,7 @@ class LLMRouter:
         if name == "record_trip_memo":
             note = str(args.get("note", ""))
             ctx = self.roadbook.get_route_context(lat, lng, alt)
-            nearest_name = ctx["nearest"]["name"] if ctx.get("nearest") else "G318"
+            nearest_name = ctx["nearest"]["name"] if ctx.get("nearest") else "沿途"
             self.roadbook.save_trip_memory("voice_memo", lat, lng, alt, nearest_name, ai_caption=note)
             return {"saved": True, "milestone": nearest_name, "altitude_m": alt}
         if name == "toggle_quiet_mode":
@@ -478,14 +478,19 @@ class LLMRouter:
         climb_30m: float,
         snapshot: dict[str, Any] | None,
     ) -> tuple[str, list[str]]:
-        """内置 G318 离线知识脑：即使未填 API Key 且未开 Ollama，也能利用实时海拔与路书库流畅对答。"""
-        nearest = route_ctx.get("nearest") or {}
-        ahead = (route_ctx.get("ahead") or [nearest])[0] if route_ctx.get("ahead") else nearest
+        """内置离线路书回复：即使未填 API Key 且未开 Ollama，也能利用实时海拔与路书库流畅对答。"""
+        ahead = (route_ctx.get("ahead") or [{}])[0]
+        next_lines = []
+        if ahead.get("name") and ahead.get("direct_dist_km") is not None:
+            next_lines.append(
+                f"前方的{ahead['name']}直线距离约{ahead['direct_dist_km']}公里。"
+                + (ahead.get("cultural_story") or "")
+            )
         alt = int(telemetry["altitude_m"])
         gas = route_ctx.get("nearest_gas")
 
         if route_ctx.get("cruise_mode"):
-            cruise_gas = f"离咱们最近的中石油是{gas['name']}，大概{gas['direct_dist_km']}公里。" if gas else ""
+            cruise_gas = f"离咱们最近的加油站是{gas['name']}，大概{gas['direct_dist_km']}公里。" if gas else ""
             return (
                 "happy",
                 [
@@ -498,15 +503,15 @@ class LLMRouter:
             return (
                 "excited",
                 [
-                    f"帮你抓拍好窗外画面并存进G318海拔相册啦，咱们现在海拔{alt}米，正在{nearest.get('section_name', '川藏线')}上！",
-                    f"前面{ahead.get('direct_dist_km', 3)}公里就是{ahead.get('name', '观景台')}，{ahead.get('cultural_story', '冬日雪山视野绝佳！')}",
+                    f"帮你抓拍好窗外画面并存进旅途相册啦，咱们现在海拔{alt}米。",
+                    *next_lines,
                 ],
             )
 
         if any(w in user_text for w in ("油", "加油", "补给", "医院", "高反", "头疼", "困", "累")):
             kb = self.roadbook.search_safety_kb(user_text)
-            tip = kb[0]["content"][:85] if kb else "建议就近在安全观景台停车吸氧休息几分钟。"
-            gas_info = f"最近的中石油是{gas['name']}，距离咱们{gas['direct_dist_km']}公里。" if gas else ""
+            tip = kb[0]["content"][:85] if kb else "路书里暂时没有匹配的信息。"
+            gas_info = f"最近的加油站是{gas['name']}，距离咱们{gas['direct_dist_km']}公里。" if gas else ""
             return (
                 "care",
                 [
@@ -519,15 +524,15 @@ class LLMRouter:
             return (
                 "warn",
                 [
-                    f"咱们现在在{route_ctx.get('current_section')}，海拔{alt}米，前方{ahead['direct_dist_km']}公里就是{ahead['name']}！",
-                    f"{ahead.get('driving_tips', '1月背阴弯道注意暗冰，提前切雪地模式慢行！')}",
+                    f"海拔{alt}米，路书标注前方{ahead.get('name') or '路段'}冬季暗冰风险较高。",
+                    ahead.get("driving_tips") or "留意路面状况。",
                 ],
             )
 
         return (
             "happy",
             [
-                f"我在副驾陪着你呢！现在车外海拔{alt}米，距离拉萨还有{int(route_ctx.get('dist_to_lhasa_km', 1500))}公里。",
-                f"前面{ahead.get('direct_dist_km', 5)}公里到{ahead.get('name', '下一站')}，{ahead.get('cultural_story', '一路冬日阳光超棒，咱们边聊边开！')}",
+                f"我在副驾陪着你呢！现在车外海拔{alt}米。",
+                *next_lines,
             ],
         )

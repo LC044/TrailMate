@@ -6,6 +6,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
+from ..memory.boundaries import PRIVATE, withdrawal
 from ..memory import connect_memory_db
 from .conversation import ASIDE, INVITE, topic_plan
 from .conversation_return import ConversationReturn
@@ -31,10 +32,11 @@ class TripCompanion:
         self.db, self.trip = db, trip
         self.rapport = Rapport(self)
         self.returns = ConversationReturn(self)
+        self.last_subject = ""
         self.radio = False
         self.next_radio = 0.0
         self.station = 0
-        self.rest_until = 0.0
+        self.quiet_until = 0.0
         self.game = None
         self.game_until = 0.0
         self.last_question = int(self.get(0, "setting", "question") or "-1")
@@ -70,6 +72,11 @@ class TripCompanion:
             conn.commit()
 
     @property
+    def rest_until(self):
+        presence = self.rapport.presence
+        return max(self.quiet_until, presence.until if presence.mood == "care" else 0)
+
+    @property
     def pace(self):
         elapsed = max(0, time.time() - self.feedback_at)
         remaining = max(0, abs(self.affinity) - int(elapsed // 1800))
@@ -102,12 +109,24 @@ class TripCompanion:
             except sqlite3.OperationalError:
                 pass
 
+    def resolve_withdrawal(self, text):
+        if text.strip(" ，。！？!?~") in ("这事别记了", "这件事别记了", "忘掉这件事") and self.last_subject:
+            return "忘掉" + self.last_subject
+        return text
+
     def listen(self, text, bb, emotion, now):
         is_question = bool(
             re.search(r"[？?]|(?:吗|么|啥|什么|能不能|怎么看)[。！ ]*$", text)
         )
         text = text.removeprefix("(车主声音略显疲惫) ").strip(" ，。！？!?~")
+        text = self.resolve_withdrawal(text)
+        pref = re.fullmatch(r"我(?:喜欢|不喜欢|偏爱|爱喝|爱听)([^，。！？]{2,20})", text)
+        self.last_subject = pref[1] if pref else ""
         self.rapport.observe(text, bb.trip_day)
+        if PRIVATE.search(text) or withdrawal(text):
+            self.returns.clear()
+            if PRIVATE.search(text):
+                return "好，这件事不再拿来聊。" if withdrawal(text) else "好，这句话不提炼成偏好。"
         try:
             self.returns.observe(text, bb.trip_day, now)
         except sqlite3.OperationalError:
@@ -116,12 +135,8 @@ class TripCompanion:
         presence.observe(text, emotion == "tired", now)
         if QUIET.fullmatch(text) or presence.current(now) == "care":
             self.game = None
-            self.rest_until = max(
-                self.rest_until,
-                presence.until,
-                now + 900 if QUIET.fullmatch(text) else now,
-            )
         if QUIET.fullmatch(text):
+            self.quiet_until = max(self.quiet_until, now + 900)
             return "好。"
         if text in ("重置聊天兴趣", "恢复聊天兴趣"):
             self.returns.clear()
@@ -148,7 +163,7 @@ class TripCompanion:
         if now >= self.game_until:
             self.game = None
         if re.search("别烦我|让我缓缓", text):
-            self.rest_until = now + 900
+            self.quiet_until = max(self.quiet_until, now + 900)
             self.game = None
         if re.search("(关闭|关掉|退出|停止|别播|停掉)(公路)?电台", text):
             self.radio = False
@@ -214,7 +229,7 @@ class TripCompanion:
         if not is_question and not RISK.search(text) and not re.search("没|如果|希望|想|可能|不是|差点|据说|听说", text):
             done = re.fullmatch(r"(?:我|我们|咱们)?(?:今天|昨天)?(?:终于|刚刚|已经)?(?:拍到|看到|见到)了?(.{1,24}?)了?", text)
             if done:
-                tag = done[1].strip(" ，。！")
+                tag = re.sub(r"^(?:那|这|一)(?:道|只|片|座|场|朵|群|条|个)", "", done[1].strip(" ，。！"))
                 with connect_memory_db(self.db) as conn:
                     row = conn.execute(
                         "SELECT id FROM companion_notes WHERE trip_id=? AND kind='thread' AND tag=? AND day<=? "
@@ -240,6 +255,7 @@ class TripCompanion:
                 )
                 and not re.search(r"[？?]|不想|别再|不要|[0-9]{5}", text)
             ):
+                self.last_subject = tag
                 self.save(bb.trip_day, "thread", tag, text[:90])
                 self.save(bb.trip_day, "origin", tag, bb.current_section or "")
         return None
@@ -293,13 +309,14 @@ class TripCompanion:
         words = Counter()
         for row in turns:
             text = row[0] or ""
-            if not RISK.search(text) and not re.search(
+            if self.rapport.permits(text) and not RISK.search(text) and not re.search(
                 "别|不要|不许|叫作|这个词|口头禅", text
             ):
                 words.update(word for word in PHRASES if word in text)
         groups = {}
         for row in threads:
-            groups.setdefault(row["tag"], []).append((row["day"], row["id"]))
+            if self.rapport.permits(row["tag"]):
+                groups.setdefault(row["tag"], []).append((row["day"], row["id"]))
         self.rapport.presence.words = words
         self.rapport.presence.reflections = tuple(
             {
@@ -363,6 +380,8 @@ class TripCompanion:
                 self._spent_day = (day, self.preference)
             return None
         tag, prompt = plan
+        if not self.rapport.permits(prompt):
+            return None
         if not ask and prompt.endswith(INVITE):
             prompt = prompt.removesuffix(INVITE) + ASIDE
         return ProactiveCandidate(
@@ -506,7 +525,7 @@ class TripCompanion:
                 )
             )
         for _, key, line in sorted(options, reverse=True):
-            if key not in heard:
+            if key not in heard and self.rapport.permits(line):
                 kind = (
                     "travel_wish"
                     if key.startswith(("wish-", "done-"))
@@ -543,7 +562,7 @@ class TripCompanion:
             index = (self.station + offset) % len(items)
             line = items[index]
             key = "place-" + bb.current_section if index == 0 else line
-            if not self.get(bb.trip_day, "radio", key):
+            if self.rapport.permits(line) and not self.get(bb.trip_day, "radio", key):
                 day = bb.trip_day
 
                 def heard(index=index, key=key, line=line, day=day):
@@ -594,6 +613,7 @@ class TripCompanion:
                 if n["kind"] == "game"
                 else f"我想记住这句话「{n['body']}」。"
             )
+        diary = [line for line in diary if self.rapport.permits(line)]
         badges = [
             {"name": name, "evidence": proof}
             for ok, name, proof in (

@@ -11,6 +11,7 @@ from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
+from ..memory.boundaries import PRIVATE, withdrawal
 from ..blackboard import WorldStateBlackboard
 from .interests import Interests
 from .overnight import OvernightPlanner
@@ -189,6 +190,11 @@ class Cognition:
 
     def observe(self, text: str, day: int, uid: str, now: float):
         """Record only explicit user statements. Never infer completion from silence or playback."""
+        word = withdrawal(text)
+        if word:
+            text = "别再提" + word
+        elif PRIVATE.search(text):
+            return
         changed = False
         reply = self.followup
         self.followup = None

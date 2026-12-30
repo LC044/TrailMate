@@ -375,7 +375,7 @@ def evaluate_daylight_and_pass_window(
             advice = (
                 f"当地今日{solar['sunset_hhmm']}日落、{solar['civil_dusk_hhmm']}彻底天黑。"
                 f"按冬季山路均速推算，抵达前方高危『{p_nm}({p_alt}m)』约需{_format_duration_cn(next_high_pass['eta_min'])}(约{p_arr})，"
-                f"届时背阴弯道融雪极易冻结成透明暗冰！单人冬驾严禁摸黑翻垭口，强烈建议今晚在垭口前的『{r_nm}(海拔{r_alt}m·{r_short})』落脚休整，明早阳坡天亮再翻山。"
+                f"届时背阴弯道融雪极易冻结成透明暗冰！冬驾严禁摸黑翻垭口，强烈建议今晚在垭口前的『{r_nm}(海拔{r_alt}m·{r_short})』落脚休整，明早阳坡天亮再翻山。"
             )
         else:
             dest_t = f"，尽快下撤驶入前方『{next_town['name']}({next_town['altitude_m']}m)』" if next_town else ""
@@ -418,7 +418,7 @@ def evaluate_daylight_and_pass_window(
             )
             advice = (
                 f"当地今日{solar['sunset_hhmm']}日落（天光还剩{rem_str}）。前方虽先经过高海拔『{next_town['name']}({next_town['altitude_m']}m)』，"
-                f"但天光完全来得及在天黑前赶到更低海拔富氧的『{ox['name']}({ox['altitude_m']}m，预计{ox['arrival_hhmm']}到达)』过夜，单人睡眠更防高反！"
+                f"但天光完全来得及在天黑前赶到更低海拔富氧的『{ox['name']}({ox['altitude_m']}m，预计{ox['arrival_hhmm']}到达)』过夜！"
             )
         elif next_town:
             hud_badge = (

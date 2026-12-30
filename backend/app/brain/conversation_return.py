@@ -6,6 +6,11 @@ import time
 
 from ..memory import connect_memory_db
 from .presence import RISK
+from .conversation import voice_cue
+
+# Store only an explicit relationship and a bounded feeling, never names or raw quotes.
+RELATIVE = re.compile(r"我(爸爸?|妈妈?|爷爷|奶奶|外公|外婆|姐姐|哥哥|朋友|女朋友|男朋友|爱人|孩子)(?!们)")
+FEELING = re.compile("最爱听|最喜欢|很喜欢|特别喜欢|喜欢|很开心|开心|怀念|想念")
 
 # A cue, a possible follow-up and a short observation suitable for steady cruise.
 SUBJECTS = {
@@ -32,10 +37,12 @@ class ConversationReturn:
         self.next_check = 0
         self.model_after = 0
         self.agent_enabled = False
+        self.details = {}
 
     def clear(self):
         self.draft = None
         self.next_check = 0
+        self.details.clear()
         self.recent.clear()
         self.prepared.clear()
         self.version += 1
@@ -47,7 +54,10 @@ class ConversationReturn:
                 conn.execute("DELETE FROM companion_notes WHERE trip_id=? AND kind='conversation_subject' "
                              "AND instr(?,tag)>0", (self.buddy.trip, text))
             return
-        if SKIP.search(text) or RISK.search(text) or len(text) < 5:
+        if (SKIP.search(text) or RISK.search(text) or len(text) < 5
+                or voice_cue(text) == "倾听" or not self.buddy.rapport.permits(text)):
+            return
+        if re.search("去世|过世|不在了|难过|想家|隐私|保密", text):
             return
         for topic, (pattern, _, _) in SUBJECTS.items():
             hit = re.search(pattern, text)
@@ -57,7 +67,16 @@ class ConversationReturn:
                 self.next_check = 0
                 unfinished = bool(re.search("下次再|回头再|待会再|等会再|一会儿再|还没说完", text))
                 self.recent.append((day, hit[0], topic, now, unfinished))
-                self.buddy.save(day, "conversation_subject", hit[0], topic, nonblocking=True)
+                clause = next(s for s in re.split("[，。！？；,]", text) if hit[0] in s)
+                people = RELATIVE.findall(clause)
+                feeling = FEELING.search(clause)
+                # Bind a person only when the feeling directly follows that person.
+                person = people[0] if len(people) == 1 and re.search(
+                    "我" + people[0] + r"(?:以前|小时候|一直|也|特别|很)*(?:最爱听|最喜欢|喜欢)", clause
+                ) else ""
+                detail = (person, feeling[0] if feeling and "不" not in clause else "")
+                self.details[hit[0]] = detail
+                self.buddy.save(day, "conversation_subject", hit[0], "|".join((topic, *detail)), nonblocking=True)
                 break
 
     def collect(self, day, now, context):
@@ -84,9 +103,10 @@ class ConversationReturn:
         for d, word, topic, timestamp, pending in reversed(self.recent.copy()):
             if d == day and 0 <= now - timestamp < 2700 and word not in used:
                 options.append((day, word, topic, timestamp + 2700, pending, ""))
-        for _, word, topic in history:
+        for _, word, body in history:
+            topic, _, detail = body.partition("|")
             if word in context and word not in used and topic in SUBJECTS and re.fullmatch(SUBJECTS[topic][0], word):
-                options.append((day, word, topic, now + 900, False, context))
+                options.append((day, word, topic, now + 900, False, context, detail))
         unique = {}
         for row in options:
             unique.setdefault(row[1], row)
@@ -134,7 +154,14 @@ class ConversationReturn:
                         and not re.search("看|刚|昨天|今天|之前|上次|我们|咱|你|我|车|路|开|停|走|前方|窗|转|变道|并线|加油|刹|油门|方向|危险|安全|速|注意|驾驶|请|快|别|要|吗|呢|吧|应该|必须|提醒|指令|操作", line)):
                     draft = (word, line + "。")
         if version == self.version:
-            self.prepared = rows
+            for row in rows:
+                if len(row) == 7 and row[1] not in self.details:
+                    person, _, feeling = row[6].partition("|")
+                    self.details[row[1]] = (
+                        person if RELATIVE.fullmatch("我" + person) else "",
+                        feeling if FEELING.fullmatch(feeling) else "",
+                    )
+            self.prepared = [row[:6] for row in rows]
             self.draft = draft
 
     def pick(self, bb, now, ask):
@@ -157,7 +184,18 @@ class ConversationReturn:
                 aside = self.draft[1]
                 if not ask:
                     line = aside
-            return topic, word, line, aside
+            person, feeling = self.details.get(word, ("", ""))
+            if person and feeling:
+                if not self.buddy.rapport.permits(person):
+                    continue
+                aside = f"说到{word}，我想起你提过你{person}。"
+                line = f"说起{word}，你和你{person}有什么特别的回忆吗？" if ask else aside
+                if ask and word in ("老歌", "民谣", "摇滚", "音乐"):
+                    line = f"你说你{person}喜欢听{word}，你们以前常一起听吗？"
+            elif feeling in ("开心", "很开心", "怀念", "想念") and ask:
+                line = intro + f"说到{feeling}，你最先想起的是哪一刻？"
+            if self.buddy.rapport.permits(line) and self.buddy.rapport.permits(aside):
+                return topic, word, line, aside
 
     def heard(self, day, word):
         self.buddy.save(day, "conversation_used", word, "1")

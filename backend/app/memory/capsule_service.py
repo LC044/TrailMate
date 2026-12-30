@@ -3,7 +3,7 @@ L1 时空碎碎念与情景记忆胶囊服务 (CapsuleService)：
 - 支持零触屏「随手记」：100% 原味保留车主碎碎念（严禁 AI 公文腔篡改）；
 - 支持 35 秒内跨轮补充发言自动合并至同一时空胶囊；
 - 支持绑定 front / left / right 多视角开口锁帧照片与可选车主原声 WAV 明信片；
-- 支持一键导出图文并茂的《G318 个人行车路书手账 (.md)》（精确时间戳对齐大疆 Action 5 Pro / DJI Flip 素材）。
+- 支持一键导出图文并茂的《个人行车路书手账 (.md)》（精确时间戳对齐大疆 Action 5 Pro / DJI Flip 素材）。
 """
 
 from __future__ import annotations
@@ -335,7 +335,7 @@ class CapsuleService:
         return result
 
     def export_trip_journal_markdown(self) -> Path:
-        """导出带精确时间戳（可直接对齐 DJI Action 5 Pro / Flip 素材）与海拔坐标的《G318 个人行车手账》。"""
+        """导出带精确时间戳（可直接对齐 DJI Action 5 Pro / Flip 素材）与海拔坐标的《个人行车手账》。"""
         with connect_memory_db(self.db_path) as conn:
             chronicles = conn.execute(
                 "SELECT * FROM daily_chronicles WHERE trip_id = ? ORDER BY trip_day ASC",
@@ -351,7 +351,7 @@ class CapsuleService:
                 media_by_cid.setdefault(m["capsule_id"], []).append(dict(m))
 
         lines = [
-            f"# 《TrailMate 手账 · G318 个人时空碎碎念与影像场记》({self.trip_id})",
+            f"# 《TrailMate 手账 · 个人时空碎碎念与影像场记》({self.trip_id})",
             "",
             "> 自动由 **TrailMate Agent 2.0** 生成。每条记录的时间戳与 WGS-84 坐标可直接作为 **DJI Action 5 Pro / DJI Flip** 素材场记索引。",
             "",
@@ -377,7 +377,7 @@ class CapsuleService:
 
             for cap in day_caps:
                 lines.append(
-                    f"### 📍 [{cap['created_at']}] {cap['nearest_milestone'] or 'G318沿线'} · 海拔 `{cap['altitude_m']}m`"
+                    f"### 📍 [{cap['created_at']}] {cap['nearest_milestone'] or '沿途'} · 海拔 `{cap['altitude_m']}m`"
                 )
                 lines.append(
                     f"- **坐标**：`{cap['lat']:.5f}N, {cap['lng']:.5f}E` | **路段**：{cap['section_name']} | **标签**：`{cap['tags'] or '旅途记录'}`"

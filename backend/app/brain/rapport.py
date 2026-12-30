@@ -2,13 +2,14 @@
 import json
 import re
 
+from ..memory.boundaries import PRIVATE, allowed, withdrawal
 from .conversation import OPENING, voice_cue
 from .presence import CARDS, PHRASES, RISK, Presence
 
 ALIAS = re.compile(
     r"(?:说反了，|改一下，)?(?:以后|咱们|我|就)*(?:把|管)([\u4e00-\u9fff]{1,12}?)叫(?:作|做|成)?[「“\"]?([\u4e00-\u9fff]{2,8})[」”\"]?(?:吧)?[。！!，, ]*$"
 )
-RETIRE = re.compile(r"(?:别|不要|不许)再?(?:拿|叫|提|用)(.{1,14}?)(?:开玩笑|打趣|这个梗|这个外号)?(?:了|啦)?[。！! ]*$")
+RETIRE = re.compile(r"(?:别|不要|不许)再?(?:拿|叫|提(?!醒)|用)(.{1,14}?)(?:开玩笑|打趣|这个梗|这个外号)?(?:了|啦)?[。！! ]*$")
 DIRECT = re.compile("记得|外号|叫啥|叫什么|接个梗")
 UNSAFE = re.compile("去世|葬礼|生病|事故|受伤|住院|危险|救命|急弯|疲劳|犯困|刹车|吓死|车祸")
 
@@ -26,6 +27,23 @@ class Rapport:
     def observe(self, text, day):
         s = self.state
         aliases = s["aliases"]
+        restore = re.fullmatch(r"(?:可以再聊|可以再提|重新聊|恢复聊)(.{1,20}?)(?:了|吧)?", text)
+        if restore and restore[1] in s["muted"]:
+            s["muted"] = [w for w in s["muted"] if w != restore[1]]
+            self.save()
+            return
+        word = withdrawal(text)
+        if word:
+            if word not in s["muted"]:
+                s["muted"].append(word)
+            for key, item in list(aliases.items()):
+                if word in (key, item["name"]):
+                    s["muted"].extend(w for w in (key, item["name"]) if w not in s["muted"])
+                    del aliases[key]
+            self.save()
+            return
+        if PRIVATE.search(text):
+            return
         before = (s["humor"], s["listening"])
         if re.search("以后.*(?:吐槽|难过|抱怨).*(?:别劝|别给建议|听我说|别讲道理)", text):
             s["listening"] = True
@@ -73,9 +91,27 @@ class Rapport:
                 self.save()
                 break
 
+    def permits(self, content):
+        return allowed(content, self.state["muted"])
+
+    def filter_history(self, messages):
+        """Keep a reply with its own user turn or omit the pair together."""
+        result = []
+        pending = None
+        for message in messages:
+            if message["role"] == "user":
+                pending = message if self.permits(message["content"]) else None
+            elif pending:
+                if self.permits(message["content"]):
+                    result.extend((pending, message))
+                pending = None
+        if pending:
+            result.append(pending)
+        return result
+
     def allows(self, content):
-        return self.state["humor"] >= 0 and not any(
-            w in content for w in self.state["muted"] + [v["name"] for v in self.state["aliases"].values()]
+        return self.permits(content) and self.state["humor"] >= 0 and not any(
+            item["name"] in content for item in self.state["aliases"].values()
         )
 
     def known_name_question(self, text, day):
@@ -89,7 +125,7 @@ class Rapport:
         s = self.state
         notes = []
         if s["muted"]:
-            notes.append("对方已撤回的外号和玩笑不要再用。")
+            notes.append("不要重提对方已撤回的话题、偏好、外号或玩笑。")
         if s["listening"]:
             notes.append("对方希望吐槽时只听，不劝解，主动求建议时再给。")
         if voice_cue(text) == "倾听":
@@ -100,7 +136,7 @@ class Rapport:
             if s["humor"] >= 2 and not RETIRE.search(text) and not any(w in text for w in s["muted"]):
                 notes.append("对方喜欢轻松接梗，合适时可顺着玩笑聊。")
             for key, item in reversed(list(s["aliases"].items())):
-                if item["day"] > day or not (key in text or item["name"] in text):
+                if not self.permits(item["quote"]) or item["day"] > day or not (key in text or item["name"] in text):
                     continue
                 if (
                     item["heard"] is not None

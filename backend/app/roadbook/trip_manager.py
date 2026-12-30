@@ -531,7 +531,7 @@ class TripManager:
     async def create_new_trip(
         self,
         trip_title: str,
-        origin_name: str = "西安",
+        origin_name: str = "起点",
         destination_name: str = "目的地",
         vehicle_name: str = "我的自驾座驾",
         template_id: str = "",
@@ -624,14 +624,14 @@ class TripManager:
             "started_date": str(meta.get("started_date") or time.strftime("%Y-%m-%d")),
             "last_rollover_date": str(meta.get("last_rollover_date") or time.strftime("%Y-%m-%d")),
             "auto_day_rollover": bool(int(meta.get("auto_day_rollover", 1))),
-            "trip_title": str(meta.get("trip_title") or ("自由巡航" if is_cruise else "西安自驾川藏南线 G318 至拉萨")),
-            "origin_name": str(meta.get("origin_name") or ("当前位置" if is_cruise else "西安")),
-            "destination_name": str(meta.get("destination_name") or ("自由巡航" if is_cruise else "拉萨")),
-            "vehicle_name": str(meta.get("vehicle_nickname") or "捷途旅行者 2.0T"),
+            "trip_title": str(meta.get("trip_title") or ("自由巡航" if is_cruise else "本次自驾")),
+            "origin_name": str(meta.get("origin_name") or ("当前位置" if is_cruise else "出发地未设置")),
+            "destination_name": str(meta.get("destination_name") or ("自由巡航" if is_cruise else "目的地未设置")),
+            "vehicle_name": str(meta.get("vehicle_nickname") or "座驾"),
             "route_mode": route_mode,
             "is_cruise_mode": is_cruise,
             "route_summary": str(
-                meta.get("route_summary") or "从西安出发经秦岭、汉中、成都，沿川藏南线G318经康定、理塘、林芝抵达拉萨"
+                meta.get("route_summary") or ""
             ),
             "custom_persona_prompt": str(meta.get("custom_persona_prompt") or ""),
             "custom_guide_doc": str(meta.get("custom_guide_doc") or ""),

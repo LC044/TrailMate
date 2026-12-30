@@ -93,7 +93,7 @@ PERSONALITY_CATALOG: dict[str, dict[str, str]] = {
     },
     "gentle_healing": {
         "label": "温柔治愈",
-        "directive": "【性格设定：温柔治愈派】语气温柔细腻、体贴包容、极富共情力，擅长安抚高原长途驾驶的疲惫与紧张。",
+        "directive": "【性格设定：温柔治愈派】语气温柔细腻、体贴包容、极富共情力，擅长安抚长途驾驶的疲惫与紧张。",
     },
     "witty_roast": {
         "label": "搞笑损友",
@@ -101,7 +101,7 @@ PERSONALITY_CATALOG: dict[str, dict[str, str]] = {
     },
     "calm_veteran": {
         "label": "沉稳博学",
-        "directive": "【性格设定：沉稳博学老司机】淡定从容、见多识广、言简意赅，对川藏地理人文与高原控车胸有成竹，给人满满安全感。",
+        "directive": "【性格设定：沉稳博学老司机】淡定从容、见多识广、言简意赅，根据实际路线聊当地地理与人文，给人满满安全感。",
     },
     "buddy": {
         "label": "直爽搭档",
@@ -228,7 +228,7 @@ COCKPIT_TOOLS_SCHEMA: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "search_ahead_places",
-            "description": "查询周边或G318前方指定公里内的92号加油站(gas_92)、医院(hospital)、供氧酒店(oxygen_hotel)、垭口(pass)、城镇(town)或任意POI关键词(如充电站/川菜馆/修车厂，有网时自动融合高德地图实时周边POI)",
+            "description": "查询周边或当前路线前方指定公里内的92号加油站(gas_92)、医院(hospital)、供氧酒店(oxygen_hotel)、垭口(pass)、城镇(town)或任意POI关键词(如充电站/川菜馆/修车厂，有网时自动融合高德地图实时周边POI)",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -250,13 +250,13 @@ COCKPIT_TOOLS_SCHEMA: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "query_live_weather_and_location",
-            "description": "当车主询问当前具体所在街道位置、当地实时天气气温，或查询沿途某城市(如西安、康定、理塘、林芝、拉萨)实时天气时调用天气服务，按返回的来源与时间回答，无数据时不要推测。",
+            "description": "当车主询问当前具体所在街道位置、当地实时天气气温，或查询沿途某城市实时天气时调用天气服务，按返回的来源与时间回答，无数据时不要推测。",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "target_city": {
                         "type": "string",
-                        "description": "要查天气的城市/县城名(如'康定市'、'理塘县'、'拉萨市')；若查当前车所在位置与当地天气则传空字符串或'当前'",
+                        "description": "要查天气的城市/县城名；若查当前车所在位置与当地天气则传空字符串或'当前'",
                     },
                 },
             },
@@ -267,7 +267,7 @@ COCKPIT_TOOLS_SCHEMA: list[dict[str, Any]] = [
         "function": {
             "name": "query_daylight_and_lodging_plan",
             "description": (
-                "当单人自驾车主询问今天当地几点日落/几点天黑、几点能看日照金山、现在继续往前开翻垭口(如折多山/海子山/觉巴山/东达山/怒江72拐/色季拉山)会不会摸黑走夜路、"
+                "当车主询问今天当地几点日落/几点天黑、几点能看日照金山、现在继续往前开翻垭口会不会摸黑走夜路、"
                 "今天赶去某县城(如巴塘/如美镇/左贡/八宿/波密)来不来得及、或今晚住哪个镇海拔低好睡觉不缺氧时调用。"
             ),
             "parameters": {

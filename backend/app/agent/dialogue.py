@@ -7,6 +7,7 @@ import sqlite3
 from ..brain.dispatch import digits
 from .ledger import ACTIVE, Conflict, Missing
 from .lookup import parse_lookup
+from ..memory.boundaries import withdrawal
 from .review import SUPPRESS
 from .schedule import reserve, scheduled_photos
 
@@ -289,12 +290,13 @@ async def delegate(service, text, turn):
         except (sqlite3.Error, Conflict, Missing, ValueError):
             return "没能确认选片委托，请稍后查看手账。"
     match = SUPPRESS.search(text)
-    if match:
+    subject = withdrawal(text) or (match[1].rstrip("了吧啊") if match else "")
+    if subject:
         try:
             await asyncio.to_thread(
                 service.reviews.withdraw,
                 service.host.active_trip_id,
-                match[1].rstrip("了吧啊") or match[1],
+                subject,
             )
             if hasattr(service.host, "companion"):
                 service.host.companion.returns.clear()

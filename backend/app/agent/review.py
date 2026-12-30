@@ -3,6 +3,7 @@
 import re
 from datetime import datetime
 
+from ..memory.boundaries import allowed, blocked_words
 from ..brain.conversation_return import RISK, SKIP, SUBJECTS
 from .ledger import Conflict, Missing, uid
 
@@ -42,6 +43,7 @@ class Reviews:
             if not state["review_enabled"]:
                 return
             epoch = state["epoch"]
+            blocked = blocked_words(db, trip)
             db.execute(
                 """UPDATE agent_commitments SET state='completed',completed_by='trigger:'||trigger_id
                 WHERE trip_id=? AND epoch=? AND state='watching' AND trigger_id IN
@@ -65,7 +67,7 @@ class Reviews:
                 refs = []
                 for turn in batch:
                     text = turn["spoken_text"]
-                    if PRIVATE.search(text) or SUPPRESS.search(text) or len(text) < 4:
+                    if not allowed(text, blocked) or PRIVATE.search(text) or SUPPRESS.search(text) or len(text) < 4:
                         continue
                     if kind == "commitment_review" and not re.search(
                         "想|希望|帮我|答应|提醒|到时候|下次|再聊", text

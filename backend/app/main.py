@@ -200,8 +200,8 @@ class AmapTestRequest(BaseModel):
 
 class TripCreateRequest(BaseModel):
     trip_title: str
-    origin_name: str = "西安"
-    destination_name: str = "拉萨"
+    origin_name: str = "起点"
+    destination_name: str = "目的地"
     vehicle_name: str = "我的自驾座驾"
     template_id: str = ""
     started_date: str | None = None
@@ -2106,6 +2106,9 @@ class TrailMateOrchestrator:
             prepared_reply = None
             if not is_proactive:
                 user_turn_uid = self.working_memory.append_user_turn(user_text, self.blackboard.trip_day)
+                # Resolve this one-turn reference for all consumers, preserving the original transcript.
+                user_text = self.companion.resolve_withdrawal(user_text)
+                self.companion.last_subject = ""
                 if not (expression_reply or force_photo or requested_slots or intent.need_photo):
                     prepared_reply = await direct_reply(self, user_text)
                     if (not prepared_reply and not intent.is_quiet_cmd and not intent.is_unquiet_cmd
@@ -2397,7 +2400,7 @@ class TrailMateOrchestrator:
                     async for sentence, brain_provider in self.fast_brain.stream_reply(
                         user_text=user_text,
                         blackboard=self.blackboard,
-                        working_context=prior_context,
+                        working_context=self.companion.rapport.filter_history(prior_context),
                         memory_bundle=memory_bundle,
                         media_snapshots=media_items or None,
                         on_emotion=_on_emotion,
@@ -3134,7 +3137,7 @@ async def get_camera_preview(slot: str = "front", width: int = 480, stream: bool
     nearest_name = (
         orchestrator.blackboard.nearest_milestone["name"]
         if orchestrator.blackboard.nearest_milestone
-        else "G318"
+        else orchestrator.blackboard.current_section or "沿途"
     )
     params = dict(
         slot=slot,
@@ -3175,7 +3178,7 @@ async def post_camera_snap(req: CameraSnapRequest | None = None) -> dict[str, An
     nearest_name = (
         orchestrator.blackboard.nearest_milestone["name"]
         if orchestrator.blackboard.nearest_milestone
-        else "G318"
+        else orchestrator.blackboard.current_section or "沿途"
     )
     slots = (req.slots if req and req.slots else ["front"])
     views = await orchestrator.camera_rig.capture_views(
@@ -4006,12 +4009,12 @@ async def post_tts_voice(req: VoicePresetRequest) -> dict[str, Any]:
             )
         else:
             preview_lines = {
-                "xiaoyi": "嘿嘿，换成灵动元气少女音啦，这一路去拉萨包在我身上！",
-                "xiaoxiao": "哈喽，现在是温柔自然的晓晓陪你开川藏线，累了随时跟我聊聊呀。",
-                "xiaoni": "哈喽老乡！咱从西安一路自驾去拉萨，有啥风景随时喊我记下来嗷！",
-                "yunxi": "兄弟好嘞！副驾交给我，这一趟三一八进藏咱哥俩痛快走起！",
+                "xiaoyi": "嘿嘿，换成灵动元气少女音啦，一路上我陪着你！",
+                "xiaoxiao": "哈喽，现在是温柔自然的晓晓陪你出发，累了随时跟我聊聊呀。",
+                "xiaoni": "哈喽老乡！咱们一路慢慢逛，有啥风景随时喊我记下来嗷！",
+                "yunxi": "兄弟好嘞！副驾交给我，这一趟咱们痛快走起！",
                 "yunjian": "旅途漫长，山高路远，前方路况与沿途风物便由我为你留意。",
-                "moss": "MOSS已上线。道路千万条，安全第一条；将全程监控G318海拔与暗冰态势。",
+                "moss": "MOSS已上线。道路千万条，安全第一条；沿途将依据可用数据提供路况提醒。",
             }
             line = preview_lines.get(info["preset"], preview_lines["xiaoyi"])
             emo = "calm" if info["preset"] == "moss" else "happy"

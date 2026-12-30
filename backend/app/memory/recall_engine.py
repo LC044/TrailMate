@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from ..roadbook.china_geo_catalog import expand_roadtrip_query_terms, score_text_bm25_hybrid
+from .boundaries import allowed, blocked_words
 from .trip_state import connect_memory_db
 
 
@@ -91,6 +92,10 @@ class MemoryRecallEngine:
                 (self.trip_id, int(trip_day)),
             ).fetchall()
 
+            blocked = blocked_words(conn, self.trip_id)
+        turns = [t for t in turns if allowed(t["spoken_text"] or "", blocked)]
+        caps = [c for c in caps if allowed(str(dict(c)), blocked)]
+        tl_events = [e for e in tl_events if allowed(str(dict(e)), blocked)]
         if not caps and not turns and not tl_events:
             return None
 
@@ -181,13 +186,40 @@ class MemoryRecallEngine:
             )
             conn.commit()
 
+    def forget_preference(self, subject: str) -> None:
+        if not subject:
+            return
+        with connect_memory_db(self.db_path) as conn:
+            rows = conn.execute(
+                "SELECT id,content FROM companion_memories WHERE trip_id=? AND category='user_preference'",
+                (self.trip_id,),
+            )
+            ids = []
+            for row in rows:
+                value = re.sub(r"^车主偏好：(我不喜欢|我喜欢|我偏爱|我习惯|我讨厌|我爱|别跟我讲)", "", row["content"])
+                if value.strip(" ，。") in {subject, "喝" + subject, "吃" + subject, "听" + subject}:
+                    ids.append((row["id"],))
+            conn.executemany("DELETE FROM companion_memories WHERE id=?", ids)
+
     def list_companion_memories(self) -> list[dict[str, Any]]:
         with connect_memory_db(self.db_path) as conn:
             rows = conn.execute(
                 "SELECT * FROM companion_memories WHERE trip_id = ? ORDER BY id DESC",
                 (self.trip_id,),
             ).fetchall()
-        return [dict(r) for r in rows]
+            blocked = blocked_words(conn, self.trip_id)
+        items = []
+        for row in rows:
+            item = dict(row)
+            # Earlier versions injected this model into the template, even for other vehicles.
+            # Preserve the original quote and the source record on disk.
+            if item["mem_key"].endswith(":joke_vehicle_nickname"):
+                item["content"] = item["content"].replace(
+                    "车主给这台捷途旅行者起了专属外号叫", "这辆车的外号是", 1
+                )
+            if allowed(item["content"], blocked):
+                items.append(item)
+        return items
 
     def mark_joke_recalled(self, mem_key: str) -> None:
         with connect_memory_db(self.db_path) as conn:
@@ -247,6 +279,9 @@ class MemoryRecallEngine:
         chronicles = self.list_chronicles()
         past_chronicles = [c for c in chronicles if int(c["trip_day"]) < current_day]
 
+        with connect_memory_db(self.db_path) as conn:
+            blocked = blocked_words(conn, self.trip_id)
+        past_chronicles = [c for c in past_chronicles if allowed(c["summary_text"], blocked)]
         companion_items = self.list_companion_memories()
         companion_items = [m for m in companion_items if int(m["origin_day"] or 1) <= current_day]
         jokes = [m for m in companion_items if m["category"] == "inside_joke"]
@@ -292,6 +327,9 @@ class MemoryRecallEngine:
                 (self.trip_id, int(current_day), 20 if rich_mode else 8),
             ).fetchall()
 
+        all_caps = [r for r in all_caps if allowed(str(dict(r)), blocked)]
+        views = [r for r in views if allowed(str(dict(r)), blocked)]
+        today_tl_rows = [r for r in today_tl_rows if allowed(str(dict(r)), blocked)]
         today_caps = [dict(r) for r in all_caps if int(r["trip_day"] or 1) == current_day][: (6 if rich_mode else 2)]
         today_ids = {int(c["id"]) for c in today_caps}
 

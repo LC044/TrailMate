@@ -104,8 +104,8 @@ class WorldStateBlackboard:
     gps_fix_fresh: bool = False
     off_route: bool = False
     climb_30m_m: float = 0.0
-    current_section: str = "康定-新都桥(G318)"
-    destination_name: str = "拉萨"
+    current_section: str = "路段待定位"
+    destination_name: str = "目的地未设置"
     dist_to_lhasa_km: float = 1825.0
     is_cruise_mode: bool = False
     nearest_milestone: dict[str, Any] | None = None

@@ -159,7 +159,7 @@ class AttentionGatekeeper:
         state.response = None
         self.awaiting_user_reply_since = 0
         if len(state.interrupts) == 2 and now - state.interrupts[0] < 600 and self.companion:
-            self.companion.rest_until = max(self.companion.rest_until, now + 600)
+            self.companion.quiet_until = max(self.companion.quiet_until, now + 600)
             state.note("多次打断，休息十分钟")
 
     def mark_user_active(self, now_mono: float | None = None, text: str = "") -> None:
@@ -750,13 +750,13 @@ class AttentionGatekeeper:
                 night_tail = (
                     "请以 MOSS 第三人称精确通报当地真实日落时刻、前方垭口/城镇预计到达时刻及最优宿营方案，基于安全概率严令禁止单车夜间硬闯暗冰山路！"
                     if self._is_moss_fn()
-                    else "请用坚决又温暖的副驾口吻把当地真实日落时刻、前方过垭口/到镇预计时刻和推荐落脚方案清晰告诉车主，劝他绝不单人摸黑硬闯暗冰山路！"
+                    else "请用坚决又温暖的副驾口吻把当地真实日落时刻、前方过垭口/到镇预计时刻和推荐落脚方案清晰告诉车主，劝他绝不摸黑硬闯暗冰山路！"
                 )
                 cand = ProactiveCandidate(
                     priority="P1",
                     trigger_type="winter_night_pass_p1_guard",
                     on_heard=commit_winter_night_pass_p1_guard,
-                    prompt=f"【P1冬季单人天光与禁夜翻护航】{advice_txt} {night_tail}",
+                    prompt=f"【P1冬季天光与禁夜翻护航】{advice_txt} {night_tail}",
                     auto_photo=False,
                     created_mono=mono,
                 )
@@ -1037,7 +1037,7 @@ class AttentionGatekeeper:
                 tail_rule = (
                     "车主刚才专注开车没接话，这次请只用1~2句松弛温暖的陪伴感叹（45字内）聊聊当前海拔或前方不远的歇脚点，绝对不要抛问句强行索要回答！"
                     if self.unanswered_p2_streak >= 1
-                    else "抛一个跟当前真实路段有关的轻松二选一问题（60字内），帮单人开长途的他解闷提神！"
+                    else "抛一个跟当前真实路段有关的轻松二选一问题（60字内），让旅途轻松一些！"
                 )
             cand = ProactiveCandidate(
                 priority="P2",
@@ -1315,7 +1315,7 @@ class AttentionGatekeeper:
             ice_p = (
                 f"【P2伴航冷幽默破冰】驾驶员在{self.blackboard.current_section}已静默巡航许久，请以 MOSS 第三人称结合航行日志或路段背景做一句带《流浪地球》550W克制冷幽默的观察陈述维持其皮层清醒！"
                 if moss
-                else f"【P2旅伴接梗破冰】车主在{self.blackboard.current_section}开了一阵没说话，请结合你们之前的共同旅途记忆或专属梗，抛个有趣的G318二选一互动帮他提神！"
+                else f"【P2旅伴接梗破冰】车主在{self.blackboard.current_section}开了一阵没说话，请结合你们之前的共同旅途记忆或专属梗，抛个与当前旅程相关的二选一互动帮他提神！"
             )
             await self._dispatch(
                 ProactiveCandidate(

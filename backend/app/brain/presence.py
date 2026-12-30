@@ -119,13 +119,30 @@ class Presence:
     def __init__(self):
         self.until = 0
         self.mood = "calm"
+        self.recovery_turns = 0
         self.words = Counter()
         self.reflections = ()
 
     def observe(self, text, tired, now):
         cue = voice_cue(text)
+        recovering = self.current(now) == "care"
+        if recovering and not tired and re.fullmatch(
+            r"(?:我)?(?:现在|已经)?(?:心情好多了|好多了|缓过来了|不累了|休息好了|没事了|想聊聊了|继续聊吧)", text
+        ):
+            self.mood, self.until = "calm", now
+            self.recovery_turns = 0
+            return
         if tired or cue == "倾听" or re.search("心情不好|好累|难过|有点烦", text):
             self.mood, self.until = "care", now + 900
+            self.recovery_turns = 0
+        elif recovering and cue in ("玩笑", "喜悦") and not re.search("别|不要|不想|不开心|不高兴|难受|伤心", text):
+            self.recovery_turns += 1
+            if self.recovery_turns >= 2:
+                self.mood, self.until = "happy", now + 120
+            else:
+                self.until = min(self.until, now + 180)
+        elif recovering:
+            self.recovery_turns = 0
         elif cue == "喜悦":
             self.mood, self.until = "happy", now + 120
         elif cue == "玩笑" and self.current(now) != "care":

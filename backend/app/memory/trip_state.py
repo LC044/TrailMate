@@ -25,7 +25,7 @@ def ensure_trip(db_path: Path, trip_id: str = "202701_xian_lhasa_g318") -> int:
     with connect_memory_db(db_path) as conn:
         row = conn.execute("SELECT current_day FROM trip_meta WHERE trip_id = ?", (trip_id,)).fetchone()
         if row is None:
-            conn.execute("INSERT INTO trip_meta (trip_id) VALUES (?) ON CONFLICT DO NOTHING", (trip_id,))
+            conn.execute("INSERT INTO trip_meta (trip_id, vehicle_nickname) VALUES (?, '座驾') ON CONFLICT DO NOTHING", (trip_id,))
             row = conn.execute("SELECT current_day FROM trip_meta WHERE trip_id = ?", (trip_id,)).fetchone()
         return int(row["current_day"])
 
@@ -36,8 +36,8 @@ def get_or_set_trip_day(db_path: Path, trip_id: str, new_day: int | None = None)
             day_val = max(1, min(30, int(new_day)))
             conn.execute(
                 """
-                INSERT INTO trip_meta (trip_id, current_day, updated_at)
-                VALUES (?, ?, datetime('now', 'localtime'))
+                INSERT INTO trip_meta (trip_id, current_day, vehicle_nickname, updated_at)
+                VALUES (?, ?, '座驾', datetime('now', 'localtime'))
                 ON CONFLICT(trip_id) DO UPDATE SET
                     current_day = excluded.current_day,
                     updated_at = datetime('now', 'localtime')
