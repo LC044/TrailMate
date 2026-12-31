@@ -1,9 +1,47 @@
 """Single-request CUDA graphs for CosyVoice speech decoding and streaming flow."""
 
+from functools import partial
 from inspect import getmodule
 from uuid import uuid4
 
+import numpy as np
 import torch
+
+
+def fast_sampler(sampler):
+    """Keep CosyVoice RAS and its RNG draws, but avoid per-candidate tensor operations."""
+    from cosyvoice.utils.common import ras_sampling
+
+    if not isinstance(sampler, partial) or sampler.func is not ras_sampling or sampler.args:
+        return sampler
+    options = sampler.keywords
+    k = options.get("top_k", 25)
+    p = options.get("top_p", 0.8)
+    window = options.get("win_size", 10)
+    limit = window * options.get("tau_r", 0.1)
+
+    def sample(scores, history, sampling):
+        if scores.device.type != "cpu" or scores.dtype != torch.float32 or not 0 < k < scores.numel():
+            return sampler(scores, history, sampling)
+        probabilities = scores.softmax(dim=0)
+        values, ids = probabilities.topk(k + 1)
+        # topk does not guarantee original vocabulary order on ties.
+        if values[k] == values[k - 1]:
+            values, ids = probabilities.sort(descending=True, stable=True)
+        elif (values[: k - 1] == values[1:k]).any():
+            ids = ids[:k].sort().values
+            values, order = probabilities[ids].sort(descending=True, stable=True)
+            ids = ids[order]
+        # Match upstream's sequential FP32 prefix sum, including the crossing token.
+        prefix = np.cumsum(values[:k].numpy())
+        count = min(k, int(prefix.searchsorted(np.float32(p))) + 1)
+        idx = ids[values[:count].multinomial(1, replacement=True)].item()
+        if history[-window:].count(idx) >= limit:
+            scores[idx] = -float("inf")
+            idx = scores.softmax(dim=0).multinomial(1, replacement=True).item()
+        return idx
+
+    return sample
 
 
 @torch.inference_mode()
@@ -224,5 +262,6 @@ def install_fast_decode(lm):
             yield idx
             history.append(idx)
 
+    lm.sampling = fast_sampler(lm.sampling)
     lm.inference_wrapper = decode
 

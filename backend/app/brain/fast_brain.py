@@ -421,12 +421,17 @@ class FastBrain:
         driver_address_mode: str = "rare",
         assistant_self_ref: str = "auto",
         prompt_state_getter: Callable[[], dict[str, Any]] | None = None,
+        preview=None,
+        preparing: bool = False,
     ) -> AsyncIterator[tuple[str, str]]:
         """
         流式产出 `(单句语音文本, brain_provider)`。
         支持云端 DeepSeek-V3 与本地 Ollama Qwen3.5 原生 Function Calling 调用座舱工具，并在调用切换后即时刷新人设！
         """
         opening = user_text.startswith(OPENING) and not media_snapshots
+        if preparing and (not preview or opening or media_snapshots or moss_mode
+                          or inner_state.QUESTION.fullmatch(user_text.strip())):
+            return
         affect_enabled = getattr(getattr(self, "cfg", None), "companion_affect_enabled", False) is True
         if (affect_enabled
                 and not media_snapshots and not moss_mode and blackboard is not None
@@ -470,6 +475,8 @@ class FastBrain:
         use_rich_cloud_ctx = (cloud_ep is not None) and (not cloud_ep.is_local) and (self.network_tier == "L1")
 
         selected = select_tools(user_text) if not opening and not primary_image_url and not shop_rule else []
+        if preparing and (selected or shop_rule or live or det_facts):
+            return
         executed = set()
 
         def tools_for(endpoint):
@@ -621,6 +628,8 @@ class FastBrain:
                 return fact, "local_science"
 
         async def run_endpoint(endpoint, tag, rich, window):
+            if preparing and not endpoint.is_local:
+                return
             prompt = _build_current_sys_prompt(rich, endpoint)
             answer = await local_answer(endpoint, prompt)
             if answer:
@@ -649,6 +658,8 @@ class FastBrain:
             if (musing and blackboard is not None and not opening and not live
                     and not primary_image_url and not kwargs["enable_tools"]
                     and (scene := musing.context(user_text, blackboard)) and scene in prompt):
+                if preparing:
+                    return
                 draft = ""
                 async with aclosing(self._stream_openai_compatible(**kwargs)) as stream:
                     async for part in stream:
@@ -679,13 +690,18 @@ class FastBrain:
                         return
                     kwargs["sys_prompt"] += "紧扣题材中的具体词，说一句家常话，不编造亲身往事。" + style
                 return
+            if preparing:
+                preview.prime(self._stream_openai_compatible, kwargs)
+                return
             started = time.monotonic()
             for attempt in range(2):
                 pending = []
                 prefix = ""
                 checking = bool(guard)
                 received = False
-                async with aclosing(self._stream_openai_compatible(**kwargs)) as stream:
+                source = (preview.stream(self._stream_openai_compatible, kwargs)
+                          if preview and not attempt else self._stream_openai_compatible(**kwargs))
+                async with aclosing(source) as stream:
                     async for sent in stream:
                         received = True
                         if checking:
@@ -734,6 +750,13 @@ class FastBrain:
                 if provider_used:
                     return
 
+        if preparing:
+            # Never start Ollama, fail over, or generate a fallback for a partial transcript.
+            if cloud_ep is None:
+                endpoint = self.llm_router.resolve_local_endpoint(active_task, resolved_local_model=self._resolved_local_model or "")
+                async for _ in run_endpoint(endpoint, f"local_ollama_{endpoint.model}", False, 10):
+                    pass
+            return
         if not provider_used and executed:
             yield "操作已提交，没能确认结果，请核对记录。", "tool_interrupted"
             return

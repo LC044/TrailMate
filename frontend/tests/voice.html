@@ -24,9 +24,13 @@ window.WebSocket = class {
   constructor() { socket = this }
   send(value) { sent.push(JSON.parse(value).phase || JSON.parse(value).type) }
 }
+const drafts = []
+let committed
 window.fetch = async (url, options) => {
+  if (url.endsWith('/prepare')) drafts.push(Object.fromEntries(options.body))
   if (url.endsWith('/preview')) return Response.json({ text: preview })
   if (url.endsWith('/transcribe')) {
+    committed = options.body.get('prepared') && options.body.get('seq')
     submits++
     if (fail) throw Error('offline')
     if (delayed) return new Promise((resolve, reject) => {
@@ -118,6 +122,11 @@ async function run() {
   check(mic.handsFreeActive.value && !mic.manualRecording.value, 'manual restores handsfree')
   check(!mic.isTranscribing.value && mic.micStatusNote.value.includes('中断'), 'network error clears busy state')
   check(silenceWindow('帮我', 600, 240) > silenceWindow('到了吗？', 600, 240), 'semantic endpoint')
+  check(silenceWindow('陪我聊聊吧。', 2048, 256, true) === 320, 'fresh conversational tail')
+  check(silenceWindow('陪我聊聊吧。', 2048, 256, false) === 544, 'older preview keeps normal window')
+  check(silenceWindow('改去成都吧。', 2048, 256, true) === 544, 'route corrections keep normal window')
+  check(silenceWindow('我想想', 2048, 256, true) >= 1248, 'hesitation keeps extended window')
+  check(silenceWindow('陪我聊聊吧。', 2048, 448, true) === 640, 'longer learned pauses respected')
   check(speechRate('care',false,5) < 1 && speechRate('excited',false,5) > 1, 'expressive rate')
   fail = false
   delayed = true
@@ -138,6 +147,33 @@ async function run() {
   await feed(5)
   await feed(24, 0)
   check(sent.length === before + 1 && submits === count, 'short echo does not interrupt or submit')
+  ai = false
+  preview = '陪我聊聊吧。'
+  await feed(64)
+  await wait(20)
+  await feed(4, 0)
+  await wait(20)
+  check(drafts.at(-1)?.text === preview, 'prepare in silence')
+  await feed(5, 0)
+  check(submits === count, 'no early submission after 288ms')
+  await feed(1, 0)
+  check(committed === drafts.at(-1)?.seq, 'commit same draft')
+  await wait(20)
+  check(submits === count + 1, 'fresh conversational turn submits after 320ms')
+  await feed(64)
+  await feed(6, 0)
+  await wait(20)
+  await feed(2, 0)
+  preview = '陪我聊聊吧，不对，还是'
+  await feed(12)
+  check(drafts.at(-1)?.cancel && drafts.at(-1).seq === drafts.at(-2).seq, 'resume cancels draft')
+  await feed(4, 0)
+  await wait(20)
+  await feed(18, 0)
+  check(submits === count + 1, 'correction after a pause stays open')
+  await feed(20, 0)
+  await wait(20)
+  check(submits === count + 2, 'correction submitted once')
   await mic.toggleHandsFree()
   const starts = []
   const originalStart = AudioBufferSourceNode.prototype.start

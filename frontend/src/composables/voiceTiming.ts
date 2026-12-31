@@ -6,9 +6,16 @@ export function needsMoreSpeech(text: string) {
   return /(?:我想想|等一下我|那个|嗯|呃|然后|因为|如果|但是|还是|不对|我想|帮我|说错了|改去|改到|比如|还有|就是|去|到)[，。！？、…,.!?\s]*$/.test(text)
 }
 
-export function silenceWindow(text: string, voiced: number, pause: number) {
+export function silenceWindow(text: string, voiced: number, pause: number, currentTail = false) {
   const base = Math.max(384, Math.min(800, pause + 192))
   if (needsMoreSpeech(text)) return Math.max(1248, base + 640)
+  // Only shorten an unbroken, short conversational turn. A partial transcript
+  // can acquire punctuation before the driver has finished a correction.
+  if (currentTail && voiced >= 640 && voiced < 4000 && pause <= 320 &&
+      !/改|换|取消|提醒|导航|目的地|途经|路线|记录|设置|静音|安静|不对|算了|去|开车|出发|停车|绕道|拍照/.test(text) &&
+      /(?:[吗呢吧呀啊啦][。！？!?]?|[？?！!])\s*$/.test(text)) {
+    return Math.max(320, Math.ceil((pause + 64) / 32) * 32)
+  }
   if (/[？?！!]$/.test(text)) return 384
   return Math.max(base, voiced >= 4000 ? 736 : voiced >= 1800 ? 544 : 384)
 }

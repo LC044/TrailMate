@@ -1,16 +1,38 @@
 """Run with the CosyVoice Python environment. No weights or GPU required."""
 import threading
 import unittest
+from functools import partial
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import torch
 
-from cosy_decode import stream_cached_voice
+from cosy_decode import fast_sampler, stream_cached_voice
 from cosyvoice_server import CosyVoice2Runtime
 
 
 class StreamTest(unittest.TestCase):
+    def test_fast_sampler_preserves_seed_order_and_repeat_penalty(self):
+        from cosyvoice.utils.common import ras_sampling
+
+        self.assertIs(fast_sampler(ras_sampling), ras_sampling)
+        for k in (20, 25):
+            original = partial(ras_sampling, top_p=0.8, top_k=k, win_size=10, tau_r=0.1)
+            fast = fast_sampler(original)
+            self.assertIsNot(fast, original)
+            for seed in range(16):
+                torch.manual_seed(seed)
+                for scores in (torch.randn(6564), torch.zeros(64), torch.randn(64).round(),
+                               torch.tensor([15.0] + [0.0] * 63)):
+                    history = [0, 1, 2]
+                    torch.manual_seed(seed)
+                    reference = scores.clone()
+                    expected = original(reference, history, 25)
+                    torch.manual_seed(seed)
+                    actual = scores.clone()
+                    self.assertEqual(fast(actual, history, 25), expected)
+                    self.assertTrue(torch.equal(actual, reference))
+
     def setUp(self):
         self.calls = []
         self.count = 100

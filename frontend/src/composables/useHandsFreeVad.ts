@@ -1,7 +1,7 @@
 import { useBrowserAsr } from './useBrowserAsr'
 import type { MicVAD as MicVADType } from '@ricky0123/vad-web'
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { learnRhythm, silenceWindow, voiceTiming, type ConversationMode } from './voiceTiming'
+import { learnRhythm, needsMoreSpeech, silenceWindow, voiceTiming, type ConversationMode } from './voiceTiming'
 
 function getGlobalVad(): { MicVAD: typeof MicVADType; utils: any } {
   const g = (window as any).vad
@@ -247,6 +247,7 @@ export function useHandsFreeVad(opts: HandsFreeVadOptions) {
     if (mode === 'group' || mode === 'quiet') conversationMode.value = mode
   } catch {}
   watch(conversationMode, mode => {
+    cancelDraft()
     try { localStorage.setItem('conversation-mode', mode) } catch {}
   })
   const partial = ref('')
@@ -262,15 +263,39 @@ export function useHandsFreeVad(opts: HandsFreeVadOptions) {
   let silentMs = 0
   let longestPause = 0
   let nextPreview = 0
+  let previewVoicedMs = -1
   let firstCandidate = 0
   let lastSpeech = 0
   let nextNod = 0
   const frames: Float32Array[] = []
 
-  function resetPreview() {
+  let pendingDraft = 0
+  function cancelDraft() {
+    if (!pendingDraft) return
+    seq = pendingDraft
+    pendingDraft = 0
+    const body = new URLSearchParams({ client, seq: String(seq), cancel: 'true' })
+    void fetch('/api/audio/prepare', { method: 'POST', body }).catch(() => {})
+  }
+
+  function maybePrepare() {
+    if (!speaking || !segmentConfirmedHuman || pendingDraft || silentMs < 96 || voicedMs < 640 ||
+      longestPause >= 256 || frames.length >= 187 || previewVoicedMs !== voicedMs ||
+      !partial.value || partial.value.length > 80 || needsMoreSpeech(partial.value) ||
+      conversationMode.value !== 'solo' || segmentStartedDuringAi || waitingForIdentity ||
+      opts.isVoiceprintLockActive?.() || opts.isWakewordEnabled?.() || opts.isWakewordStandby?.() ||
+      opts.isAiSpeaking?.() || opts.isAiThinking?.()) return
+    pendingDraft = seq + 1
+    const body = new URLSearchParams({ client, seq: String(pendingDraft), text: partial.value })
+    void fetch('/api/audio/prepare', { method: 'POST', body }).catch(() => {})
+  }
+
+  function resetPreview(keepDraft = false) {
+    if (!keepDraft) cancelDraft()
     previewRequest?.abort()
     previewRequest = undefined
     partial.value = ''
+    previewVoicedMs = -1
     speaking = false
     frames.length = 0
     nod.value = false
@@ -297,6 +322,7 @@ export function useHandsFreeVad(opts: HandsFreeVadOptions) {
   async function preview() {
     if (previewRequest || !speaking || opts.isWakewordStandby?.()) return
     const ctrl = previewRequest = new AbortController()
+    const capturedVoicedMs = voicedMs
     const timer = window.setTimeout(() => ctrl.abort(), 1400)
     try {
       const samples = normalizeFarFieldFloat32(mergeChunks(frames))
@@ -322,6 +348,8 @@ export function useHandsFreeVad(opts: HandsFreeVadOptions) {
         return
       }
       partial.value = data.text
+      previewVoicedMs = capturedVoicedMs
+      maybePrepare()
       if (waitingForIdentity && !opts.isWakewordStandby?.()) {
         // Only the local verified preview can convert a reversible hold into a hard stop.
         opts.onBargeIn()
@@ -331,7 +359,13 @@ export function useHandsFreeVad(opts: HandsFreeVadOptions) {
       // The complete utterance still goes through normal ASR.
     } finally {
       clearTimeout(timer)
-      if (previewRequest === ctrl) previewRequest = undefined
+      if (previewRequest === ctrl) {
+        previewRequest = undefined
+        // A periodic decode may still have been busy at the start of the pause.
+        if (speaking && capturedVoicedMs !== voicedMs && silentMs >= 96 && silentMs < 224 &&
+          conversationMode.value === 'solo' && !segmentStartedDuringAi && frames.length < 187 &&
+          voicedMs >= 640 && !ctrl.signal.aborted) void preview()
+      }
     }
   }
 
@@ -340,18 +374,24 @@ export function useHandsFreeVad(opts: HandsFreeVadOptions) {
     if (frames.length > (speaking ? 187 : 6)) frames.shift()
     if (!speaking) return
     if (prob >= 0.50) {
+      cancelDraft()
       voicedMs += 32
       longestPause = Math.max(longestPause, silentMs)
       silentMs = 0
       lastSpeech = performance.now()
     } else if (prob < 0.34) silentMs += 32
     if (!segmentConfirmedHuman || opts.isWakewordStandby?.()) return
-    const target = silenceWindow(partial.value, voicedMs, voiceTiming.pause)
+    const soloTurn = conversationMode.value === 'solo' && !segmentStartedDuringAi &&
+      !waitingForIdentity && longestPause < 256 && frames.length < 187
+    const target = silenceWindow(partial.value, voicedMs, voiceTiming.pause,
+      soloTurn && silentMs > 0 && previewVoicedMs === voicedMs)
     if (target !== endSilenceMs) {
       micVad?.setOptions({ redemptionMs: target })
       endSilenceMs = target
     }
-    const checkPause = silentMs === 128 && voicedMs >= 416 && nextPreview - voicedMs < 480
+    if (silentMs === 96) maybePrepare()
+    const checkPause = silentMs === (soloTurn ? 96 : 128) && voicedMs >= 416 &&
+      (nextPreview - voicedMs < 480 || (soloTurn && voicedMs >= 640 && voicedMs < 4000 && previewVoicedMs !== voicedMs))
     if ((conversationMode.value === 'solo' || waitingForIdentity) && (voicedMs >= nextPreview || checkPause)) {
       nextPreview = voicedMs + 800
       void preview()
@@ -363,6 +403,7 @@ export function useHandsFreeVad(opts: HandsFreeVadOptions) {
   }
 
   async function uploadFloat32Utterance(samples16k: Float32Array, source: 'handsfree' | 'manual' = 'handsfree') {
+    if (source === 'manual' || samples16k.length < 3600) cancelDraft()
     if (samples16k.length < 3600) {
       release()
       return
@@ -371,6 +412,8 @@ export function useHandsFreeVad(opts: HandsFreeVadOptions) {
     const ctrl = finalRequest = new AbortController()
     const timer = window.setTimeout(() => ctrl.abort(), 10000)
     const id = ++seq
+    const prepared = pendingDraft === id
+    pendingDraft = 0
     const manual = source === 'manual'
     const standby = !manual && Boolean(opts.isWakewordStandby?.())
     const duration = voicedMs
@@ -397,6 +440,7 @@ export function useHandsFreeVad(opts: HandsFreeVadOptions) {
       fd.append('source', source)
       fd.append('client', client)
       fd.append('seq', String(id))
+      if (prepared) fd.append('prepared', 'true')
       fd.append('mode', conversationMode.value)
       const res = await fetch('/api/audio/transcribe', { method: 'POST', body: fd, signal: ctrl.signal })
       if (!res.ok) throw new Error()
@@ -613,7 +657,7 @@ export function useHandsFreeVad(opts: HandsFreeVadOptions) {
           isUserSpeaking.value = false
         },
         onSpeechEnd: (audio16k) => {
-          resetPreview()
+          resetPreview(true)
           isUserSpeaking.value = false
           if (probeState !== 'idle') {
             probeState = 'idle'
@@ -623,6 +667,7 @@ export function useHandsFreeVad(opts: HandsFreeVadOptions) {
           // 若该语音段发生在 AI 外放期间（或 680ms 尾音保护窗内）且从未通过真人判别，100% 为扬声器残响，直接本地丢弃绝不上传 ASR！
           if ((segmentStartedDuringAi || opts.isAiSpeaking?.()) && !segmentConfirmedHuman) {
             segmentStartedDuringAi = false
+            cancelDraft()
             if (!finalRequest) release()
             return
           }

@@ -36,6 +36,7 @@ from pydantic import BaseModel
 from .power import CabinPower, StandbyGate
 from .audio import LocalASRVADService
 from .audio.dialogue import VoiceRequests, addressed, repair, resume_requested
+from .audio.speculation import ReplyDraft, casual, loopback
 from .auth import AccessGateMiddleware, access_password_enabled, is_ws_authorized
 from .auth import router as auth_router
 from .blackboard import WorldStateBlackboard
@@ -436,6 +437,8 @@ class TrailMateOrchestrator:
         self.latest_snapshot: dict[str, Any] | None = None
         self.latest_recall_badge: dict[str, Any] | None = None
         self.voice_requests = VoiceRequests()
+        self.preview_requests = VoiceRequests()
+        self._draft: ReplyDraft | None = None
         self.follow_up_until = 0.0
         self.resume_until = 0.0
         self.resume_lines: list[str] = []
@@ -712,6 +715,7 @@ class TrailMateOrchestrator:
             agent_service.start()
 
     async def shutdown(self) -> None:
+        self.discard_draft()
         if not self._started:
             return
         self._started = False
@@ -779,6 +783,7 @@ class TrailMateOrchestrator:
         return prof
 
     def reset_companion(self):
+        self.discard_draft()
         if self._speak_task and not self._speak_task.done():
             self._speak_task.cancel()
         self._playback = None
@@ -1143,6 +1148,7 @@ class TrailMateOrchestrator:
 
     async def handle_speech_onset(self) -> dict[str, Any]:
         """主驾开口初帧 (t=0ms)：立即冻结多视角相机画面与此刻海拔经纬度！"""
+        self.discard_draft()
         self.gatekeeper.voice_onset()
         self.vision_scout.yield_to_dialogue()
         self.slow_brain.yield_to_dialogue()
@@ -1174,6 +1180,7 @@ class TrailMateOrchestrator:
 
     async def interrupt_speaking(self) -> dict[str, Any] | None:
         """毫秒级本地打断 (Barge-in)：终止当前生成协程、按 sentence_ack 截断记忆并通知平板静音。"""
+        self.discard_draft()
         if self._speak_task and not self._speak_task.done():
             self._speak_task.cancel()
         if not self._playback and self.blackboard.cognitive_load != "high":
@@ -1532,6 +1539,7 @@ class TrailMateOrchestrator:
         moss_takeover: bool = False,
         send_subtitle: bool = True,
         tone: str = "",
+        preview: ReplyDraft | None = None,
     ) -> None:
         """单块前瞻实时流式音频推送：CosyVoice2 / 豆包流式首片到达即刻推给前端发声，无需等整句合成完！"""
         self.trailmate_status = "speaking"
@@ -1563,14 +1571,17 @@ class TrailMateOrchestrator:
         tts_started = time.monotonic()
         tts_prov = "none"
 
-        async for audio_bytes, raw_mime, tts_prov in self.tts.synthesize_sentence_stream(
-            sentence,
-            network_tier=self.fast_brain.network_tier,
-            voice_override=voice_override,
-            tone="" if self.blackboard.cognitive_load == "high" else (
-                STATES[self.expression].emotion if self.expression in STATES and tone not in ("warn", "care") else tone
-            ),
-        ):
+        def normal_audio():
+            return self.tts.synthesize_sentence_stream(
+                sentence, network_tier=self.fast_brain.network_tier, voice_override=voice_override,
+                tone="" if self.blackboard.cognitive_load == "high" else (
+                    STATES[self.expression].emotion if self.expression in STATES and tone not in ("warn", "care") else tone
+                ),
+            )
+
+        packets = (preview.packets(sentence, normal_audio)
+                   if preview and not voice_override and self.blackboard.cognitive_load == "low" else normal_audio())
+        async for audio_bytes, raw_mime, tts_prov in packets:
             if (not sent_count and self._playback and self._playback.kind == "agent_result"
                     and not await agent_service.notice_current()):
                 return
@@ -1619,6 +1630,55 @@ class TrailMateOrchestrator:
         if sent_count == 0 and not self.clients and not self._playback:
             self.working_memory.ack_sentence(turn_uid, sentence_index, sentence)
 
+    def discard_draft(self, voice_id: str = ""):
+        if getattr(self, "_draft", None) and (not voice_id or self._draft.voice_id == voice_id):
+            self._draft.close()
+            self._draft = None
+
+    def _chat_memory(self, text, icebreak=False):
+        bundle = self.recall.recall_for_turn(
+            user_text=text, current_day=self.blackboard.trip_day, current_alt_m=self.blackboard.altitude_m,
+            current_section=self.blackboard.current_section, is_proactive_icebreak=icebreak,
+            rich_mode=(self.fast_brain.network_tier == "L1"
+                       and self.llm_router.resolve_cloud_endpoint("chat", "L1") is not None),
+            joke_filter=self.companion.rapport.allows,
+        )
+        bundle["rapport"] = self.companion.rapport
+        return bundle
+
+    def _can_prepare(self):
+        return (not self._playback and (not self._speak_task or self._speak_task.done())
+                and self.blackboard.cognitive_load == "low" and not self.blackboard.quiet_remaining_min
+                and self.blackboard.persona_stance != "focused_buddy"
+                and self.tts.voice_preset != "moss" and self.companion_personality != "moss_scifi"
+                and not self.asr_vad.voiceprint_enabled and not self.asr_vad.wakeword.enabled)
+
+    async def prepare_chat(self, voice_id, text):
+        if not casual(text) or not self._can_prepare():
+            return
+        intent = classify_turn_intent(text, self.blackboard)
+        if intent.is_journal or intent.need_photo or intent.is_append_prev_capsule or intent.is_quiet_cmd or intent.is_unquiet_cmd:
+            return
+        ep = self.llm_router.resolve_cloud_endpoint("chat", self.fast_brain.network_tier)
+        if ep is None:
+            ep = self.llm_router.resolve_local_endpoint("chat", resolved_local_model=self.fast_brain._resolved_local_model or "")
+        if not ep.is_local or not loopback(ep.base_url):
+            return
+        self.discard_draft()
+        draft = self._draft = ReplyDraft(voice_id, self.active_trip_id, text, self.tts, self.discard_draft)
+        state = self.current_prompt_state(user_query=text)
+        context = self.working_memory.get_context_messages(limit_messages=24)
+        async for _ in self.fast_brain.stream_reply(
+            user_text=text, blackboard=self.blackboard, memory_bundle=self._chat_memory(text),
+            working_context=self.companion.rapport.filter_history(context),
+            prompt_state_getter=lambda: state, personality=self.companion_personality,
+            male_buddy_mode=state["male_buddy_mode"], character_name=state["character_name"],
+            assistant_name=state["assistant_name"], driver_address=state["driver_address"],
+            driver_address_mode=state["driver_address_mode"], assistant_self_ref=state["assistant_self_ref"],
+            preview=draft, preparing=True,
+        ):
+            pass
+
     async def submit_dialogue(
         self,
         user_text: str,
@@ -1629,6 +1689,7 @@ class TrailMateOrchestrator:
         voice_emotion: str = "neutral",
         from_voice: bool = False,
         voice_id: str = "",
+        preview: ReplyDraft | None = None,
     ) -> None:
         await self.interrupt_speaking()
         if not is_proactive:
@@ -1646,8 +1707,11 @@ class TrailMateOrchestrator:
                 proactive_kind=proactive_kind,
                 voice_emotion=voice_emotion,
                 from_voice=from_voice,
+                **({"preview": preview} if preview else {}),
             )
         )
+        if preview:
+            self._speak_task.add_done_callback(lambda _: preview.close())
 
     def current_prompt_state(self, force_moss: bool = False, user_query: str = "") -> dict[str, Any]:
         meta = AVATAR_CATALOG.get(self.active_avatar_id, AVATAR_CATALOG["mao_pro"])
@@ -2087,6 +2151,7 @@ class TrailMateOrchestrator:
         proactive_kind: str = "",
         voice_emotion: str = "neutral",
         from_voice: bool = False,
+        preview: ReplyDraft | None = None,
     ) -> None:
         try:
             if is_proactive and self._playback:
@@ -2374,20 +2439,11 @@ class TrailMateOrchestrator:
                 self.blackboard.persona_stance = "shared_awe"
 
             # 4. 四层跨天时空记忆混合召回 (L1 + L2 + L3；高速云端大模型自动开启深度历史与当日足迹召回)
-            rich_mem = (
-                self.fast_brain.network_tier == "L1"
-                and self.llm_router.resolve_cloud_endpoint("chat", "L1") is not None
-            )
-            memory_bundle = self.recall.recall_for_turn(
-                user_text=user_text,
-                current_day=self.blackboard.trip_day,
-                current_alt_m=self.blackboard.altitude_m,
-                current_section=self.blackboard.current_section,
-                is_proactive_icebreak=("icebreak" in proactive_kind),
-                rich_mode=rich_mem,
-                joke_filter=self.companion.rapport.allows,
-            )
-            memory_bundle["rapport"] = self.companion.rapport
+            if preview and (preview.trip != self.active_trip_id or preview.text != user_text or use_moss
+                            or media_items or self.blackboard.cognitive_load != "low" or self.blackboard.quiet_remaining_min):
+                preview.close()
+                preview = None
+            memory_bundle = self._chat_memory(user_text, "icebreak" in proactive_kind)
             badge = memory_bundle.get("recall_badge")
             self.latest_recall_badge = badge
             await self.broadcast({"type": "memory_recall_badge", "badge": badge})
@@ -2427,6 +2483,7 @@ class TrailMateOrchestrator:
                         blackboard=self.blackboard,
                         working_context=self.companion.rapport.filter_history(prior_context),
                         memory_bundle=memory_bundle,
+                        **({"preview": preview} if preview else {}),
                         media_snapshots=media_items or None,
                         on_emotion=_on_emotion,
                         moss_mode=use_moss,
@@ -2492,6 +2549,7 @@ class TrailMateOrchestrator:
                         moss_takeover=live_takeover,
                         send_subtitle=(s_idx != 0),
                         tone=tone,
+                        **({"preview": preview} if preview and s_idx == 0 else {}),
                     )
                     if not self.clients and not is_proactive:
                         self.working_memory.ack_sentence(turn_uid, s_idx, sentence)
@@ -4154,6 +4212,32 @@ async def preview_speech(file: UploadFile = File(...), browser_text: str = Form(
         return await asyncio.to_thread(orchestrator.asr_vad.preview, pcm, browser_text)
 
 
+@app.post("/api/audio/prepare")
+async def post_prepare(
+    client: str = Form(..., min_length=1, max_length=80),
+    seq: int = Form(..., gt=0),
+    text: str = Form("", max_length=80),
+    cancel: bool = Form(False),
+):
+    voice_id = f"{client}:{seq}"
+    # Remember cancellations even if they overtake the prepare request.
+    fresh = orchestrator.preview_requests.accept(client, seq)
+    if cancel:
+        orchestrator.discard_draft(voice_id)
+        return {"ok": True}
+    if not fresh or seq <= orchestrator.voice_requests.latest.get(client, -1):
+        return {"ok": False}
+    try:
+        await orchestrator.prepare_chat(voice_id, text.strip())
+        draft = orchestrator._draft
+        if draft and draft.voice_id == voice_id and draft.reply:
+            return {"ok": True}
+    except Exception:
+        logging.getLogger("uvicorn.error").debug("Voice preparation skipped", exc_info=True)
+    orchestrator.discard_draft(voice_id)
+    return {"ok": False}
+
+
 @app.post("/api/audio/transcribe")
 async def post_transcribe_wav(
     request: Request,
@@ -4163,8 +4247,10 @@ async def post_transcribe_wav(
     file: UploadFile | None = File(None),
     source: str = Form("handsfree"),
     browser_text: str = Form("", max_length=2048),
+    prepared: bool = Form(False),
     browser_emotion: str = Form("neutral", max_length=24),
 ) -> dict[str, Any]:
+    voice_id = f"{client}:{seq}" if client else ""
     orchestrator._recognizing += 1
     try:
         requests = orchestrator.voice_requests
@@ -4214,11 +4300,20 @@ async def post_transcribe_wav(
             if file is None:
                 # A text-only journal entry must never attach the previous recording.
                 asr._last_pcm16_wav = None
+            raw = text
             text = res["text"] = repair(text)
+            draft = orchestrator._draft
+            preview = None
+            if (prepared is True and source == "handsfree" and mode == "solo" and draft
+                    and draft.voice_id == voice_id and draft.trip == trip and draft.text == raw == text
+                    and not draft.closed and orchestrator._can_prepare()):
+                preview, orchestrator._draft = draft, None
             await orchestrator.submit_dialogue(text, is_proactive=False, voice_emotion=emo, from_voice=True,
-                                               voice_id=f"{client}:{seq}" if client else "")
+                                               voice_id=voice_id, **({"preview": preview} if preview else {}))
         return res
     finally:
+        if voice_id:
+            orchestrator.discard_draft(voice_id)
         orchestrator._recognizing -= 1
 
 
