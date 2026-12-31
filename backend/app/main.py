@@ -355,7 +355,10 @@ class TrailMateOrchestrator:
         self.gatekeeper.proactivity_level = self._cached_trip_profile["proactivity_level"]
         self._playback: Playback | None = None
         self._dispatching = False
-        self.companion = TripCompanion(settings.db_path, self.active_trip_id)
+        self.companion = TripCompanion(
+            settings.db_path, self.active_trip_id, relationship_enabled=settings.companion_relationship_enabled,
+            musing_persona=self._musing_persona if settings.companion_musing_enabled else None,
+        )
         self.companion.returns.agent_enabled = settings.slow_agent_mode=="active" and "topic_plan" in settings.slow_agent_tasks
         self.gatekeeper.companion = self.companion
         self.parking = ParkingStateManager(settings, self.companion, self.timeline, self.gatekeeper)
@@ -786,7 +789,10 @@ class TrailMateOrchestrator:
         self.vision_scout.reset_session_state()
         self.gps.mock_parked = False
         self.blackboard._load_estimator.reset()
-        self.companion = TripCompanion(settings.db_path, self.active_trip_id)
+        self.companion = TripCompanion(
+            settings.db_path, self.active_trip_id, relationship_enabled=settings.companion_relationship_enabled,
+            musing_persona=self._musing_persona if settings.companion_musing_enabled else None,
+        )
         self.companion.returns.agent_enabled = settings.slow_agent_mode=="active" and "topic_plan" in settings.slow_agent_tasks
         self.gatekeeper.companion = self.companion
         self.gatekeeper.cognition = self.slow_brain.bind_companion(self.companion)
@@ -1187,6 +1193,11 @@ class TrailMateOrchestrator:
                 await asyncio.to_thread(self.working_memory.persist_assistant_turn, record)
         return trunc_info
 
+    def _musing_persona(self):
+        if self.is_moss_active() or self._cached_trip_profile.get("custom_persona_prompt"):
+            return None
+        return self.companion_personality
+
     def is_moss_active(self) -> bool:
         """判断当前座舱是否处于 MOSS (550W) 声线/形象/性格或险段自动接管模式。"""
         hazard_moss = getattr(self, "auto_moss_hazard", False) and (
@@ -1312,6 +1323,10 @@ class TrailMateOrchestrator:
             return False
         if p.priority == "P0":
             return True
+        if p.kind == "personal_thought" and (
+            not self.companion.musing or not self.companion.musing.candidate(self.blackboard, time.monotonic())
+        ):
+            return False
         if p.start_before and (p.section != self.blackboard.current_section or
                                (not p.first_audio and time.monotonic() >= p.start_before)):
             return False
@@ -1366,6 +1381,10 @@ class TrailMateOrchestrator:
         if self.working_memory.ack_sentence(turn_uid, sentence_index, spoken_text):
             if companion := getattr(self, "companion", None):
                 companion.rapport.heard(spoken_text, self.blackboard.trip_day)
+                if musing := getattr(companion, "musing", None):
+                    musing.confirm(spoken_text, self.blackboard.trip_day, time.monotonic())
+                if relationship := getattr(companion, "relationship", None):
+                    relationship.heard(turn_uid, self.blackboard.trip_day, time.monotonic())
             self.follow_up_until = time.monotonic() + 12 if spoken_text.endswith(("？", "?")) else 0.0
         self._finish_playback()
 
@@ -2106,6 +2125,8 @@ class TrailMateOrchestrator:
             prepared_reply = None
             if not is_proactive:
                 user_turn_uid = self.working_memory.append_user_turn(user_text, self.blackboard.trip_day)
+                if relationship := getattr(self.companion, "relationship", None):
+                    relationship.receive(user_turn_uid, user_text, self.blackboard, time.monotonic())
                 # Resolve this one-turn reference for all consumers, preserving the original transcript.
                 user_text = self.companion.resolve_withdrawal(user_text)
                 self.companion.last_subject = ""
@@ -2158,11 +2179,15 @@ class TrailMateOrchestrator:
                     self.parking.state.visit.sunset = False
                     local_reply = "延时摄影目前已关闭，可以在设置里开启。"
                 if not local_reply:
-                    local_reply = self.companion.listen(user_text, self.blackboard, voice_emotion, time.monotonic())
+                    local_reply = self.companion.listen(
+                        user_text, self.blackboard, voice_emotion, time.monotonic(),
+                        continuity_persona=None if use_moss or self._cached_trip_profile.get("custom_persona_prompt")
+                        else ("buddy" if is_male_buddy else self.companion_personality),
+                    )
             elif is_proactive and proactive_kind == "agent_result" and not await agent_service.notice_current():
                 self._generation_finished(True)
                 return
-            elif is_proactive and proactive_kind in ("drive_note", "morning_departure_brief", "sunset_golden_hour", "agent_result", "conversation_return", "cruise_aside", "road_radio", "travel_story", "travel_wish", "parking_alarm", "parking_welcome", "cognition_offer"):
+            elif is_proactive and proactive_kind in ("drive_note", "morning_departure_brief", "sunset_golden_hour", "agent_result", "personal_thought", "conversation_return", "cruise_aside", "road_radio", "travel_story", "travel_wish", "parking_alarm", "parking_welcome", "cognition_offer"):
                 local_reply = user_text
 
             # 1. 极速静默切换快筛拦截 (<5ms)
@@ -2178,7 +2203,7 @@ class TrailMateOrchestrator:
                 local_emotion = "calm" if intent.is_quiet_cmd or reply == "好。" or use_moss else "happy"
                 if not use_moss and self.blackboard.cognitive_load == "low":
                     local_emotion = self.companion.rapport.presence.tone(local_emotion)
-                if is_proactive and proactive_kind in ("agent_result", "conversation_return", "cruise_aside", "travel_story", "cognition_offer"):
+                if is_proactive and proactive_kind in ("agent_result", "personal_thought", "conversation_return", "cruise_aside", "travel_story", "cognition_offer"):
                     local_emotion = "care" if proactive_kind == "cognition_offer" and not use_moss else "calm"
                 await self.broadcast(
                     {
@@ -2377,7 +2402,7 @@ class TrailMateOrchestrator:
 
             async def _on_emotion(emotion: str, brain_provider: str) -> None:
                 nonlocal tone
-                if expressive:
+                if expressive and brain_provider != "local_affect":
                     emotion = presence.tone(emotion)
                 if emotion == "warn" or voice_emotion != "tired":
                     tone = emotion
@@ -3886,6 +3911,8 @@ async def get_cognition_state() -> dict[str, Any]:
     engine = orchestrator.gatekeeper.cognition
     return {"enabled": bool(engine), "initiative": orchestrator.gatekeeper.diagnostics(),
             "preemptions": orchestrator.slow_brain.preemptions,
+            "neko_shadow": orchestrator.slow_brain.shadow.status if orchestrator.slow_brain.shadow else "off",
+            "neko_last_batch_count": orchestrator.slow_brain.shadow.last_saved if orchestrator.slow_brain.shadow else 0,
             **(engine.snapshot(time.monotonic()) if engine else {})}
 
 

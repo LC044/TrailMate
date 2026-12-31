@@ -3,7 +3,8 @@
 import re
 from datetime import datetime
 
-from ..memory.boundaries import allowed, blocked_words
+from ..memory.boundaries import SENSITIVE as PRIVATE
+from ..memory.boundaries import SUPPRESS, allowed, blocked_words
 from ..brain.conversation_return import RISK, SKIP, SUBJECTS
 from .ledger import Conflict, Missing, uid
 
@@ -12,10 +13,6 @@ GOALS = {
     "commitment_review": "核对用户提到的委托、愿望和提醒，不执行操作。",
     "topic_plan": "从用户明确提过的词中选零至三个可以自然接续的话题。",
 }
-SUPPRESS = re.compile(
-    r"(?:别再提|别提|不要再提|别聊|不喜欢|忘掉|忘记|删掉|不想聊|不想看)(?:了|关于)?([^，。！？；、]{1,20})"
-)
-PRIVATE = re.compile(r"密码|密钥|手机号|身份证|住址|病历|用药|血压|[0-9]{6}")
 CATEGORIES = {
     "nickname",
     "experience",

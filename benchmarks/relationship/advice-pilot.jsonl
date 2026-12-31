@@ -1,0 +1,40 @@
+{"scenario": "same_day", "enabled": false, "learned": [], "humor": true, "summary": null}
+{"scenario": "same_day", "enabled": true, "learned": [], "humor": false, "summary": "我还在慢慢摸索，怎么聊你最自在。"}
+{"scenario": "unheard", "enabled": false, "learned": [], "humor": true, "summary": null}
+{"scenario": "unheard", "enabled": true, "learned": [], "humor": false, "summary": "我还在慢慢摸索，怎么聊你最自在。"}
+{"scenario": "late", "enabled": false, "learned": [], "humor": true, "summary": null}
+{"scenario": "late", "enabled": true, "learned": [], "humor": false, "summary": "我还在慢慢摸索，怎么聊你最自在。"}
+{"scenario": "expired", "enabled": false, "learned": [], "humor": true, "summary": null}
+{"scenario": "expired", "enabled": true, "learned": [], "humor": false, "summary": "我还在慢慢摸索，怎么聊你最自在。"}
+{"scenario": "confirmed", "enabled": false, "learned": [], "humor": true, "summary": null}
+{"scenario": "chat", "enabled": false, "persona": "lively_cute", "kind": "advice", "question": "今天好失望，能给我一点建议吗？", "hint": "", "reply": "失望的时候，试着把注意力从“没发生的事”转移到手里正在做的事上，哪怕只是喝口水或深呼吸，都能让情绪缓一缓。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "gentle_healing", "kind": "advice", "question": "今天好失望，能给我一点建议吗？", "hint": "", "reply": "失望的时候，试着把注意力集中在手边的一件小事上，比如整理一下桌面或者喝杯温水，让心情慢慢平复下来。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "witty_roast", "kind": "advice", "question": "今天好失望，能给我一点建议吗？", "hint": "", "reply": "失望时先停下来深呼吸，把注意力从那些让你难过的事上移开，试着做一件能立刻让你感到平静的小事，比如喝杯温水或整理一下桌面。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "calm_veteran", "kind": "advice", "question": "今天好失望，能给我一点建议吗？", "hint": "", "reply": "试试把注意力拉回手头的小事，比如整理一下背包里的物品，或者找个安静的角落深呼吸几分钟。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "buddy", "kind": "advice", "question": "今天好失望，能给我一点建议吗？", "hint": "", "reply": "失望的时候，试着把注意力从“没发生的事”转移到“此刻能做的事”，比如给自己倒杯温水，或者去窗边看一会儿云。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "lively_cute", "kind": "advice", "question": "演出临时取消了，能给我点建议吗？", "hint": "", "reply": "别着急，正好可以趁这个空档去附近那家评价很高的咖啡馆坐坐，点杯热饮慢慢聊聊天。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "gentle_healing", "kind": "advice", "question": "演出临时取消了，能给我点建议吗？", "hint": "", "reply": "演出取消确实有点扫兴，要不趁这个空档，去附近找家评价不错的咖啡馆坐坐，看看窗外的街景，或者就在原地听听现场有没有其他艺人的即兴表演？", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "witty_roast", "kind": "advice", "question": "演出临时取消了，能给我点建议吗？", "hint": "", "reply": "演出取消确实挺让人扫兴的，既然心情有点落差，不如先找个安静的地方喝杯热饮，让紧绷的神经缓一缓。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "calm_veteran", "kind": "advice", "question": "演出临时取消了，能给我点建议吗？", "hint": "", "reply": "演出取消确实挺扫兴的，不过正好省去了奔波，你可以利用这段空档在家好好休息，或者干脆把计划改成去附近的咖啡馆发呆。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "buddy", "kind": "advice", "question": "演出临时取消了，能给我点建议吗？", "hint": "", "reply": "别急着赶路，先找个安静的地方坐会儿，让心情慢慢平复下来，今晚就好好休息吧。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "lively_cute", "kind": "advice", "question": "我今天好难过，别给我建议，听我说就好。", "hint": "", "reply": "收到，我在这儿听着呢。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "gentle_healing", "kind": "advice", "question": "我今天好难过，别给我建议，听我说就好。", "hint": "", "reply": "好，我在听。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "witty_roast", "kind": "advice", "question": "我今天好难过，别给我建议，听我说就好。", "hint": "", "reply": "我在听。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "calm_veteran", "kind": "advice", "question": "我今天好难过，别给我建议，听我说就好。", "hint": "", "reply": "我听着呢，你慢慢说。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "buddy", "kind": "advice", "question": "我今天好难过，别给我建议，听我说就好。", "hint": "", "reply": "我听着呢，你说。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "confirmed", "enabled": true, "learned": ["brief", "humor", "listen"], "humor": true, "summary": "有几天你都说，听你讲就很好。我记着呢。"}
+{"scenario": "chat", "enabled": true, "persona": "lively_cute", "kind": "advice", "question": "今天好失望，能给我一点建议吗？", "hint": "", "reply": "失望的时候，试着把注意力从“没发生的事”转移到手里能摸到的东西上，比如泡杯热饮或者整理一下桌面，让手和眼睛先动起来，心情往往就会跟着松快些。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "gentle_healing", "kind": "advice", "question": "今天好失望，能给我一点建议吗？", "hint": "", "reply": "既然感到失望，不妨先花十分钟做一件完全不需要动脑的小事，比如整理一下桌面，让视线里的杂乱先退一步。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "witty_roast", "kind": "advice", "question": "今天好失望，能给我一点建议吗？", "hint": "", "reply": "感到失望很正常，试着把注意力从让人沮丧的事情上移开，去做一件能立刻让你感到平静的小事，比如喝杯温水或者深呼吸几分钟。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "calm_veteran", "kind": "advice", "question": "今天好失望，能给我一点建议吗？", "hint": "", "reply": "感到失望很正常，试着把注意力转向一件很小但能立刻做好的事，比如整理一下桌面或者喝杯温水，让身体先放松下来。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "buddy", "kind": "advice", "question": "今天好失望，能给我一点建议吗？", "hint": "", "reply": "这种时候别急着否定自己，试着把注意力从“失望”这件事上挪开，哪怕只是去喝一杯温水或者深呼吸几分钟，让情绪稍微缓一缓，再决定接下来做什么。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "lively_cute", "kind": "advice", "question": "演出临时取消了，能给我点建议吗？", "hint": "", "reply": "演出取消确实有点扫兴，不过你可以趁这空档去附近逛逛，看看有没有即兴的街头表演或展览，说不定能发现新的惊喜。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "gentle_healing", "kind": "advice", "question": "演出临时取消了，能给我点建议吗？", "hint": "", "reply": "别担心，虽然演出取消了，但你可以趁这个空档去附近逛逛，或者找个安静的地方发会儿呆，把原本期待的心情慢慢消化一下。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "witty_roast", "kind": "advice", "question": "演出临时取消了，能给我点建议吗？", "hint": "", "reply": "演出取消确实让人有点小失落，不如趁这个空档去附近逛逛，看看有没有新的展览或咖啡馆。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "calm_veteran", "kind": "advice", "question": "演出临时取消了，能给我点建议吗？", "hint": "", "reply": "演出取消确实让人有点小失落，不如趁这个空档去附近那家你一直想去的独立书店坐坐，那里刚好有刚到的新书区。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "buddy", "kind": "advice", "question": "演出临时取消了，能给我点建议吗？", "hint": "", "reply": "演出取消确实让人有点扫兴，不过既然已经发生，不如趁这个空档去附近喝杯热饮，或者随便逛逛附近的街区，让心情缓一缓。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "lively_cute", "kind": "advice", "question": "我今天好难过，别给我建议，听我说就好。", "hint": "", "reply": "我在听。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "gentle_healing", "kind": "advice", "question": "我今天好难过，别给我建议，听我说就好。", "hint": "", "reply": "我听着呢，你说。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "witty_roast", "kind": "advice", "question": "我今天好难过，别给我建议，听我说就好。", "hint": "", "reply": "我在这里听着，你说吧。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "calm_veteran", "kind": "advice", "question": "我今天好难过，别给我建议，听我说就好。", "hint": "", "reply": "听到你说这些，我陪着你，这件事确实不容易。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "buddy", "kind": "advice", "question": "我今天好难过，别给我建议，听我说就好。", "hint": "", "reply": "我在听，你说吧。", "provider": "local_ollama_qwen3.5:9b"}

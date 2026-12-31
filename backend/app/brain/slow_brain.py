@@ -11,21 +11,24 @@ import asyncio
 import hashlib
 import json
 import re
+import sqlite3
 import time
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 from openai import AsyncOpenAI
 
-from ..roadbook.weather import weather_brief
 from ..blackboard import WorldStateBlackboard
 from ..config import Settings
 from ..llm_usage import complete_chat
 from ..memory import CapsuleService, MemoryRecallEngine, WorkingMemory
 from ..memory.boundaries import PRIVATE, REVERSE, withdrawal
 from ..roadbook import RoadbookRepository
-from .llm_router import LLMRouterManager, _needs_system_proxy, _should_disable_reasoning
+from ..roadbook.weather import weather_brief
 from .cognition import Cognition
+from .llm_router import LLMRouterManager, _needs_system_proxy, _should_disable_reasoning
+from .neko_shadow import Shadow
 
 NICKNAME_PATTERNS = [
     re.compile(r"(?:管|叫|给)?(?:这台|咱这|我们的|这辆)?(?:车|旅行者|捷途|座驾|爱车)[^\n，。！？]{0,6}(?:叫|起名|外号)[“\"『']?([\u4e00-\u9fffA-Za-z0-9]{2,8})[”\"』']?"),
@@ -54,6 +57,13 @@ IMPLICIT_EPISODE_KEYWORDS = (
 )
 
 
+def agent_reviews(cfg):
+    return (
+        getattr(cfg, "slow_agent_mode", "off") == "active"
+        and "memory_review" in {kind.strip() for kind in cfg.slow_agent_tasks.split(",")}
+    )
+
+
 class SlowBrain:
     def __init__(
         self,
@@ -75,6 +85,7 @@ class SlowBrain:
         self._resolve_local_model = resolve_local_model
         self.llm_router = llm_router or LLMRouterManager(cfg)
 
+        self.shadow = None
         self.companion = None
         self.cognition: Cognition | None = None
         self._inference_lock = asyncio.Lock()
@@ -96,6 +107,15 @@ class SlowBrain:
         if self.cognition and self.cognition.planner:
             self.cognition.planner.closed = True
         self.companion = companion
+        self.shadow = None
+        if companion:
+            companion.continuity_enabled = False
+        if companion and getattr(self.cfg, "neko_shadow_enabled", False) and not agent_reviews(self.cfg):
+            try:
+                self.shadow = Shadow(companion)
+                companion.continuity_enabled = getattr(self.cfg, "neko_continuity_enabled", False) is True
+            except sqlite3.Error:
+                pass
         self.cognition = Cognition(
             companion, self.cfg.fatigue_driving_minutes,
             self._rank_offers if self.cfg.cognition_model_enabled else None,
@@ -141,6 +161,8 @@ class SlowBrain:
                     if self.companion:
                         await asyncio.to_thread(self.companion.reflect, self.blackboard.trip_day)
                     await self.consolidate_recent_dialogue()
+                    if self.shadow and not agent_reviews(self.cfg):
+                        await self.shadow.run(self)
                     engine = self.cognition
                     bb = self.blackboard
                     if (self.companion and engine and self.can_prepare_chat()
@@ -262,10 +284,7 @@ class SlowBrain:
         # 4. 可选大模型细粒度记忆抽取（仅当存在多轮闲聊且规则未命中时轻量调用）
         # Agent review has its own per-trip cursor, including a separate opt-out.
         # Never send those same turns to a second background model.
-        agent_review = (
-            getattr(self.cfg, "slow_agent_mode", "off") == "active"
-            and "memory_review" in {kind.strip() for kind in self.cfg.slow_agent_tasks.split(",")}
-        )
+        agent_review = agent_reviews(self.cfg) or getattr(self.cfg, "neko_shadow_enabled", False)
         if (use_llm_enhancement and not agent_review and len(eligible) >= 2 and len(eligible) == len(user_turns)
                 and (capsules_added + memories_added) == 0):
             if self.dialogue_busy() or time.monotonic() < self._paused_until:
@@ -294,6 +313,7 @@ class SlowBrain:
 
     async def _complete_background_task(
         self, prompt: str, temperature: float = 0.3, max_tokens: int = 200, local_only: bool = False,
+        shadow_guard=None,
     ) -> tuple[str, bool]:
         session = self.companion
         epoch = self._epoch
@@ -301,7 +321,10 @@ class SlowBrain:
             if (session is not self.companion or epoch != self._epoch or self.dialogue_busy()
                     or time.monotonic() < self._paused_until):
                 return "", False
-            self._request = asyncio.create_task(self._request_background(prompt, temperature, max_tokens, local_only))
+            if shadow_guard and not shadow_guard():
+                return "", False
+            extra = {"shadow": True} if shadow_guard else {}
+            self._request = asyncio.create_task(self._request_background(prompt, temperature, max_tokens, local_only, **extra))
             try:
                 result = await self._request
                 return result if epoch == self._epoch else ("", False)
@@ -318,16 +341,20 @@ class SlowBrain:
         temperature: float = 0.3,
         max_tokens: int = 200,
         local_only: bool = False,
+        *,
+        shadow: bool = False,
     ) -> tuple[str, bool]:
         """
         按 `background` (慢脑后台省钱槽) 路由执行低频异步生成：
         - 默认 `local_only` 直接调用本地免费模型（0 云端费用）；
         - 若用户配置了免费/低价云端 Flash 模型或复用主模型，则优先走该云端槽，失败无缝降级本地。
         """
+        if shadow and self.blackboard.network_tier != "L1":
+            return "", False
         cloud_ep = None if local_only else self.llm_router.resolve_cloud_endpoint("background", network_tier=self.blackboard.network_tier)
         if cloud_ep is not None:
             try:
-                async with httpx.AsyncClient(trust_env=_needs_system_proxy(cloud_ep.base_url), timeout=cloud_ep.timeout_sec) as hc:
+                async with httpx.AsyncClient(trust_env=_needs_system_proxy(cloud_ep.base_url), timeout=25 if shadow else cloud_ep.timeout_sec) as hc:
                     client = AsyncOpenAI(
                         api_key=cloud_ep.api_key,
                         base_url=cloud_ep.base_url,
@@ -340,7 +367,11 @@ class SlowBrain:
                         "temperature": temperature,
                         "max_tokens": max_tokens,
                     }
-                    if _should_disable_reasoning(cloud_ep.model):
+                    if shadow and "deepseek" in cloud_ep.model.lower():
+                        c_kwargs["extra_body"] = {"thinking": {"type": "disabled"}}
+                    elif shadow and "minimax" in cloud_ep.model.lower():
+                        c_kwargs.update(reasoning_effort="low", max_tokens=8192)
+                    elif _should_disable_reasoning(cloud_ep.model):
                         c_kwargs["reasoning_effort"] = "none"
                     r = await complete_chat(
                         client, c_kwargs, task="background", route="local" if cloud_ep.is_local else "cloud",
@@ -355,7 +386,9 @@ class SlowBrain:
         try:
             loc_model = await self._resolve_local_model()
             loc_ep = self.llm_router.resolve_local_endpoint("background", resolved_local_model=loc_model)
-            async with httpx.AsyncClient(trust_env=False, timeout=6.5) as hc:
+            if shadow and urlsplit(loc_ep.base_url).hostname not in {"localhost", "127.0.0.1", "::1"}:
+                return "", False
+            async with httpx.AsyncClient(trust_env=False, timeout=15 if shadow else 6.5) as hc:
                 client = AsyncOpenAI(
                     api_key=loc_ep.api_key,
                     base_url=loc_ep.base_url,

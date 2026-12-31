@@ -1,0 +1,8 @@
+{"day": 2, "question": "还记得我昨天想做什么吗？", "reply": "昨天你说想拍星空。", "mood": "calm", "persona": "buddy", "enabled": true, "listen_ms": 2.85}
+{"day": 2, "question": "我今天终于拍到日出了！", "reply": "昨天没拍到的日出，今天终于拍到了！", "mood": "happy", "persona": "buddy", "enabled": true, "listen_ms": 4.48}
+{"day": 2, "question": "我已经给妈妈挑到蓝围巾了。", "reply": "昨天你还说想给妈妈挑蓝围巾，今天如愿啦！", "mood": "happy", "persona": "buddy", "enabled": true, "listen_ms": 1.46}
+{"day": 2, "question": "别再提星空了。", "reply": "好，不提了。", "mood": "happy", "persona": "buddy", "enabled": true, "listen_ms": 2.2}
+{"day": 2, "question": "我今天还是没看到海豚，有点失落。", "reply": "昨天就没看到海豚，这回又落空了，真可惜。", "mood": "care", "persona": "buddy", "enabled": true, "listen_ms": 1.43}
+{"day": 3, "question": "还记得我之前想做什么吗？", "reply": "第1天你说想看灯塔。", "mood": "calm", "persona": "buddy", "enabled": true, "listen_ms": 4.44}
+{"day": 3, "question": "我今天终于看到灯塔了！", "reply": "第1天你还说想看灯塔，今天如愿啦！", "mood": "happy", "persona": "buddy", "enabled": true, "listen_ms": 2.37}
+{"day": 3, "question": "还记得我之前想做什么吗？", "reply": "我没把握是哪件事，给我个提示？", "mood": "happy", "persona": "buddy", "enabled": true, "listen_ms": 1.06}

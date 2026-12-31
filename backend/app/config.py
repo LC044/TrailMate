@@ -36,6 +36,14 @@ class Settings(BaseSettings):
     llm_bg_api_key: str = ""
     llm_bg_base_url: str = ""
     llm_bg_model: str = ""
+    companion_relationship_enabled: bool = False
+    companion_musing_enabled: bool = False
+    companion_affect_enabled: bool = False
+    neko_shadow_enabled: bool = False
+    neko_continuity_enabled: bool = False
+    neko_allow_cloud: bool = False
+    neko_python: str = ""
+    neko_source: str = ""
     slow_agent_mode: str = "off"
     slow_agent_tasks: str = "quick_lookup,guide_analysis,route_plan,memory_review,commitment_review,topic_plan,daily_review,artifact_job"
     slow_agent_allow_cloud: bool = False

@@ -1,6 +1,12 @@
 """Conversational cues for the local companion. No model or network dependencies."""
 import re
 
+from ..companion_core.cues import (
+    ADVICE as ADVICE, CHANGE_TOPIC as CHANGE_TOPIC, EXPLAIN as EXPLAIN,
+    HURT as HURT, JOY as JOY, LISTEN as LISTEN, LOSS as LOSS,
+    PLAY as PLAY, SELF as SELF, current_topic as current_topic, voice_cue as voice_cue,
+)
+
 OPENING = "【旅伴闲聊】"
 # Each row is a different subject. Each column gives it a different conversational angle.
 TOPICS = (
@@ -119,37 +125,12 @@ def topic_plan(history, day, preference, unanswered, jokes, interests=None):
 
 
 # Match a specific conversational need rather than labeling the driver's mood.
-LISTEN = re.compile(r"还没缓过来|让我缓缓|别劝|别.*讲道理|别.*上课|别分析|别替|不想听|不想聊|听我说|吐个槽|陪我待|不需要建议|别给.*方案")
-HURT = re.compile(
-    r"白跑|全糊了|泡汤了|停航了|全说下次|别替.*分析|陪我待|没人想起|没人记得|被忘|拒信|临时加班|没有人记得|没人回|没赶上|落空|泡汤|被放鸽子|没等来|忘了.*我|不重要|算了吧|白忙|没通过|没等到|没来|还真以为|被撤|想家|孤单|孤独|气笑|再也看不到|推翻|没算|没有我|没拆|取消(?!.*(?:提醒|闹钟|导航|任务|订单))|不理我|被拒|好消息.*群|又落选|好失望|难过|空落落"
-)
-PLAY = re.compile(r"从明天开始.*拖延|每次.*准|内心独白|吐槽一句|调侃|接个?梗|开个玩笑|笑话|谈崩|求饶|闹钟.{0,6}谈|键盘上|起了个大早|买书.*读书|省钱.*买|忍不住.*冰箱")
-EXPLAIN = re.compile(r"怎么比|为什么会|为什么|怎么回事|原理|怎么解释|解释一下|什么原因|是.*还是.*问题")
-JOY = re.compile(r"终于|太开心|拿奖|夸我|好消息|我成功|高兴|太棒|成就感爆棚")
-SELF = re.compile(r"你是谁|你叫什么|你自己.{0,3}名字")
-LOSS = re.compile(r"去世|离世|过世|走了好多年|再也见不到|(?:人|他|她|爸|妈|爷爷|奶奶|外婆|外公).{0,5}不在了")
-
-
-def voice_cue(text):
-    if LOSS.search(text) or re.fullmatch(r"(?:真好|真棒|行啊)[，, ]*.*挺好的[。！]?", text):
-        return "倾听"
-    if SELF.search(text):
-        return "身份"
-    if JOY.search(text) and not HURT.search(text) and not LISTEN.search(text):
-        return "喜悦"
-    if LISTEN.search(text) or HURT.search(text):
-        return "倾听"
-    if PLAY.search(text):
-        return "玩笑"
-    if EXPLAIN.search(text):
-        return "解释"
-    return "闲聊"
-
-
 def feeling_detail(text):
     """Use the user's concrete loss or contrast as an anchor, never infer a diagnosis."""
     if LOSS.search(text):
         return "这一刻的重点是想念，先回应缺席的那个人和分享不了的遗憾，不道喜，不假装认识他，不猜发生了什么。"
+    if re.search("笑|开心不起来",text) and re.search("难受|不开心|难过|笑不出来|开心不起来",text):
+        return "顺着他说的难受回应，不解释他的笑，不追问原因，不劝哭，不虚构肢体接触。"
     if re.search("好消息|分享|群里", text):
         return "分享喜悦却没有得到回应，先接住那个好消息，表示你愿意听，不评价群里的人。"
     if re.search("没算|算上我|没有我|意见|被忽略", text):
@@ -163,7 +144,9 @@ def feeling_detail(text):
 
 def style_for_turn(text, previous):
     mode = voice_cue(text)
-    if mode == "倾听":
+    if mode == "求建议":
+        cue = "用“可以先把”或“不妨把”开头，说清这件事里哪两件事可以分开看，四十字以内。只讲看法，不需要实际行动。"
+    elif mode == "倾听":
         cue = (
             "对方可能在说反话，温柔地陪着，不跟着嘲讽。挑出原话里最在意的一点，"
             "像朋友私下发来的语音，回应他投入的时间、期待或遗憾。别只复述结果，别断言他在想什么。"
@@ -241,8 +224,19 @@ DISMISSIVE = re.compile(
 def check_short_reply(text, reply, previous):
     mode = voice_cue(text)
     line = re.sub(r"^(?:哈哈[，,！! ]*|看来[，, ]*)", "", reply).strip() or reply
+    if mode == "求建议":
+        reply = re.sub(r"[，,](?:只给一个思考角度|只陈述这个角度|只讲看法无需行动|只讲看法，不需要实际行动)[。！!]*$", "。", reply)
+        if re.search(r"(?:不必|不用|别)急着.{0,4}(?:建议|方法|答案|方案)|需要休息|观察周围|附近|那家|路边|书店|商场|咖啡|出门|走走|逛|喝|背包|手机|视频|车窗|整理|写下|闭眼|看看|深呼吸|点份|现场录音|电影|在家|开车|下车|查一|搜一|换道|变道|超车|方向盘|停车|靠边", reply):
+            if "取消" in text:
+                return "把原来的期待和这次变动分开看，计划可以改，喜欢的事还可以留到下次。"
+            return "先把这件事和对自己的评价分开，一次没如愿，不等于你做得不好。"
+        return reply
     # Mixed feelings: don't let an achievement obscure grief or a lost opportunity.
     if mode == "倾听":
+        if "笑" in text and re.search("难受|不开心|难过|笑不出来", text) and re.search(
+            r"掩饰|假装|强颜|硬撑|想哭|哭出来|笑.{0,6}(?:因为|为了)|肩膀", reply
+        ):
+            return "嗯，刚才笑了，现在也还是不好受啊。"
         if re.search("还没缓过来|让我缓缓", text) and not re.search("怎么|为什么|咋办", text):
             return "嗯，慢慢来。" if "嗯，慢慢来。" not in previous else "好，我在。"
         if re.sub(r"[^一-鿿a-zA-Z0-9]", "", reply) == re.sub(r"[^一-鿿a-zA-Z0-9]", "", text) and not LOSS.search(text):
@@ -283,8 +277,8 @@ def check_short_reply(text, reply, previous):
                 return "那么多心思花进去了，换这个结果，真替你委屈。"
     if mode == "玩笑" and not UNFRIENDLY.search(reply):
         # Avoid carrying the sunrise example from the persona card into unrelated jokes.
-        if ("闹钟" in text and re.search("日出|太阳", line)
-                and not re.search("日出|太阳|天亮|早起|天气|晴天|晒", text)):
+        if ("闹钟" in text and re.search("日出|太阳|呼噜|打鼾", line)
+                and not re.search("日出|太阳|天亮|早起|天气|晴天|晒|呼噜|打鼾", text)):
             options = ("这闹钟把贪睡功能用在自己身上了。", "它还挺准，每天准时迟到。")
             return next((s for s in options if s not in previous), options[-1])
         # Stop at a complete setup and punch line instead of explaining the joke.

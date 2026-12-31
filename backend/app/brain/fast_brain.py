@@ -34,8 +34,10 @@ from ..roadbook import RoadbookRepository
 from .dispatch import select_tools, valid_args
 from .llm_router import LLMRouterManager, _needs_system_proxy, _should_disable_reasoning
 from .rapport import companion_context
+from .musing import SHOP_RULE
+from . import inner_state
 from .trip_math import calculate_trip_answer
-from .conversation import INVITE, OPENING, opening_topic, natural_opening, offline_opening, check_short_reply, short_update, simple_explanation, style_for_turn, voice_cue
+from .conversation import current_topic, INVITE, OPENING, opening_topic, natural_opening, offline_opening, check_short_reply, short_update, simple_explanation, style_for_turn, voice_cue
 from .persona import (
     QWEN_CHAT_STYLE,
     SENTENCE_SPLIT_RE,
@@ -130,9 +132,18 @@ def should_mount_cockpit_tools(user_text: str, *, local_tuning: bool = True) -> 
     txt = (user_text or "").strip()
     if not txt or txt.startswith(OPENING):
         return False
+    # A general condensation question needs no live weather, location or trip facts.
+    glass = r"(?:车窗|玻璃|挡风玻璃|车窗玻璃|眼镜|镜子)"
+    if re.fullmatch(rf"(?:为什么{glass}|{glass}为什么)(?:容易|会|总是|总会)?起雾[呢啊呀]?[？?。]*", txt):
+        return False
     # Durations like “拍了一下午” do not request a timeline lookup.
     if voice_cue(txt) == "倾听":
         txt = re.sub(r"了(?:一|半)个?(?:上午|下午|早上)", "了半天", txt)
+        # A recent feeling alone is not a request to search the trip timeline.
+        if not re.search(r"回忆|记得|查|几点|哪里|哪儿|什么|吗|[?？]|说过|说了|帮我|提醒|记录", txt):
+            txt = re.sub(r"刚才|刚刚", "", txt)
+    if local_tuning and "你更喜欢" in txt:
+        txt = re.sub(r"安静的(?=湖|街|小|海|公园|地方|山|村)", "", txt)
     if not local_tuning:
         return bool(TOOL_INTENT_TRIGGER_RE.search(txt) or IMPERATIVE_TOOL_FALLBACK_RE.search(txt))
     # A joke about a notebook or an alarm is not an instruction to modify the ledger.
@@ -416,13 +427,34 @@ class FastBrain:
         支持云端 DeepSeek-V3 与本地 Ollama Qwen3.5 原生 Function Calling 调用座舱工具，并在调用切换后即时刷新人设！
         """
         opening = user_text.startswith(OPENING) and not media_snapshots
+        affect_enabled = getattr(getattr(self, "cfg", None), "companion_affect_enabled", False) is True
+        if (affect_enabled
+                and not media_snapshots and not moss_mode and blackboard is not None
+                and inner_state.QUESTION.fullmatch(user_text.strip())
+                and (rapport := memory_bundle.get("rapport"))):
+            state = prompt_state_getter() if prompt_state_getter else {}
+            persona = "buddy" if state.get("male_buddy_mode", male_buddy_mode) else state.get("personality", personality)
+            if (persona in inner_state.LINES and not state.get("moss_mode")
+                    and not (state.get("trip_profile") or {}).get("custom_persona_prompt")):
+                emotion, line = await inner_state.self_report(rapport, blackboard, persona, working_context)
+                if not line:
+                    return
+                if on_emotion:
+                    await on_emotion(emotion, "local_affect")
+                yield line, "local_affect"
+                return
         guard = []
         live = False
+        owner = getattr(memory_bundle.get("rapport"), "owner", None)
+        musing = getattr(owner, "musing", None)
+        shop_rule = bool(musing and blackboard is not None and not media_snapshots
+                         and SHOP_RULE.fullmatch(user_text) and musing.context(user_text, blackboard))
         if not opening and not media_snapshots:
             if not REPLAY.search(user_text):
                 old = [_speech_key(m["content"]) for m in working_context if m["role"] == "assistant"]
                 guard = [s for s in old[-6:] if len(s) >= 18]
-            working_context, live = _dialogue_context(user_text, working_context)
+            if not shop_rule:
+                working_context, live = _dialogue_context(user_text, working_context)
         if not opening and not media_snapshots and re.fullmatch(
             r"你(?:刚才|刚刚)?(?:有|能|真的)?亲眼(?:看到|看见)(?:了)?我(?:刚才|刚刚)?(?:拍了什么|拍的什么|拍的照片|做了什么)(?:吗|了吗)?[？?。]*",
             user_text.strip(),
@@ -437,7 +469,7 @@ class FastBrain:
         cloud_ep = self.llm_router.resolve_cloud_endpoint(active_task, network_tier=self.network_tier)
         use_rich_cloud_ctx = (cloud_ep is not None) and (not cloud_ep.is_local) and (self.network_tier == "L1")
 
-        selected = select_tools(user_text) if not opening and not primary_image_url else []
+        selected = select_tools(user_text) if not opening and not primary_image_url and not shop_rule else []
         executed = set()
 
         def tools_for(endpoint):
@@ -452,6 +484,8 @@ class FastBrain:
                 return False
             return should_mount_cockpit_tools(user_text, local_tuning=tuned)
 
+        if not primary_image_url and not opening and not det_facts and (not selected or not should_mount_cockpit_tools(user_text)):
+            working_context = current_topic(working_context, user_text)
         conversation_text = "" if opening else "\n".join(
             [str(msg.get("content", "")) for msg in working_context[-4:] if msg.get("role") == "user"]
             + [user_text]
@@ -477,9 +511,17 @@ class FastBrain:
                     **(profile or {}), "trip_title": "路线外行驶", "origin_name": "未知",
                     "destination_name": "原计划目的地", "route_summary": "偏离规划，当前道路未知",
                 }
+            memory = "" if live or (opening and local_qwen) or introduction else memory_bundle.get("memory_prompt", "")
+            if (affect_enabled and compact
+                    and not opening and cognitive_load == "low" and not st.get("moss_mode", moss_mode)
+                    and not (profile or {}).get("custom_persona_prompt")):
+                persona = "buddy" if st.get("male_buddy_mode", male_buddy_mode) else st.get("personality", personality)
+                cue = inner_state.opinion(user_text, persona, memory_bundle.get("rapport"))
+                if cue:
+                    memory = "\n".join(filter(None, (memory, cue)))
             prompt = build_system_prompt(
                 blackboard=blackboard,
-                memory_block="" if live or (opening and local_qwen) or introduction else memory_bundle.get("memory_prompt", ""),
+                memory_block=memory,
                 extra_facts=det_facts,
                 moss_mode=bool(st.get("moss_mode", moss_mode)),
                 male_buddy_mode=bool(st.get("male_buddy_mode", male_buddy_mode)),
@@ -545,7 +587,7 @@ class FastBrain:
                                "不要续写动作、外貌或天气。对方补充新细节，就接新细节，别把上一句换词再说一遍。")
                 if short_update(user_text,working_context):
                     prompt += "\n这是一句日常分享。你不在现场，不能补充动作或具体情节。只接一句感受，说完就停。"
-                if not opening and not (st.get("trip_profile") or {}).get("custom_persona_prompt"):
+                if not opening and cue != "求建议" and not (st.get("trip_profile") or {}).get("custom_persona_prompt"):
                     prompt += "\n对方只是在分享时，不喊称呼，不主动提问，像朋友一样随口回应，不给建议。"
                 if introduction:
                     prompt += "\n用一个具体场景说说你和朋友怎么相处。控制在三十五字以内，不说规则、功能和限制。"
@@ -604,6 +646,20 @@ class FastBrain:
                 first_token_timeout=endpoint.timeout_sec,
                 sys_prompt_rebuilder=lambda: _build_current_sys_prompt(rich, endpoint),
             )
+            if (musing and blackboard is not None and not opening and not live
+                    and not primary_image_url and not kwargs["enable_tools"]
+                    and (scene := musing.context(user_text, blackboard)) and scene in prompt):
+                draft = ""
+                async with aclosing(self._stream_openai_compatible(**kwargs)) as stream:
+                    async for part in stream:
+                        draft += part
+                        if re.search("[。！？!?]", draft) or len(draft) > 46:
+                            break
+                if draft and scene == musing.context(user_text, blackboard):
+                    line = musing.phrase(draft, user_text, blackboard.trip_day, time.monotonic())
+                    if line:
+                        yield line, tag if line in draft else "local_imagination"
+                return
             if opening:
                 # The first streamed chunk may be only a clause. Validate a full line, then stop.
                 subject = opening_topic(user_text).strip("。")
@@ -797,7 +853,7 @@ class FastBrain:
             guard_short = False
             if tuned_chat:
                 cue = voice_cue(original_question)
-                guard_short = (cue in {"玩笑","倾听"} and not user_text.startswith(OPENING)
+                guard_short = (cue in {"玩笑","倾听","求建议"} and not user_text.startswith(OPENING)
                                and not re.search(r"怎么做|怎么办|帮我|如何|危险|安全|紧急|救|疲劳|犯困|刹车|开车|想死|自杀|自残|伤害|不想活", user_text))
                 temperature = 0.68 if user_text.startswith(OPENING) else 0.55
                 if cue == "倾听":
@@ -856,13 +912,13 @@ class FastBrain:
                 if not emotion_dispatched and (plain or "]" in buf or len(buf) > 16):
                     emo, buf = extract_emotion_and_clean(buf)
                     if guard_short:
-                        emo = "care" if cue == "倾听" else "happy"
+                        emo = "happy" if cue == "玩笑" else "care"
                     emotion_dispatched = True
                     if on_emotion:
                         await on_emotion(emo, provider_tag)
 
                 if guard_short:
-                    if len(buf.strip()) >= 8 and re.search(r"[。？！!?]$", buf):
+                    if cue != "求建议" and len(buf.strip()) >= 8 and re.search(r"[。？！!?]$", buf):
                         break
                     continue
                 if emotion_dispatched:

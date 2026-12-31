@@ -13,6 +13,9 @@ from .conversation_return import ConversationReturn
 from .gatekeeper import ProactiveCandidate
 from .presence import PHRASES, QUIET, RISK
 from .rapport import Rapport
+from .relationship import ASK, Relationship
+from . import continuity
+from .musing import Musing
 
 
 class TripCompanion:
@@ -28,10 +31,13 @@ class TripCompanion:
         "给今天留一张傍晚的照片",
     )
 
-    def __init__(self, db: Path, trip: str):
+    def __init__(self, db: Path, trip: str, *, relationship_enabled=False, musing_persona=None):
         self.db, self.trip = db, trip
+        self.continuity_enabled = False
         self.rapport = Rapport(self)
+        self.relationship = Relationship(self) if relationship_enabled else None
         self.returns = ConversationReturn(self)
+        self.musing = Musing(self, musing_persona) if musing_persona else None
         self.last_subject = ""
         self.radio = False
         self.next_radio = 0.0
@@ -114,16 +120,28 @@ class TripCompanion:
             return "忘掉" + self.last_subject
         return text
 
-    def listen(self, text, bb, emotion, now):
+    def listen(self, text, bb, emotion, now, *, continuity_persona="buddy"):
         is_question = bool(
             re.search(r"[？?]|(?:吗|么|啥|什么|能不能|怎么看)[。！ ]*$", text)
         )
         text = text.removeprefix("(车主声音略显疲惫) ").strip(" ，。！？!?~")
         text = self.resolve_withdrawal(text)
+        if self.musing and not is_question and bb.trip_id == self.trip and self.musing.forget_design(text):
+            return "好，这个配色就不留了。"
+        if self.relationship and not is_question and bb.trip_id == self.trip:
+            if reply := self.relationship.forget(text):
+                if self.musing:
+                    self.musing.clear()
+                return reply
         pref = re.fullmatch(r"我(?:喜欢|不喜欢|偏爱|爱喝|爱听)([^，。！？]{2,20})", text)
         self.last_subject = pref[1] if pref else ""
+        muted = tuple(self.rapport.state["muted"])
         self.rapport.observe(text, bb.trip_day)
+        if self.relationship and tuple(self.rapport.state["muted"]) != muted:
+            self.relationship.refresh()
         if PRIVATE.search(text) or withdrawal(text):
+            if self.musing:
+                self.musing.clear()
             self.returns.clear()
             if PRIVATE.search(text):
                 return "好，这件事不再拿来聊。" if withdrawal(text) else "好，这句话不提炼成偏好。"
@@ -136,8 +154,16 @@ class TripCompanion:
         if QUIET.fullmatch(text) or presence.current(now) == "care":
             self.game = None
         if QUIET.fullmatch(text):
+            if self.musing:
+                self.musing.clear()
             self.quiet_until = max(self.quiet_until, now + 900)
             return "好。"
+        if self.musing:
+            if reply := self.musing.listen(text, bb, now, continuity_persona, is_question):
+                return reply
+        if (self.relationship and ASK.fullmatch(text) and bb.cognitive_load == "low"
+                and not bb.quiet_remaining_min and now >= self.rest_until and bb.trip_id == self.trip):
+            return self.relationship.describe(bb.trip_day)
         if text in ("重置聊天兴趣", "恢复聊天兴趣"):
             self.returns.clear()
             with connect_memory_db(self.db) as conn:
@@ -258,10 +284,14 @@ class TripCompanion:
                 self.last_subject = tag
                 self.save(bb.trip_day, "thread", tag, text[:90])
                 self.save(bb.trip_day, "origin", tag, bb.current_section or "")
+        if self.continuity_enabled and continuity_persona and emotion != "tired":
+            return continuity.respond(self, text, bb, now, is_question, continuity_persona)
         return None
 
-    def postcard(self, day):
-        with connect_memory_db(self.db) as conn:
+    def postcard(self, day, *, timing=False):
+        with connect_memory_db(self.db, nonblocking=timing) as conn:
+            if timing:
+                conn.execute("BEGIN")
             start = conn.execute(
                 "SELECT day,body FROM companion_notes WHERE trip_id=? AND kind='goal' AND tag='postcard' "
                 "AND day<=? ORDER BY day DESC LIMIT 1",
@@ -283,8 +313,16 @@ class TripCompanion:
                     (self.trip, start["day"], day),
                 )
             ]
+            extra = {}
+            if timing and len(ids) >= 2:
+                row = conn.execute(
+                    "SELECT event_time FROM timeline_events WHERE trip_id=? AND id=?",
+                    (self.trip, ids[-1]),
+                ).fetchone()
+                extra["progress_at"] = row[0] if row else None
         done = len(ids) == 3
         return {
+            **extra,
             "status": "done" if done else "active",
             "evidence": ids,
             "start": start["day"],
@@ -295,6 +333,8 @@ class TripCompanion:
 
     def reflect(self, day):
         """Rebuild bounded, evidence-linked summaries from this trip during idle time."""
+        if self.musing:
+            self.musing.flush()
         with connect_memory_db(self.db) as conn:
             turns = conn.execute(
                 "SELECT spoken_text FROM dialogue_turns WHERE trip_id=? AND trip_day<=? AND role='user' "

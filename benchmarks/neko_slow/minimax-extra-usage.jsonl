@@ -1,0 +1,8 @@
+{"stage": "ledger", "tokens": [469, 4096], "ms": 30922}
+{"stage": "ledger", "tokens": [469, 1041], "ms": 6235}
+{"stage": "emotion", "tokens": [715, 91], "ms": 1375}
+{"stage": "emotion", "tokens": [715, 109], "ms": 1343}
+{"stage": "emotion", "tokens": [716, 80], "ms": 1000}
+{"stage": "emotion", "tokens": [725, 119], "ms": 1438}
+{"stage": "emotion", "tokens": [720, 101], "ms": 2578}
+{"stage": "emotion", "tokens": [717, 99], "ms": 1109}

@@ -1,0 +1,40 @@
+{"scenario": "same_day", "enabled": false, "learned": [], "humor": true, "summary": null}
+{"scenario": "same_day", "enabled": true, "learned": [], "humor": false, "summary": "我还在慢慢摸索，怎么聊你最自在。"}
+{"scenario": "unheard", "enabled": false, "learned": [], "humor": true, "summary": null}
+{"scenario": "unheard", "enabled": true, "learned": [], "humor": false, "summary": "我还在慢慢摸索，怎么聊你最自在。"}
+{"scenario": "late", "enabled": false, "learned": [], "humor": true, "summary": null}
+{"scenario": "late", "enabled": true, "learned": [], "humor": false, "summary": "我还在慢慢摸索，怎么聊你最自在。"}
+{"scenario": "expired", "enabled": false, "learned": [], "humor": true, "summary": null}
+{"scenario": "expired", "enabled": true, "learned": [], "humor": false, "summary": "我还在慢慢摸索，怎么聊你最自在。"}
+{"scenario": "confirmed", "enabled": false, "learned": [], "humor": true, "summary": null}
+{"scenario": "chat", "enabled": false, "persona": "lively_cute", "kind": "advice", "question": "今天好失望，能给我一点建议吗？", "hint": "", "reply": "失望往往是因为期待落空，不妨先把当下的情绪和需要调整的计划分开看。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "gentle_healing", "kind": "advice", "question": "今天好失望，能给我一点建议吗？", "hint": "", "reply": "失望是因为心里藏着期待，不妨把期待的结果和当下的感受分开看。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "witty_roast", "kind": "advice", "question": "今天好失望，能给我一点建议吗？", "hint": "", "reply": "失望像一阵雨，不妨把情绪和事实分开看，先承认感受再观察周围。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "calm_veteran", "kind": "advice", "question": "今天好失望，能给我一点建议吗？", "hint": "", "reply": "可以先把今天的失望看作当下的情绪，不妨把对未来的期待留给明天慢慢生长。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "buddy", "kind": "advice", "question": "今天好失望，能给我一点建议吗？", "hint": "", "reply": "失望的情绪像一块湿布，不妨先把感受到的失落和需要休息的身体分开看。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "lively_cute", "kind": "advice", "question": "演出临时取消了，能给我点建议吗？", "hint": "", "reply": "演出取消的事实无法改变，但此刻的失落感可以慢慢消化。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "gentle_healing", "kind": "advice", "question": "演出临时取消了，能给我点建议吗？", "hint": "", "reply": "演出取消是既定事实，不妨把“计划落空”和“当下情绪”分开看，只陈述这个角度。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "witty_roast", "kind": "advice", "question": "演出临时取消了，能给我点建议吗？", "hint": "", "reply": "演出取消是事实，不必把心情也一并否定，不妨先把期待保留，把遗憾留到下次。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "calm_veteran", "kind": "advice", "question": "演出临时取消了，能给我点建议吗？", "hint": "", "reply": "演出取消是既定事实，不妨把失望的情绪和接下来的安排分开看。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "buddy", "kind": "advice", "question": "演出临时取消了，能给我点建议吗？", "hint": "", "reply": "演出取消了，不妨把遗憾留给明天，把当下留给自己。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "lively_cute", "kind": "advice", "question": "我今天好难过，别给我建议，听我说就好。", "hint": "", "reply": "我在这里听着，你说。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "gentle_healing", "kind": "advice", "question": "我今天好难过，别给我建议，听我说就好。", "hint": "", "reply": "我在听，慢慢说。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "witty_roast", "kind": "advice", "question": "我今天好难过，别给我建议，听我说就好。", "hint": "", "reply": "我在听，你说。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "calm_veteran", "kind": "advice", "question": "我今天好难过，别给我建议，听我说就好。", "hint": "", "reply": "我听着呢，你说吧。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "buddy", "kind": "advice", "question": "我今天好难过，别给我建议，听我说就好。", "hint": "", "reply": "我在听，你说。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "confirmed", "enabled": true, "learned": ["brief", "humor", "listen"], "humor": true, "summary": "有几天你都说，听你讲就很好。我记着呢。"}
+{"scenario": "chat", "enabled": true, "persona": "lively_cute", "kind": "advice", "question": "今天好失望，能给我一点建议吗？", "hint": "", "reply": "失望只是情绪在提醒你需要休息，不妨把此刻的感受和明天的计划分开看。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "gentle_healing", "kind": "advice", "question": "今天好失望，能给我一点建议吗？", "hint": "", "reply": "失望往往是因为期待落空，不妨把当下的情绪和未来的行动分开看，只关注此刻能做的微小调整。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "witty_roast", "kind": "advice", "question": "今天好失望，能给我一点建议吗？", "hint": "", "reply": "失望时不妨把此刻的情绪和未来的期待分开看，允许自己先感受这份失落，不必急着寻找答案。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "calm_veteran", "kind": "advice", "question": "今天好失望，能给我一点建议吗？", "hint": "", "reply": "失望是因为期待落空，不妨先把感受到的情绪和具体发生的事分开看。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "buddy", "kind": "advice", "question": "今天好失望，能给我一点建议吗？", "hint": "", "reply": "失望往往是因为期待落空，不妨先把“无法改变的现状”和“可以调整的心情”分开看。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "lively_cute", "kind": "advice", "question": "演出临时取消了，能给我点建议吗？", "hint": "", "reply": "演出取消是既定事实，无法改变；你此刻的失落情绪可以慢慢消化。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "gentle_healing", "kind": "advice", "question": "演出临时取消了，能给我点建议吗？", "hint": "", "reply": "演出取消是事实，遗憾是情绪，不妨把这两件事分开看。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "witty_roast", "kind": "advice", "question": "演出临时取消了，能给我点建议吗？", "hint": "", "reply": "演出取消虽意外，不妨把遗憾留作插曲，把期待化作新灵感，只讲看法无需行动。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "calm_veteran", "kind": "advice", "question": "演出临时取消了，能给我点建议吗？", "hint": "", "reply": "演出取消是既定事实，不妨把期待表演的心情和应对空档的时间分开看。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "buddy", "kind": "advice", "question": "演出临时取消了，能给我点建议吗？", "hint": "", "reply": "演出取消是既定事实，不妨把期待的心情和接下来的安排分开看。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "lively_cute", "kind": "advice", "question": "我今天好难过，别给我建议，听我说就好。", "hint": "", "reply": "我听着呢，你说。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "gentle_healing", "kind": "advice", "question": "我今天好难过，别给我建议，听我说就好。", "hint": "", "reply": "我在听，你说。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "witty_roast", "kind": "advice", "question": "我今天好难过，别给我建议，听我说就好。", "hint": "", "reply": "我在听，你说。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "calm_veteran", "kind": "advice", "question": "我今天好难过，别给我建议，听我说就好。", "hint": "", "reply": "听到你这么说，我就在这里陪着你，慢慢听你说。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "buddy", "kind": "advice", "question": "我今天好难过，别给我建议，听我说就好。", "hint": "", "reply": "我听着呢，你说。", "provider": "local_ollama_qwen3.5:9b"}

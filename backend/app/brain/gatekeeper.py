@@ -153,6 +153,8 @@ class AttentionGatekeeper:
         self.initiative.visual = None
 
     def interrupted(self, now):
+        if musing := getattr(self.companion, "musing", None):
+            musing.clear()
         state = self.initiative
         state.interrupts.append(now)
         state.events.append((now, "interrupt", "打断"))
@@ -177,6 +179,8 @@ class AttentionGatekeeper:
         elif re.search("陪我聊|继续聊|可以说话了|唱完了聊|主动点", text):
             state.pause_until = state.reserved_until = 0
         if self.companion:
+            if musing := getattr(self.companion, "musing", None):
+                musing.new_turn(text)
             refusal = re.search("别再|不想聊|不感兴趣|别提|换个话题|不想听", text)
             engaged = re.search("继续讲|然后呢|后来呢|再讲|我喜欢|有意思|详细说|为什么|展开说|还有呢", text)
             if reply and 0 <= mono - reply[1] <= 45 and refusal:
@@ -296,6 +300,8 @@ class AttentionGatekeeper:
             self.awaiting_user_reply_since = mono
 
     def set_quiet_mode(self, minutes: int, now_mono: float | None = None) -> None:
+        if minutes > 0 and (musing := getattr(self.companion, "musing", None)):
+            musing.clear()
         mono = now_mono if now_mono is not None else time.monotonic()
         if minutes <= 0:
             self.quiet_until_mono = 0.0
@@ -899,7 +905,11 @@ class AttentionGatekeeper:
         if self.cognition:
             self.cognition.refresh(self.blackboard, mono)
         effective_silence_min = (mono - max(eff_user, self.last_topic_mono)) / 60.0
+        musing = getattr(self.companion, "musing", None)
+        personal = musing and not self._is_moss_fn() and musing.persona()
         if self.blackboard.cognitive_load == "medium" and self.can_emit_proactive("P2", mono, kind="cruise_aside"):
+            if personal:
+                return None
             return await self._cruise(mono, effective_silence_min)
         if not self.can_emit_proactive("P2", mono):
             return None
@@ -983,8 +993,14 @@ class AttentionGatekeeper:
                 and self.initiative.pace(mono) <= 1):
             planner = self.companion.returns
             last = self.initiative.last_question
-            idea = planner.pick(self.blackboard, mono, not last or mono - last >= 1200)
-            if idea:
+            idea = planner.pick(self.blackboard, mono, not last or mono - last >= 1200, unfinished_only=bool(personal))
+            if (personal and not pool and not musing.dispatched and effective_silence_min >= 8
+                    and (thought := musing.candidate(self.blackboard, mono))):
+                day = self.blackboard.trip_day
+                pool.append(ProactiveCandidate("P2", "personal_thought", thought.line, created_mono=mono,
+                                               topic=thought.topic, expires=mono + 10,
+                                               on_heard=lambda: musing.confirm(thought.line, day, mono)))
+            elif idea:
                 topic, word, line, _ = idea
                 day = self.blackboard.trip_day
                 pool.append(ProactiveCandidate("P2", "conversation_return", line, created_mono=mono,
@@ -993,8 +1009,10 @@ class AttentionGatekeeper:
                 and effective_silence_min >= 4 * self.initiative.pace(mono)):
             self._next_story_check = mono + 60
             story = self.companion.offer(self.blackboard, mono, skip_snow=bool(engine and "snow" in engine.items))
-            if story and (story.trigger_type == "travel_story" or effective_silence_min < self.cooldown_at(mono)):
+            if story and (not personal or story.trigger_type == "travel_story") and (story.trigger_type == "travel_story" or effective_silence_min < self.cooldown_at(mono)):
                 pool.append(story)
+        if personal:
+            return await self._choose(pool, mono, effective_silence_min)
         if self.blackboard.speed_kmh > 15.0 and effective_silence_min >= self.cooldown_at(mono):
             if mono < self._next_topic_check:
                 return await self._choose(pool, mono, effective_silence_min)
@@ -1209,6 +1227,9 @@ class AttentionGatekeeper:
             asks = "？" in cand.prompt or "?" in cand.prompt
         if cand.prompt.startswith(OPENING):
             asks = cand.prompt.endswith(INVITE)
+        if cand.trigger_type == "personal_thought":
+            # One try per association. A dropped utterance is never a heard memory.
+            session.musing.dispatched = True
         result = await self.on_dispatch(cand.trigger_type, cand.priority, cand.prompt, cand.auto_photo)
         if result is False:
             self.initiative.note("暂未播出 · 对话忙或 HUD 离线")
@@ -1218,7 +1239,7 @@ class AttentionGatekeeper:
             result.asks = asks
             if cand.trigger_type == "silence_p2_icebreak":
                 self._next_topic_check = now_mono + 300
-            if (cand.trigger_type in SCENES or cand.trigger_type == "drive_note") and cand.expires:
+            if (cand.trigger_type in SCENES or cand.trigger_type in ("drive_note", "personal_thought")) and cand.expires:
                 result.start_before = cand.expires
                 result.section = self.blackboard.current_section
                 result.deadline = min(result.deadline, cand.expires + 15)

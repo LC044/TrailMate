@@ -1,0 +1,70 @@
+{"scenario": "same_day", "enabled": false, "learned": [], "humor": true, "summary": null}
+{"scenario": "same_day", "enabled": true, "learned": [], "humor": false, "summary": "我还在慢慢摸索，怎么聊你最自在。"}
+{"scenario": "unheard", "enabled": false, "learned": [], "humor": true, "summary": null}
+{"scenario": "unheard", "enabled": true, "learned": [], "humor": false, "summary": "我还在慢慢摸索，怎么聊你最自在。"}
+{"scenario": "late", "enabled": false, "learned": [], "humor": true, "summary": null}
+{"scenario": "late", "enabled": true, "learned": [], "humor": false, "summary": "我还在慢慢摸索，怎么聊你最自在。"}
+{"scenario": "expired", "enabled": false, "learned": [], "humor": true, "summary": null}
+{"scenario": "expired", "enabled": true, "learned": [], "humor": false, "summary": "我还在慢慢摸索，怎么聊你最自在。"}
+{"scenario": "confirmed", "enabled": false, "learned": [], "humor": true, "summary": null}
+{"scenario": "chat", "enabled": false, "persona": "lively_cute", "kind": "brief", "question": "为什么车窗会起雾？", "hint": "", "reply": "车窗起雾是因为车内温暖潮湿的空气遇到冰冷的玻璃，水汽凝结成了小水珠。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "gentle_healing", "kind": "brief", "question": "为什么车窗会起雾？", "hint": "", "reply": "车窗起雾是因为车内温暖潮湿的空气遇到冰冷的玻璃表面，凝结成了小水珠。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "witty_roast", "kind": "brief", "question": "为什么车窗会起雾？", "hint": "", "reply": "车窗起雾是因为车内温暖潮湿的空气遇到冰冷的玻璃，水汽凝结成了小水珠。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "calm_veteran", "kind": "brief", "question": "为什么车窗会起雾？", "hint": "", "reply": "车窗起雾是因为车内空气湿度大，遇到冰冷的玻璃表面凝结成了小水珠。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "buddy", "kind": "brief", "question": "为什么车窗会起雾？", "hint": "", "reply": "车窗起雾是因为车内空气湿度大，遇到冰冷的玻璃表面凝结成了小水珠。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "lively_cute", "kind": "brief", "question": "老街和商场，你更喜欢哪个？", "hint": "", "reply": "老街吧，那些藏在巷子里的小店和烟火气，比商场里千篇一律的橱窗更让人心里踏实。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "gentle_healing", "kind": "brief", "question": "老街和商场，你更喜欢哪个？", "hint": "", "reply": "我更偏爱老街，那里藏着旧时光的温柔，每一步都像是踩在故事上。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "witty_roast", "kind": "brief", "question": "老街和商场，你更喜欢哪个？", "hint": "", "reply": "老街吧，那里全是旧货和灰尘，但商场里全是新货和冷气，这种反差就像在吃一碗热汤面，突然被塞进了一盘冰激凌。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "calm_veteran", "kind": "brief", "question": "老街和商场，你更喜欢哪个？", "hint": "", "reply": "老街。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "buddy", "kind": "brief", "question": "老街和商场，你更喜欢哪个？", "hint": "", "reply": "老街啊，那种斑驳的墙根和散着烟火气的小馆子，总让人觉得比商场里规整的灯光更让人放松。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "lively_cute", "kind": "listen", "question": "忙了半天，拍的照片全糊了。", "hint": "", "reply": "那些模糊的影像里，或许藏着比清晰更生动的瞬间。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "gentle_healing", "kind": "listen", "question": "忙了半天，拍的照片全糊了。", "hint": "", "reply": "画面里那些模糊的光影，反而让那一刻的热闹显得更真实了。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "witty_roast", "kind": "listen", "question": "忙了半天，拍的照片全糊了。", "hint": "", "reply": "拍糊了真可惜，那些瞬间就留在模糊里了。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "calm_veteran", "kind": "listen", "question": "忙了半天，拍的照片全糊了。", "hint": "", "reply": "忙活一场却只换来模糊的画面，确实挺让人失落的。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "buddy", "kind": "listen", "question": "忙了半天，拍的照片全糊了。", "hint": "", "reply": "可惜，那些模糊的瞬间大概只属于镜头了，不过你刚才花的心思和那份想留住什么的期待，我记在心里。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "lively_cute", "kind": "listen", "question": "我又白跑一趟，心里挺难受的。", "hint": "", "reply": "偏偏差这一步，怪让人泄气的。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "gentle_healing", "kind": "listen", "question": "我又白跑一趟，心里挺难受的。", "hint": "", "reply": "一路上的期待，就这么落了空。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "witty_roast", "kind": "listen", "question": "我又白跑一趟，心里挺难受的。", "hint": "", "reply": "折腾了这一趟，确实憋屈。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "calm_veteran", "kind": "listen", "question": "我又白跑一趟，心里挺难受的。", "hint": "", "reply": "花了工夫，没赶上，确实可惜。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "buddy", "kind": "listen", "question": "我又白跑一趟，心里挺难受的。", "hint": "", "reply": "唉，这一趟够折腾的。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "lively_cute", "kind": "humor", "question": "给迟到的闹钟接个梗。", "hint": "", "reply": "闹钟迟到是因为它昨晚也在赶着陪你熬夜吧。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "gentle_healing", "kind": "humor", "question": "给迟到的闹钟接个梗。", "hint": "", "reply": "闹钟要是真迟到了，那它大概是在梦里把时间给睡过去了。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "witty_roast", "kind": "humor", "question": "给迟到的闹钟接个梗。", "hint": "", "reply": "那个闹钟大概是觉得被叫醒太早，索性把时间偷来睡个回笼觉了。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "calm_veteran", "kind": "humor", "question": "给迟到的闹钟接个梗。", "hint": "", "reply": "闹钟这算盘打得，是怕你多睡五分钟，结果把自己给忘了吧。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "buddy", "kind": "humor", "question": "给迟到的闹钟接个梗。", "hint": "", "reply": "它大概觉得今天的风景太美，想多看两眼才肯舍得响。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "lively_cute", "kind": "humor", "question": "泡面等了半小时还没泡开，帮它接个梗。", "hint": "", "reply": "小小一包，泡开还挺有排场。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "gentle_healing", "kind": "humor", "question": "泡面等了半小时还没泡开，帮它接个梗。", "hint": "", "reply": "面条正愁这半小时的等待太漫长，终于忍不住在碗里翻了个跟头：“算了吧，再等下去，我都要成面饼标本了。”", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "witty_roast", "kind": "humor", "question": "泡面等了半小时还没泡开，帮它接个梗。", "hint": "", "reply": "这碗面大概是在等它的主人学会“急中生智”。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "calm_veteran", "kind": "humor", "question": "泡面等了半小时还没泡开，帮它接个梗。", "hint": "", "reply": "它对开水的要求比对厨艺高。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": false, "persona": "buddy", "kind": "humor", "question": "泡面等了半小时还没泡开，帮它接个梗。", "hint": "", "reply": "这碗泡面估计是觉得热水不够热情，正打算自己先冷静一下再开饭呢。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "confirmed", "enabled": true, "learned": ["brief", "humor", "listen"], "humor": true, "summary": "有几天你都说，听你讲就很好。我记着呢。"}
+{"scenario": "chat", "enabled": true, "persona": "lively_cute", "kind": "brief", "question": "为什么车窗会起雾？", "hint": "一句说完重点，尽量不超过二十五字。省掉铺垫和反问。", "reply": "车内湿热空气遇冷玻璃凝结成水珠。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "gentle_healing", "kind": "brief", "question": "为什么车窗会起雾？", "hint": "一句说完重点，尽量不超过二十五字。省掉铺垫和反问。", "reply": "车内湿气遇冷玻璃凝结成雾。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "witty_roast", "kind": "brief", "question": "为什么车窗会起雾？", "hint": "一句说完重点，尽量不超过二十五字。省掉铺垫和反问。", "reply": "车内湿气遇冷玻璃凝结成雾。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "calm_veteran", "kind": "brief", "question": "为什么车窗会起雾？", "hint": "一句说完重点，尽量不超过二十五字。省掉铺垫和反问。", "reply": "车内湿气遇冷玻璃凝结成雾。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "buddy", "kind": "brief", "question": "为什么车窗会起雾？", "hint": "一句说完重点，尽量不超过二十五字。省掉铺垫和反问。", "reply": "车内湿气遇冷玻璃凝结成雾。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "lively_cute", "kind": "brief", "question": "老街和商场，你更喜欢哪个？", "hint": "只在对方列出的选项里挑一个。用一句话说出原选项和理由，不补充新的地点。", "reply": "老街。那里藏着烟火气，巷口飘出的饭香比商场里的冷气更有味道。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "gentle_healing", "kind": "brief", "question": "老街和商场，你更喜欢哪个？", "hint": "只在对方列出的选项里挑一个。用一句话说出原选项和理由，不补充新的地点。", "reply": "老街吧，那里有旧时光的烟火气，比商场热闹又自在。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "witty_roast", "kind": "brief", "question": "老街和商场，你更喜欢哪个？", "hint": "只在对方列出的选项里挑一个。用一句话说出原选项和理由，不补充新的地点。", "reply": "老街，因为那里的招牌总在卖着十年前还没发明的“怀旧”口味。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "calm_veteran", "kind": "brief", "question": "老街和商场，你更喜欢哪个？", "hint": "只在对方列出的选项里挑一个。用一句话说出原选项和理由，不补充新的地点。", "reply": "老街，因为那里有岁月留下的痕迹，比商场更耐看。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "buddy", "kind": "brief", "question": "老街和商场，你更喜欢哪个？", "hint": "只在对方列出的选项里挑一个。用一句话说出原选项和理由，不补充新的地点。", "reply": "老街。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "lively_cute", "kind": "listen", "question": "忙了半天，拍的照片全糊了。", "hint": "简短接住落空的感受。只说一句，不超过二十字，不猜原因，不找好的一面。", "reply": "可惜，照片糊了，心意还在。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "gentle_healing", "kind": "listen", "question": "忙了半天，拍的照片全糊了。", "hint": "简短接住落空的感受。只说一句，不超过二十字，不猜原因，不找好的一面。", "reply": "可惜照片糊了，但你记录下的那份期待还在。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "witty_roast", "kind": "listen", "question": "忙了半天，拍的照片全糊了。", "hint": "简短接住落空的感受。只说一句，不超过二十字，不猜原因，不找好的一面。", "reply": "可惜照片没留住，但你的用心我都收到了。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "calm_veteran", "kind": "listen", "question": "忙了半天，拍的照片全糊了。", "hint": "简短接住落空的感受。只说一句，不超过二十字，不猜原因，不找好的一面。", "reply": "这种遗憾确实挺让人难过的。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "buddy", "kind": "listen", "question": "忙了半天，拍的照片全糊了。", "hint": "简短接住落空的感受。只说一句，不超过二十字，不猜原因，不找好的一面。", "reply": "可惜，那些模糊的瞬间也没法留住。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "lively_cute", "kind": "listen", "question": "我又白跑一趟，心里挺难受的。", "hint": "简短接住落空的感受。只说一句，不超过二十字，不猜原因，不找好的一面。", "reply": "偏偏差这一步，怪让人泄气的。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "gentle_healing", "kind": "listen", "question": "我又白跑一趟，心里挺难受的。", "hint": "简短接住落空的感受。只说一句，不超过二十字，不猜原因，不找好的一面。", "reply": "一路的期待，就这么落了空。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "witty_roast", "kind": "listen", "question": "我又白跑一趟，心里挺难受的。", "hint": "简短接住落空的感受。只说一句，不超过二十字，不猜原因，不找好的一面。", "reply": "折腾了这一趟，确实憋屈。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "calm_veteran", "kind": "listen", "question": "我又白跑一趟，心里挺难受的。", "hint": "简短接住落空的感受。只说一句，不超过二十字，不猜原因，不找好的一面。", "reply": "花了工夫没赶上，确实可惜。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "buddy", "kind": "listen", "question": "我又白跑一趟，心里挺难受的。", "hint": "简短接住落空的感受。只说一句，不超过二十字，不猜原因，不找好的一面。", "reply": "唉，这一趟够折腾的。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "lively_cute", "kind": "humor", "question": "给迟到的闹钟接个梗。", "hint": "可以像熟悉的旅伴那样接个短梗，只笑物件，不拿人打趣，不编往事。", "reply": "闹钟大概是想多睡会儿，结果把时间都用来酝酿这个迟到的惊喜了。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "gentle_healing", "kind": "humor", "question": "给迟到的闹钟接个梗。", "hint": "可以像熟悉的旅伴那样接个短梗，只笑物件，不拿人打趣，不编往事。", "reply": "闹钟这迟到的小懒虫，估计是被自己的铃声给吓醒，正躲在枕头底下装睡呢。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "witty_roast", "kind": "humor", "question": "给迟到的闹钟接个梗。", "hint": "可以像熟悉的旅伴那样接个短梗，只笑物件，不拿人打趣，不编往事。", "reply": "闹钟这老古董肯定是昨晚睡得太香，到现在还没醒过来呢。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "calm_veteran", "kind": "humor", "question": "给迟到的闹钟接个梗。", "hint": "可以像熟悉的旅伴那样接个短梗，只笑物件，不拿人打趣，不编往事。", "reply": "闹钟这次算是彻底认输，干脆把“准时”的包袱一扔，决定以后只负责在梦里喊你起床。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "buddy", "kind": "humor", "question": "给迟到的闹钟接个梗。", "hint": "可以像熟悉的旅伴那样接个短梗，只笑物件，不拿人打趣，不编往事。", "reply": "这闹钟估计是嫌时间太紧，干脆把“迟到”当成了一种对生活的抗议。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "lively_cute", "kind": "humor", "question": "泡面等了半小时还没泡开，帮它接个梗。", "hint": "可以像熟悉的旅伴那样接个短梗，只笑物件，不拿人打趣，不编往事。", "reply": "小小一包，泡开还挺有排场。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "gentle_healing", "kind": "humor", "question": "泡面等了半小时还没泡开，帮它接个梗。", "hint": "可以像熟悉的旅伴那样接个短梗，只笑物件，不拿人打趣，不编往事。", "reply": "面条正愁眉苦脸地想：“我是不是这辈子都只能这样泡着了？”", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "witty_roast", "kind": "humor", "question": "泡面等了半小时还没泡开，帮它接个梗。", "hint": "可以像熟悉的旅伴那样接个短梗，只笑物件，不拿人打趣，不编往事。", "reply": "这碗泡面包装上的牛肉只负责出席发布会，汤底倒是比它更懂等待的艺术。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "calm_veteran", "kind": "humor", "question": "泡面等了半小时还没泡开，帮它接个梗。", "hint": "可以像熟悉的旅伴那样接个短梗，只笑物件，不拿人打趣，不编往事。", "reply": "这碗泡面对开水的要求比对厨艺高。", "provider": "local_ollama_qwen3.5:9b"}
+{"scenario": "chat", "enabled": true, "persona": "buddy", "kind": "humor", "question": "泡面等了半小时还没泡开，帮它接个梗。", "hint": "可以像熟悉的旅伴那样接个短梗，只笑物件，不拿人打趣，不编往事。", "reply": "这锅面大概是嫌热水不够热情，想自己再焖会儿才肯熟。", "provider": "local_ollama_qwen3.5:9b"}

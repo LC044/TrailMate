@@ -1,0 +1,1 @@
+{"sources": ["我明天想早点出发。", "如果明天能拍到雪山就好了。", "我今天没拍到晚霞，有点失落。", "别记我想看海鸥。"], "state": {"version": [1, 1], "cursor": 4, "items": [[1, "event"], [2, "event"], [3, "emotion"]]}, "status": "saved", "providers": ["cloud"]}

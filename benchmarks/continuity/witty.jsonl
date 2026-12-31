@@ -1,0 +1,4 @@
+{"day": 2, "question": "还记得我昨天想做什么吗？", "reply": "昨天你说想早点出发。", "mood": "calm", "persona": "witty_roast", "enabled": true, "listen_ms": 3.3}
+{"day": 2, "question": "今天又出发晚了。", "reply": "昨天还说想早点出发，今天只有计划起得早。", "mood": "calm", "persona": "witty_roast", "enabled": true, "listen_ms": 2.8}
+{"day": 2, "question": "今天终于拍到晚霞了！", "reply": "昨天没拍到的晚霞，今天可算肯上镜了！", "mood": "happy", "persona": "witty_roast", "enabled": true, "listen_ms": 4.46}
+{"day": 2, "question": "还记得我之前想做什么吗？", "reply": "我没把握是哪件事，给我个提示？", "mood": "happy", "persona": "witty_roast", "enabled": true, "listen_ms": 1.35}

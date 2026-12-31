@@ -164,8 +164,10 @@ class ConversationReturn:
             self.prepared = [row[:6] for row in rows]
             self.draft = draft
 
-    def pick(self, bb, now, ask):
+    def pick(self, bb, now, ask, *, unfinished_only=False):
         for day, word, topic, end, pending, context in self.prepared:
+            if unfinished_only and not pending:
+                continue
             if (day != bb.trip_day or now >= end or context and context != self.context(bb)
                     or self.buddy.topic_scores.get(topic, 0) <= -2 or not self.buddy.rapport.allows(word)
                     or self.buddy.get(day, "conversation_used", word)):

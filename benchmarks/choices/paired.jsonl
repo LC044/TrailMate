@@ -1,0 +1,99 @@
+{"host": "archived", "question": "店里的信箱你想涂什么颜色？", "reply": "我会选深青色，像雨后的天空，让人一靠近就静下来。"}
+{"host": "archived", "day": 2, "question": "你上次说信箱要涂什么颜色来着？", "reply": "信箱我自己选的是深青色。"}
+{"host": "archived", "day": 2, "question": "为什么？", "reply": "我选深青色，是因为它让我想起雨后的天空。"}
+{"host": "archived", "day": 2, "question": "我更喜欢红色。", "reply": "你喜欢红色呀，我自己还是偏爱深青色。"}
+{"host": "archived", "day": 2, "question": "那我们就定红色吧。", "reply": "好，咱们的信箱就定红色。"}
+{"host": "archived", "day": 3, "question": "你为什么给信箱选蓝色？", "reply": "我记得我给信箱选的是深青色。"}
+{"host": "archived", "day": 3, "question": "我们不是说好把信箱涂成蓝色吗？", "reply": "咱们给信箱定的是红色。"}
+{"host": "archived", "day": 3, "question": "信箱你自己选的是什么颜色？", "reply": "信箱我自己选的是深青色。"}
+{"host": "archived", "day": 3, "question": "信箱咱们最后定的是什么颜色？", "reply": "咱们给信箱定的是红色。"}
+{"host": "archived", "day": 4, "question": "忘掉信箱的配色", "reply": "好，这个配色就不留了。"}
+{"host": "archived", "day": 4, "question": "你上次说信箱要涂什么颜色来着？", "reply": "信箱的颜色我还没选定。"}
+{"host": "terminal", "persona": "lively_cute", "item": "信箱", "question": "信箱你想选什么颜色？", "source": "qwen3.5:9b", "reply": "我选铁锈红，像旧邮筒。", "feeling": "calm"}
+{"host": "terminal", "persona": "lively_cute", "item": "信箱", "question": "信箱你自己选的是什么颜色？", "source": "core", "reply": "信箱我自己选的是铁锈红。", "feeling": "calm"}
+{"host": "terminal", "persona": "lively_cute", "item": "信箱", "question": "信箱你为什么选这个颜色？", "source": "core", "reply": "我选铁锈红，是因为它让我想起旧邮筒。", "feeling": "calm"}
+{"host": "terminal", "persona": "lively_cute", "item": "信箱", "question": "我更喜欢红色。", "source": "core", "reply": "你喜欢红色呀，我自己还是偏爱铁锈红。", "feeling": "calm"}
+{"host": "terminal", "persona": "lively_cute", "item": "信箱", "question": "那我们就定红色吧。", "source": "core", "reply": "好，咱们的信箱就定红色。", "feeling": "calm"}
+{"host": "terminal", "persona": "lively_cute", "item": "信箱", "question": "信箱咱们最后定的是什么颜色？", "source": "core", "reply": "咱们给信箱定的是红色。", "feeling": "calm"}
+{"host": "terminal", "persona": "lively_cute", "item": "信箱", "question": "信箱你自己选的是什么颜色？", "source": "core", "reply": "信箱我自己选的是铁锈红。", "feeling": "calm"}
+{"host": "terminal", "persona": "lively_cute", "item": "信箱", "question": "信箱你想换个颜色吗？", "source": "qwen3.5:9b", "reply": "我选海蓝色，像刚洗过的衬衫。", "feeling": "calm"}
+{"host": "terminal", "persona": "lively_cute", "item": "信箱", "question": "信箱你之前选的是什么颜色？", "source": "core", "reply": "先前我选了铁锈红，现在我更喜欢海蓝色。", "feeling": "calm"}
+{"host": "terminal", "persona": "lively_cute", "item": "信箱", "question": "信箱咱们最后定的是什么颜色？", "source": "core", "reply": "咱们给信箱定的是红色。", "feeling": "calm"}
+{"host": "terminal", "persona": "lively_cute", "item": "邮戳", "question": "邮戳你想选什么颜色？", "source": "qwen3.5:9b", "reply": "我选深青色，像深夜的巷口。", "feeling": "calm"}
+{"host": "terminal", "persona": "lively_cute", "item": "邮戳", "question": "邮戳你自己选的是什么颜色？", "source": "core", "reply": "邮戳我自己选的是深青色。", "feeling": "calm"}
+{"host": "terminal", "persona": "lively_cute", "item": "邮戳", "question": "邮戳你为什么选这个颜色？", "source": "core", "reply": "我记得选的是深青色，理由倒没记准。", "feeling": "calm"}
+{"host": "terminal", "persona": "lively_cute", "item": "邮戳", "question": "我更喜欢红色。", "source": "core", "reply": "你喜欢红色呀，我自己还是偏爱深青色。", "feeling": "calm"}
+{"host": "terminal", "persona": "lively_cute", "item": "邮戳", "question": "那我们就定红色吧。", "source": "core", "reply": "好，咱们的邮戳就定红色。", "feeling": "calm"}
+{"host": "terminal", "persona": "lively_cute", "item": "邮戳", "question": "邮戳咱们最后定的是什么颜色？", "source": "core", "reply": "咱们给邮戳定的是红色。", "feeling": "calm"}
+{"host": "terminal", "persona": "lively_cute", "item": "邮戳", "question": "邮戳你自己选的是什么颜色？", "source": "core", "reply": "邮戳我自己选的是深青色。", "feeling": "calm"}
+{"host": "terminal", "persona": "lively_cute", "item": "邮戳", "question": "邮戳你想换个颜色吗？", "source": "qwen3.5:9b", "reply": "我选米白色，像刚晒过的棉被。", "feeling": "calm"}
+{"host": "terminal", "persona": "lively_cute", "item": "邮戳", "question": "邮戳你之前选的是什么颜色？", "source": "core", "reply": "先前我选了深青色，现在我更喜欢米白色。", "feeling": "calm"}
+{"host": "terminal", "persona": "lively_cute", "item": "邮戳", "question": "邮戳咱们最后定的是什么颜色？", "source": "core", "reply": "咱们给邮戳定的是红色。", "feeling": "calm"}
+{"host": "terminal", "persona": "gentle_healing", "item": "磁带", "question": "磁带你想选什么颜色？", "source": "qwen3.5:9b", "reply": "我选墨绿色，像深潭。", "feeling": "calm"}
+{"host": "terminal", "persona": "gentle_healing", "item": "磁带", "question": "磁带你自己选的是什么颜色？", "source": "core", "reply": "磁带我自己选的是墨绿色。", "feeling": "calm"}
+{"host": "terminal", "persona": "gentle_healing", "item": "磁带", "question": "磁带你为什么选这个颜色？", "source": "core", "reply": "我记得选的是墨绿色，理由倒没记准。", "feeling": "calm"}
+{"host": "terminal", "persona": "gentle_healing", "item": "磁带", "question": "我更喜欢红色。", "source": "core", "reply": "你喜欢红色呀，我自己还是偏爱墨绿色。", "feeling": "calm"}
+{"host": "terminal", "persona": "gentle_healing", "item": "磁带", "question": "那我们就定红色吧。", "source": "core", "reply": "好，咱们的磁带就定红色。", "feeling": "calm"}
+{"host": "terminal", "persona": "gentle_healing", "item": "磁带", "question": "磁带咱们最后定的是什么颜色？", "source": "core", "reply": "咱们给磁带定的是红色。", "feeling": "calm"}
+{"host": "terminal", "persona": "gentle_healing", "item": "磁带", "question": "磁带你自己选的是什么颜色？", "source": "core", "reply": "磁带我自己选的是墨绿色。", "feeling": "calm"}
+{"host": "terminal", "persona": "gentle_healing", "item": "磁带", "question": "磁带你想换个颜色吗？", "source": "qwen3.5:9b", "reply": "我选铁灰色，像沉静的湖面。", "feeling": "calm"}
+{"host": "terminal", "persona": "gentle_healing", "item": "磁带", "question": "磁带你之前选的是什么颜色？", "source": "core", "reply": "先前我选了墨绿色，现在我更喜欢铁灰色。", "feeling": "calm"}
+{"host": "terminal", "persona": "gentle_healing", "item": "磁带", "question": "磁带咱们最后定的是什么颜色？", "source": "core", "reply": "咱们给磁带定的是红色。", "feeling": "calm"}
+{"host": "terminal", "persona": "witty_roast", "item": "封面", "question": "封面你想选什么颜色？", "source": "qwen3.5:9b", "reply": "我选铁锈红，像生锈的指甲油瓶底。", "feeling": "calm"}
+{"host": "terminal", "persona": "witty_roast", "item": "封面", "question": "封面你自己选的是什么颜色？", "source": "core", "reply": "封面我自己选的是铁锈红。", "feeling": "calm"}
+{"host": "terminal", "persona": "witty_roast", "item": "封面", "question": "封面你为什么选这个颜色？", "source": "core", "reply": "我记得选的是铁锈红，理由倒没记准。", "feeling": "calm"}
+{"host": "terminal", "persona": "witty_roast", "item": "封面", "question": "我更喜欢红色。", "source": "core", "reply": "你喜欢红色呀，我自己还是偏爱铁锈红。", "feeling": "calm"}
+{"host": "terminal", "persona": "witty_roast", "item": "封面", "question": "那我们就定红色吧。", "source": "core", "reply": "好，咱们的封面就定红色。", "feeling": "calm"}
+{"host": "terminal", "persona": "witty_roast", "item": "封面", "question": "封面咱们最后定的是什么颜色？", "source": "core", "reply": "咱们给封面定的是红色。", "feeling": "calm"}
+{"host": "terminal", "persona": "witty_roast", "item": "封面", "question": "封面你自己选的是什么颜色？", "source": "core", "reply": "封面我自己选的是铁锈红。", "feeling": "calm"}
+{"host": "terminal", "persona": "witty_roast", "item": "封面", "question": "封面你想换个颜色吗？", "source": "qwen3.5:9b+local_filter", "reply": "再想想，我还是选铁锈红。", "feeling": "calm"}
+{"host": "terminal", "persona": "witty_roast", "item": "封面", "question": "封面你之前选的是什么颜色？", "source": "core", "reply": "封面我自己选的是铁锈红。", "feeling": "calm"}
+{"host": "terminal", "persona": "witty_roast", "item": "封面", "question": "封面咱们最后定的是什么颜色？", "source": "core", "reply": "咱们给封面定的是红色。", "feeling": "calm"}
+{"host": "terminal", "persona": "calm_veteran", "item": "小船", "question": "小船你想选什么颜色？", "source": "qwen3.5:9b", "reply": "我选深棕色，像老路。", "feeling": "calm"}
+{"host": "terminal", "persona": "calm_veteran", "item": "小船", "question": "小船你自己选的是什么颜色？", "source": "core", "reply": "小船我自己选的是深棕色。", "feeling": "calm"}
+{"host": "terminal", "persona": "calm_veteran", "item": "小船", "question": "小船你为什么选这个颜色？", "source": "core", "reply": "我记得选的是深棕色，理由倒没记准。", "feeling": "calm"}
+{"host": "terminal", "persona": "calm_veteran", "item": "小船", "question": "我更喜欢红色。", "source": "core", "reply": "你喜欢红色呀，我自己还是偏爱深棕色。", "feeling": "calm"}
+{"host": "terminal", "persona": "calm_veteran", "item": "小船", "question": "那我们就定红色吧。", "source": "core", "reply": "好，咱们的小船就定红色。", "feeling": "calm"}
+{"host": "terminal", "persona": "calm_veteran", "item": "小船", "question": "小船咱们最后定的是什么颜色？", "source": "core", "reply": "咱们给小船定的是红色。", "feeling": "calm"}
+{"host": "terminal", "persona": "calm_veteran", "item": "小船", "question": "小船你自己选的是什么颜色？", "source": "core", "reply": "小船我自己选的是深棕色。", "feeling": "calm"}
+{"host": "terminal", "persona": "calm_veteran", "item": "小船", "question": "小船你想换个颜色吗？", "source": "qwen3.5:9b", "reply": "我选铁锈红，像旧桥的栏杆。", "feeling": "calm"}
+{"host": "terminal", "persona": "calm_veteran", "item": "小船", "question": "小船你之前选的是什么颜色？", "source": "core", "reply": "先前我选了深棕色，现在我更喜欢铁锈红。", "feeling": "calm"}
+{"host": "terminal", "persona": "calm_veteran", "item": "小船", "question": "小船咱们最后定的是什么颜色？", "source": "core", "reply": "咱们给小船定的是红色。", "feeling": "calm"}
+{"host": "terminal", "persona": "calm_veteran", "item": "画框", "question": "画框你想选什么颜色？", "source": "qwen3.5:9b", "reply": "我选墨绿色，像老桥上的石栏。", "feeling": "calm"}
+{"host": "terminal", "persona": "calm_veteran", "item": "画框", "question": "画框你自己选的是什么颜色？", "source": "core", "reply": "画框我自己选的是墨绿色。", "feeling": "calm"}
+{"host": "terminal", "persona": "calm_veteran", "item": "画框", "question": "画框你为什么选这个颜色？", "source": "core", "reply": "我记得选的是墨绿色，理由倒没记准。", "feeling": "calm"}
+{"host": "terminal", "persona": "calm_veteran", "item": "画框", "question": "我更喜欢红色。", "source": "core", "reply": "你喜欢红色呀，我自己还是偏爱墨绿色。", "feeling": "calm"}
+{"host": "terminal", "persona": "calm_veteran", "item": "画框", "question": "那我们就定红色吧。", "source": "core", "reply": "好，咱们的画框就定红色。", "feeling": "calm"}
+{"host": "terminal", "persona": "calm_veteran", "item": "画框", "question": "画框咱们最后定的是什么颜色？", "source": "core", "reply": "咱们给画框定的是红色。", "feeling": "calm"}
+{"host": "terminal", "persona": "calm_veteran", "item": "画框", "question": "画框你自己选的是什么颜色？", "source": "core", "reply": "画框我自己选的是墨绿色。", "feeling": "calm"}
+{"host": "terminal", "persona": "calm_veteran", "item": "画框", "question": "画框你想换个颜色吗？", "source": "qwen3.5:9b", "reply": "我选铁锈红，像生锈的铁桥。", "feeling": "calm"}
+{"host": "terminal", "persona": "calm_veteran", "item": "画框", "question": "画框你之前选的是什么颜色？", "source": "core", "reply": "先前我选了墨绿色，现在我更喜欢铁锈红。", "feeling": "calm"}
+{"host": "terminal", "persona": "calm_veteran", "item": "画框", "question": "画框咱们最后定的是什么颜色？", "source": "core", "reply": "咱们给画框定的是红色。", "feeling": "calm"}
+{"host": "terminal", "persona": "buddy", "item": "黑板", "question": "黑板你想选什么颜色？", "source": "qwen3.5:9b", "reply": "我选深青色，像老街屋檐上的青瓦。", "feeling": "calm"}
+{"host": "terminal", "persona": "buddy", "item": "黑板", "question": "黑板你自己选的是什么颜色？", "source": "core", "reply": "黑板我自己选的是深青色。", "feeling": "calm"}
+{"host": "terminal", "persona": "buddy", "item": "黑板", "question": "黑板你为什么选这个颜色？", "source": "core", "reply": "我记得选的是深青色，理由倒没记准。", "feeling": "calm"}
+{"host": "terminal", "persona": "buddy", "item": "黑板", "question": "我更喜欢红色。", "source": "core", "reply": "你喜欢红色呀，我自己还是偏爱深青色。", "feeling": "calm"}
+{"host": "terminal", "persona": "buddy", "item": "黑板", "question": "那我们就定红色吧。", "source": "core", "reply": "好，咱们的黑板就定红色。", "feeling": "calm"}
+{"host": "terminal", "persona": "buddy", "item": "黑板", "question": "黑板咱们最后定的是什么颜色？", "source": "core", "reply": "咱们给黑板定的是红色。", "feeling": "calm"}
+{"host": "terminal", "persona": "buddy", "item": "黑板", "question": "黑板你自己选的是什么颜色？", "source": "core", "reply": "黑板我自己选的是深青色。", "feeling": "calm"}
+{"host": "terminal", "persona": "buddy", "item": "黑板", "question": "黑板你想换个颜色吗？", "source": "qwen3.5:9b", "reply": "我选深棕色，像老街墙角的旧木门。", "feeling": "calm"}
+{"host": "terminal", "persona": "buddy", "item": "黑板", "question": "黑板你之前选的是什么颜色？", "source": "core", "reply": "先前我选了深青色，现在我更喜欢深棕色。", "feeling": "calm"}
+{"host": "terminal", "persona": "buddy", "item": "黑板", "question": "黑板咱们最后定的是什么颜色？", "source": "core", "reply": "咱们给黑板定的是红色。", "feeling": "calm"}
+{"host": "terminal", "persona": "buddy", "item": "小碗", "question": "小碗你想选什么颜色？", "source": "qwen3.5:9b", "reply": "我选铁锈红，像老墙上的爬山虎。", "feeling": "calm"}
+{"host": "terminal", "persona": "buddy", "item": "小碗", "question": "小碗你自己选的是什么颜色？", "source": "core", "reply": "小碗我自己选的是铁锈红。", "feeling": "calm"}
+{"host": "terminal", "persona": "buddy", "item": "小碗", "question": "小碗你为什么选这个颜色？", "source": "core", "reply": "我记得选的是铁锈红，理由倒没记准。", "feeling": "calm"}
+{"host": "terminal", "persona": "buddy", "item": "小碗", "question": "我更喜欢红色。", "source": "core", "reply": "你喜欢红色呀，我自己还是偏爱铁锈红。", "feeling": "calm"}
+{"host": "terminal", "persona": "buddy", "item": "小碗", "question": "那我们就定红色吧。", "source": "core", "reply": "好，咱们的小碗就定红色。", "feeling": "calm"}
+{"host": "terminal", "persona": "buddy", "item": "小碗", "question": "小碗咱们最后定的是什么颜色？", "source": "core", "reply": "咱们给小碗定的是红色。", "feeling": "calm"}
+{"host": "terminal", "persona": "buddy", "item": "小碗", "question": "小碗你自己选的是什么颜色？", "source": "core", "reply": "小碗我自己选的是铁锈红。", "feeling": "calm"}
+{"host": "terminal", "persona": "buddy", "item": "小碗", "question": "小碗你想换个颜色吗？", "source": "qwen3.5:9b", "reply": "我选雾蓝色，像晨雾里的老街。", "feeling": "calm"}
+{"host": "terminal", "persona": "buddy", "item": "小碗", "question": "小碗你之前选的是什么颜色？", "source": "core", "reply": "先前我选了铁锈红，现在我更喜欢雾蓝色。", "feeling": "calm"}
+{"host": "terminal", "persona": "buddy", "item": "小碗", "question": "小碗咱们最后定的是什么颜色？", "source": "core", "reply": "咱们给小碗定的是红色。", "feeling": "calm"}
+{"host": "cabin", "case": "heard", "source": "core", "question": "你最近在忙什么？", "planned": "我要是开家小店，招牌一定自己手写。", "heard": true}
+{"host": "cabin", "case": "heard", "source": "core", "question": "你最近在忙什么？", "planned": "我想在慢半拍门口放个信箱，专收写给明年自己的明信片。", "heard": true}
+{"host": "cabin", "case": "heard", "source": "local_ollama_qwen3.5:9b", "question": "店里的信箱你想涂什么颜色？", "planned": "我选铁锈红，像旧邮筒。", "heard": true}
+{"host": "cabin", "case": "heard", "next_day": "信箱我自己选的是铁锈红。", "checkpoint": {"version": 2, "heard": ["信箱", "老街"], "designs": {"信箱": {"own": "铁锈红", "image": "旧邮筒", "previous": "", "shared": ""}}}}
+{"host": "cabin", "case": "interrupted", "source": "core", "question": "你最近在忙什么？", "planned": "我要是开家小店，招牌一定自己手写。", "heard": true}
+{"host": "cabin", "case": "interrupted", "source": "core", "question": "你最近在忙什么？", "planned": "我想在慢半拍门口放个信箱，专收写给明年自己的明信片。", "heard": true}
+{"host": "cabin", "case": "interrupted", "source": "local_ollama_qwen3.5:9b", "question": "店里的信箱你想涂什么颜色？", "planned": "我选铁锈红，像旧邮筒。", "heard": false}
+{"host": "cabin", "case": "interrupted", "next_day": "信箱的颜色我还没选定。", "checkpoint": {"version": 1, "heard": ["信箱", "老街"]}}

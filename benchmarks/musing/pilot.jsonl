@@ -1,0 +1,28 @@
+{"mode": "baseline", "second": 510, "kind": null, "line": null, "heard": false, "asked": false, "spent": null}
+{"mode": "baseline", "second": 2400, "kind": "silence_p2_icebreak", "line": null, "heard": true, "asked": true, "spent": null}
+{"mode": "quiet", "second": 510, "kind": null, "line": null, "heard": false, "asked": false, "spent": 0}
+{"mode": "quiet", "second": 2400, "kind": null, "line": null, "heard": false, "asked": false, "spent": 0}
+{"mode": "association", "second": 510, "kind": "personal_thought", "line": "我要是开家小店，招牌一定自己手写。", "heard": true, "asked": false, "spent": 1}
+{"mode": "association", "second": 2400, "kind": null, "line": null, "heard": false, "asked": false, "spent": 1}
+{"mode": "no_ack", "second": 510, "kind": "personal_thought", "line": "我要是开家小店，招牌一定自己手写。", "heard": false, "asked": false, "spent": 0}
+{"mode": "no_ack", "second": 2400, "kind": null, "line": null, "heard": false, "asked": false, "spent": 0}
+{"mode": "withdrawn", "second": 510, "kind": null, "line": null, "heard": false, "asked": false, "spent": 0}
+{"mode": "withdrawn", "second": 2400, "kind": null, "line": null, "heard": false, "asked": false, "spent": 0}
+{"mode": "high", "second": 510, "kind": null, "line": null, "heard": false, "asked": false, "spent": 0}
+{"mode": "high", "second": 2400, "kind": null, "line": null, "heard": false, "asked": false, "spent": 0}
+{"persona": "lively_cute", "question": "你在想什么呢？", "reply": "我要是开家小店，招牌一定自己手写。", "provider": "local_rule", "scene": true}
+{"persona": "lively_cute", "question": "为什么呀？", "reply": "哪怕那个字写歪了，隔两条街也认得出来。", "provider": "local_rule", "scene": true}
+{"persona": "lively_cute", "question": "那家店叫什么？", "reply": "我想叫它「慢半拍」。", "provider": "local_rule", "scene": true}
+{"persona": "lively_cute", "question": "卖什么呀？", "reply": "卖明信片，留一张大桌子给人慢慢写。", "provider": "local_rule", "scene": true}
+{"persona": "lively_cute", "question": "店里只能留一件旧东西，你会选什么？", "reply": "选一把磨得发亮的旧藤椅，坐上去就能听见窗外的蝉鸣。", "provider": "local_ollama_qwen3.5:9b", "scene": true}
+{"persona": "lively_cute", "question": "店门口摆盆仙人掌怎么样？", "reply": "那盆仙人掌正好立在藤椅脚边，尖刺在夕阳下泛着哑光。", "provider": "local_ollama_qwen3.5:9b", "scene": true}
+{"persona": "lively_cute", "question": "你那家店下雨天有什么特别的规矩？", "reply": "雨天嘛，我规定把店门虚掩着，让雨声混进蝉鸣里当背景乐；谁进来都得先抖抖伞上的水珠，不然会把藤椅的木纹给“吵”醒啦。", "provider": "local_ollama_qwen3.5:9b", "scene": false}
+{"persona": "lively_cute", "question": "换个话题吧", "reply": "行，那咱们聊聊街角那家总是飘着焦香的老店。", "provider": "local_ollama_qwen3.5:9b", "scene": false}
+{"persona": "buddy", "question": "你在想什么呢？", "reply": "我开面馆的话，菜单上就留两行，今天吃的，和明天还想吃的。", "provider": "local_rule", "scene": true}
+{"persona": "buddy", "question": "为什么呀？", "reply": "第二行留白，等熟客自己填。", "provider": "local_rule", "scene": true}
+{"persona": "buddy", "question": "那家店叫什么？", "reply": "我想叫它「再来一碗」。", "provider": "local_rule", "scene": true}
+{"persona": "buddy", "question": "卖什么呀？", "reply": "我想卖葱油拌面，菜单第二行还是留给熟客填。", "provider": "local_rule", "scene": true}
+{"persona": "buddy", "question": "店里只能留一件旧东西，你会选什么？", "reply": "选那把旧竹筷，它记得以前在巷口小馆里被热气熏过的味道。", "provider": "local_ollama_qwen3.5:9b", "scene": true}
+{"persona": "buddy", "question": "店门口摆盆仙人掌怎么样？", "reply": "行，那盆仙人掌就摆在门口，尖刺冲着街上的车，看着有点凶，但心里是热的。", "provider": "local_ollama_qwen3.5:9b", "scene": true}
+{"persona": "buddy", "question": "你那家店下雨天有什么特别的规矩？", "reply": "雨天嘛，我店里的规矩就是：伞收好再进门，别让水花溅到那把旧竹筷上；要是有人淋湿了，我就递块热毛巾，顺便请他喝碗热汤面。", "provider": "local_ollama_qwen3.5:9b", "scene": false}
+{"persona": "buddy", "question": "换个话题吧", "reply": "行，那就聊聊最近那家藏在巷子里的小馆子吧。", "provider": "local_ollama_qwen3.5:9b", "scene": false}

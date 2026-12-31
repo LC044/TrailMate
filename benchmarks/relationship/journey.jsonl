@@ -1,0 +1,17 @@
+{"trip": "coast", "day": 1, "question": "你觉得咱们有默契吗？", "reply": "我还在慢慢摸索，怎么聊你最自在。", "provider": "rule", "hint": "", "evidence": {}}
+{"trip": "coast", "day": 2, "question": "你觉得咱们有默契吗？", "reply": "我还在慢慢摸索，怎么聊你最自在。", "provider": "rule", "hint": "", "evidence": {}}
+{"trip": "coast", "day": 3, "question": "你觉得咱们有默契吗？", "reply": "第1天和第3天，你都夸过我的玩笑，算有点默契吧。", "provider": "rule", "hint": "", "evidence": {"humor": [1, 3], "brief": [1, 3]}}
+{"trip": "coast", "day": 4, "question": "人为什么会打哈欠？", "reply": "大脑缺氧或疲劳时，身体会本能地想多吸点氧气。", "provider": "local_ollama_qwen3.5:9b", "hint": "一句说完重点，尽量不超过二十五字。省掉铺垫和反问。", "evidence": {"humor": [1, 3], "brief": [1, 3]}}
+{"trip": "coast", "day": 4, "question": "能详细解释一下回声是怎么产生的吗？", "reply": "声音遇到障碍物反射回来，如果反射声和原声的时间间隔超过 0.1 秒，人耳就能把它们区分开。在空旷的山谷里大喊一声，声音撞上山壁弹回来，你听到的延迟就是回声。", "provider": "local_ollama_qwen3.5:9b", "hint": "本轮明确要求展开，暂时放下简短偏好。用三句完整的话，第一句说明原理，第二句讲过程，第三句给一个日常例子。不提驾驶和现场。", "evidence": {"humor": [1, 3], "brief": [1, 3]}}
+{"trip": "coast", "day": 4, "question": "为什么车窗会起雾？", "reply": "车内湿气遇到冷的玻璃凝结成小水珠。", "provider": "local_ollama_qwen3.5:9b", "hint": "一句说完重点，尽量不超过二十五字。省掉铺垫和反问。", "evidence": {"humor": [1, 3], "brief": [1, 3]}}
+{"trip": "coast", "day": 4, "question": "你觉得咱们有默契吗？", "reply": "第1天和第3天，你都夸过我的玩笑，算有点默契吧。", "provider": "rule", "hint": "", "evidence": {"humor": [1, 3], "brief": [1, 3]}}
+{"trip": "mountains", "day": 5, "question": "你觉得咱们有默契吗？", "reply": "我还在慢慢摸索，怎么聊你最自在。", "provider": "rule", "hint": "", "evidence": {}}
+{"trip": "coast", "day": 6, "question": "以后不用总说重点了", "reply": "好，这条习惯我不再沿用。", "provider": "rule", "hint": "", "evidence": {"humor": [1, 3]}}
+{"trip": "coast", "day": 6, "question": "你觉得咱们有默契吗？", "reply": "第1天和第3天，你都夸过我的玩笑，算有点默契吧。", "provider": "rule", "hint": "", "evidence": {"humor": [1, 3]}}
+{"trip": "coast", "day": 7, "question": "你觉得咱们有默契吗？", "reply": "第1天和第3天，你都夸过我的玩笑，算有点默契吧。", "provider": "rule", "hint": "", "evidence": {"humor": [1, 3]}}
+{"trip": "coast", "day": 8, "question": "你觉得咱们有默契吗？", "reply": "我还在慢慢摸索，怎么聊你最自在。", "provider": "rule", "hint": "", "evidence": {}}
+{"trip": "coast", "day": 9, "question": "你觉得咱们有默契吗？", "reply": "我还在慢慢摸索，怎么聊你最自在。", "provider": "rule", "hint": "", "evidence": {}}
+{"trip": "coast", "day": 10, "question": "你觉得咱们有默契吗？", "reply": "我还在慢慢摸索，怎么聊你最自在。", "provider": "rule", "hint": "", "evidence": {}}
+{"trip": "coast", "day": 11, "question": "你觉得咱们有默契吗？", "reply": "第10天和第11天，你都说喜欢我讲得简短些。", "provider": "rule", "hint": "", "evidence": {"brief": [10, 11]}}
+{"trip": "coast", "day": 12, "question": "清空相处习惯", "reply": "好，我们重新摸索怎么聊。", "provider": "rule", "hint": "", "evidence": {}}
+{"trip": "coast", "day": 12, "question": "你觉得咱们有默契吗？", "reply": "我还在慢慢摸索，怎么聊你最自在。", "provider": "rule", "hint": "", "evidence": {}}

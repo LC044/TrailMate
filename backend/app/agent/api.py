@@ -211,6 +211,10 @@ def agent_router(service):
         )
         if hasattr(service.host, "companion"):
             service.host.companion.returns.clear()
+            if musing := getattr(service.host.companion, "musing", None):
+                musing.reload()
+            if relationship := getattr(service.host.companion, "relationship", None):
+                relationship.invalidate()
         await cleanup()
         return result
 

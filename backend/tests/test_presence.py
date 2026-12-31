@@ -113,3 +113,47 @@ def test_scene_selection_and_non_events(tmp_path):
     assert "语气示例" not in companion_context(
         buddy.rapport, "急弯终于拍到了", bb, "buddy"
     )
+
+
+def test_emotional_shift_and_tool_routing(tmp_path):
+    import time
+
+    from app.brain.conversation import voice_cue
+    from app.brain.fast_brain import should_mount_cockpit_tools
+
+    db = tmp_path / "care.db"
+    ensure_trip(db, "A")
+    buddy = TripCompanion(db, "A")
+    bb = WorldStateBlackboard(cognitive_load="low")
+    now = time.monotonic()
+    feeling = "刚才只是笑了一下，其实还挺难受的。"
+    assert voice_cue(feeling) == "倾听"
+    assert not should_mount_cockpit_tools(feeling)
+    assert should_mount_cockpit_tools("我还挺难受的，帮我查一下刚才说了什么？")
+    buddy.listen(feeling, bb, "neutral", now)
+    for persona, card in CARDS.items():
+        plan = companion_context(buddy.rapport, feeling, bb, persona)
+        assert card.comfort in plan and card.style not in plan
+    buddy.listen("我好多了，不过心里还是难受。", bb, "neutral", now + 1)
+    assert buddy.rapport.presence.current(now + 1) == "care"
+    buddy.listen("我好多了，咱们聊点别的吧。", bb, "neutral", now + 2)
+    assert buddy.rapport.presence.current(now + 2) == "calm"
+    buddy.listen("给我接个梗", bb, "neutral", now + 3)
+    assert buddy.rapport.presence.current(now + 3) == "happy"
+    assert buddy.listen("我就想静静，先别说话。", bb, "neutral", now + 4) == "好。"
+    assert buddy.quiet_until >= now + 904
+    assert buddy.rapport.presence.current(now + 4) == "calm"
+
+
+def test_topic_change_and_no_motive_guess():
+    from app.brain.conversation import check_short_reply, current_topic
+
+    old = [{"role": "user", "content": "想念老朋友"}]
+    change = {"role": "user", "content": "我好多了，咱们聊点别的吧。"}
+    assert current_topic(old, change["content"]) == []
+    assert current_topic([*old, change], "给闹钟接个梗") == [change]
+    assert current_topic(old, "我还没缓过来") == old
+    assert "呼噜" not in check_short_reply("给闹钟接个梗", "闹钟被你的呼噜吓坏了。", [])
+    assert "掩饰" not in check_short_reply(
+        "我笑了，其实还挺难受的。", "你在掩饰难过吧。", []
+    )

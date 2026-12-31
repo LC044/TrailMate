@@ -183,6 +183,7 @@ class Ledger:
             state = self.state(db, trip)
             if state["epoch"] != epoch or state["consent_revision"] != revision:
                 raise Conflict("PRIVACY_CHANGED")
+            db.execute("DELETE FROM companion_notes WHERE trip_id=? AND (tag='neko_shadow_v1' OR kind IN ('relationship','imagination'))", (trip,))
             if action == "clear":
                 self.reset_in(db, trip)
             elif action == "disable":
@@ -678,6 +679,7 @@ class Ledger:
     @classmethod
     def reset_in(cls, db, trip):
         cls.state(db, trip)
+        db.execute("DELETE FROM companion_notes WHERE trip_id=? AND kind IN ('relationship','imagination')", (trip,))
         db.execute("UPDATE agent_trip_state SET epoch=epoch+1 WHERE trip_id=?", (trip,))
         for table in (
             "agent_tasks",

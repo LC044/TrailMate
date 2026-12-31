@@ -44,16 +44,19 @@ class Rapport:
             return
         if PRIVATE.search(text):
             return
-        before = (s["humor"], s["listening"])
+        before = (s["humor"], s["listening"], s.get("advice"))
         if re.search("以后.*(?:吐槽|难过|抱怨).*(?:别劝|别给建议|听我说|别讲道理)", text):
             s["listening"] = True
+            s.pop("advice", None)
         if re.search("以后.*(?:可以给建议|想听建议|可以劝我)", text):
             s["listening"] = False
+            if getattr(self.owner, "relationship", None):
+                s["advice"] = True
         if re.search("以后.*(?:别|不要|不许).*(?:开玩笑|调侃|接梗)", text) and "拿" not in text:
             s["humor"] = -1
         elif re.search("以后.*(?:可以|多).*(?:开玩笑|调侃|接梗)", text):
             s["humor"] = 2
-        elif s["humor"] >= 0 and re.search("这个梗我喜欢|这梗不错|这个笑话好笑|这句好笑|这个梗好笑", text):
+        elif not getattr(self.owner, "relationship", None) and s["humor"] >= 0 and re.search("这个梗我喜欢|这梗不错|这个笑话好笑|这句好笑|这个梗好笑", text):
             s["humor"] = min(2, s["humor"] + 1)
         retire = RETIRE.search(text)
         name = ALIAS.fullmatch(text)
@@ -76,7 +79,7 @@ class Rapport:
             s["muted"] = [w for w in s["muted"] if w not in (key, nick)]
             aliases[key] = {"name": nick, "day": day, "quote": text, "heard": None}
             s["last"] = nick
-        if retire or name or (s["humor"], s["listening"]) != before:
+        if retire or name or (s["humor"], s["listening"], s.get("advice")) != before:
             self.save()
 
     def heard(self, sentence, day):
@@ -132,7 +135,7 @@ class Rapport:
             notes.append("这次对方在分享失落或想要陪伴，别拿这件事取笑，也不用替别人找理由。")
         if s["humor"] < 0:
             notes.append("对方明确不想被调侃，不开玩笑。")
-        if voice_cue(text) != "倾听" and not UNSAFE.search(text) and (s["humor"] >= 0 or DIRECT.search(text)):
+        if voice_cue(text) not in ("倾听", "求建议") and not UNSAFE.search(text) and (s["humor"] >= 0 or DIRECT.search(text)):
             if s["humor"] >= 2 and not RETIRE.search(text) and not any(w in text for w in s["muted"]):
                 notes.append("对方喜欢轻松接梗，合适时可顺着玩笑聊。")
             for key, item in reversed(list(s["aliases"].items())):
@@ -161,7 +164,13 @@ def companion_context(rapport, question, bb, personality, custom=False, *, conve
         if card and voice_cue(question) == "闲聊" and rapport.presence.current() != "care":
             taste = card.taste
         plan = rapport.presence.plan(question, personality, rapport.state, bb.trip_day)
-        taste = " ".join(filter(None, (taste, plan)))
+        relationship = getattr(getattr(rapport, "owner", None), "relationship", None)
+        hint = ""
+        if relationship and card:
+            hint = relationship.detail_request(question, bb) or relationship.hint(question, bb)
+        musing = getattr(getattr(rapport, "owner", None), "musing", None)
+        scene = musing.context(question, bb) if musing and card else ""
+        taste = " ".join(filter(None, (taste, plan, hint, scene)))
     elif not custom and question.startswith(OPENING) and personality in CARDS:
         taste = CARDS[personality].taste
     reality = "你是数字旅伴，有审美和想象力，没有真实童年或身体。位置不代表看到了现场。" "不虚构目击、班次、告示、物品位置或过去的对话。想象和亲历要分清。"
