@@ -230,3 +230,29 @@ def test_quiet_reboot_and_resumed_hint(drive):
     restored.photo({"id": 1, "score": 12})
     step(bb, restored, 124, 150, 40)
     assert "味道" in restored.candidate().prompt
+
+async def test_parking_resolves_original_fix_and_survives_restart(drive):
+    from app.roadbook.repository import RoadbookRepository
+    from app.roadbook.event_places import EventPlaces, Place
+
+    bb, gate, pm = drive
+    bb.lat, bb.lng = 30.05, 101.96
+    step(bb, pm, 100, 285)
+    db = pm.timeline.db_path
+    worker = EventPlaces(RoadbookRepository(db, "test"))
+    worker.lookup = AsyncMock(return_value=Place("云杉停车场附近", "康定市测试路", "amap"))
+    pm.update_places(await worker.resolve("trip", False))
+    worker.lookup.assert_not_awaited()
+    bb.lng += .01
+    pm.update_places(await worker.resolve("trip", True))
+    worker.lookup.assert_awaited_once_with(30.05, 101.96)
+    assert pm.state.visit.place == "云杉停车场附近"
+    assert "康定市测试路" in pm.listen("我的车停在哪", bb)
+    step(bb, pm, 286, 300, 40)
+    pm.update_places(await worker.resolve("trip", False))
+    events = pm.timeline.list_events(1)
+    assert {ev["event_type"] for ev in events} == {"parking_start", "parking_resume"}
+    assert all("云杉停车场附近" in ev["title"] and ev["lng"] == 101.96 for ev in events)
+    resumed = ParkingStateManager(settings, TripCompanion(db, "trip"), pm.timeline, gate)
+    assert resumed.hud()["spot"]["address"] == "康定市测试路"
+    assert "云杉停车场附近" in resumed.listen("帮我找车", bb)

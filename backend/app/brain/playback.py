@@ -19,6 +19,7 @@ class Playback:
     start_before: float = 0
     section: str = ""
     first_audio: float = 0
+    timeline_anchor: dict | None = None
     callbacks: list[Callable[[], None]] = field(default_factory=list)
 
     def acknowledge(self, turn: str, index: int) -> bool:

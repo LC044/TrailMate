@@ -41,6 +41,18 @@ class ProactiveCandidate:
     expires: float = 0
 
 
+def event_position(bb):
+    """Freeze the fix before delayed playback or an acknowledgement can move the car."""
+    return dict(
+        trip_day=bb.trip_day,
+        location_name="定位不可用" if bb.gps_unavailable else bb.current_section,
+        lat=0 if bb.gps_unavailable else bb.lat,
+        lng=0 if bb.gps_unavailable else bb.lng,
+        altitude_m=bb.altitude_m, speed_kmh=bb.speed_kmh,
+        event_time_override=time.strftime("%Y-%m-%d %H:%M:%S"),
+    )
+
+
 class AttentionGatekeeper:
     def __init__(
         self,
@@ -503,6 +515,7 @@ class AttentionGatekeeper:
         recent_gap = mono - max(eff_user, eff_proactive)
 
         nearest = self.blackboard.nearest_milestone
+        position = event_position(self.blackboard)
 
         # ==================== 1. P0 / P2 地理围栏评估 ====================
         scenic = None
@@ -590,15 +603,10 @@ class AttentionGatekeeper:
                 self._fire_custom(due_custom["id"])
                 if self.timeline_service is not None:
                     self.timeline_service.record_event(
-                        trip_day=self.blackboard.trip_day,
+                        **position,
                         event_type="proactive_care",
                         title=f"⏰ 触发提醒：{due_custom['label']}",
                         summary=due_custom["remind_message"],
-                        location_name=loc_nm,
-                        lat=self.blackboard.lat,
-                        lng=self.blackboard.lng,
-                        altitude_m=self.blackboard.altitude_m,
-                        speed_kmh=self.blackboard.speed_kmh,
                         now_mono=mono,
                     )
             custom_tail = (
@@ -684,15 +692,10 @@ class AttentionGatekeeper:
                         self._alerted_range_anchors.add(anchor_key)
                         if self.timeline_service is not None:
                             self.timeline_service.record_event(
-                                trip_day=self.blackboard.trip_day,
+                                **position,
                                 event_type="proactive_care",
                                 title=f"⛽ P1 续航补能预警（剩 {int(r_stat.get('live_remaining_range_km', 0))}km）",
                                 summary=warn_msg,
-                                location_name=nearest["name"] if nearest else self.blackboard.current_section,
-                                lat=self.blackboard.lat,
-                                lng=self.blackboard.lng,
-                                altitude_m=self.blackboard.altitude_m,
-                                speed_kmh=self.blackboard.speed_kmh,
                                 now_mono=mono,
                             )
                     fuel_tail = (
@@ -742,15 +745,10 @@ class AttentionGatekeeper:
                     self._alerted_night_pass_keys.add(np_key)
                     if self.timeline_service is not None:
                         self.timeline_service.record_event(
-                            trip_day=self.blackboard.trip_day,
+                            **position,
                             event_type="proactive_care",
                             title=ev_title,
                             summary=advice_txt,
-                            location_name=nearest["name"] if nearest else self.blackboard.current_section,
-                            lat=self.blackboard.lat,
-                            lng=self.blackboard.lng,
-                            altitude_m=self.blackboard.altitude_m,
-                            speed_kmh=self.blackboard.speed_kmh,
                             now_mono=mono,
                         )
                 night_tail = (
@@ -866,15 +864,10 @@ class AttentionGatekeeper:
                 if self.blackboard.off_route:
                     dep_summary = "已出发，当前位置在规划路线外，剩余里程未知。"
                 self.timeline_service.record_event(
-                    trip_day=self.blackboard.trip_day,
+                    **position,
                     event_type="departure",
                     title=f"🚗 Day {self.blackboard.trip_day} 正式起步发车",
                     summary=dep_summary,
-                    location_name=loc_nm,
-                    lat=self.blackboard.lat,
-                    lng=self.blackboard.lng,
-                    altitude_m=self.blackboard.altitude_m,
-                    speed_kmh=self.blackboard.speed_kmh,
                     now_mono=mono,
                 )
             if self.can_emit_proactive("P2", mono) and driving_min <= 5 and mono - eff_user < 300:

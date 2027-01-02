@@ -368,7 +368,7 @@ class TimelineService:
             if len(ev_time) >= 13 and ev_time[11:13].isdigit():
                 ev_hour = int(ev_time[11:13])
 
-            blob = f"{ev.get('title','')} {ev.get('summary','')} {ev.get('location_name','')} {ev.get('event_type','')}"
+            blob = f"{ev.get('title','')} {ev.get('summary','')} {ev.get('location_name','')} {ev.get('location_address','')} {ev.get('event_type','')}"
             for tk in tokens:
                 if tk in blob:
                     score += 6
@@ -455,6 +455,7 @@ class TimelineService:
                         "event_type": ev["event_type"],
                         "title": ev["title"],
                         "location_name": ev["location_name"],
+                        "location_address": ev.get("location_address", ""),
                         "altitude_m": ev["altitude_m"],
                         "speed_kmh": ev["speed_kmh"],
                         "summary": ev["summary"],

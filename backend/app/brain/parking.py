@@ -6,6 +6,7 @@ import sqlite3
 import time
 from dataclasses import asdict, dataclass, field
 
+from ..memory.trip_state import connect_memory_db
 from ..roadbook import haversine_km
 from .gatekeeper import ProactiveCandidate
 
@@ -81,6 +82,8 @@ class Visit:
     best_score: float = -1
     uncertain: bool = False
     confirmed_rest_sec: float = 0
+    event_id: int = 0
+    address: str = ""
 
 
 @dataclass
@@ -135,6 +138,8 @@ class ParkingStateManager:
         self.day = gate.blackboard.trip_day
         gate.parking = self
         rec = self.state
+        if rec.last_spot:
+            self._restore_place()
         gate.last_fatigue_alert_min = rec.fatigue_at
         if rec.last_departure:
             gate._departure_logged.add((self.trip, rec.last_departure))
@@ -144,6 +149,37 @@ class ParkingStateManager:
             gate.last_chat_mono = gate.last_proactive_mono = max(0, self.mono - max(0, self.now - rec.last_speech))
         if rec.quiet_until > self.now:
             gate.quiet_until_mono = self.mono + min(86400, rec.quiet_until - self.now)
+
+    def _restore_place(self):
+        # The resolver may have committed just before shutdown or switching journeys.
+        spot = self.state.last_spot
+        try:
+            with connect_memory_db(self.timeline.db_path) as conn:
+                event = conn.execute("""
+                    SELECT id, location_name, location_address FROM timeline_events
+                    WHERE trip_id=? AND trip_day=? AND event_type='parking_start'
+                      AND lat=? AND lng=? ORDER BY id DESC LIMIT 1
+                """, (self.trip, spot["day"], round(spot["lat"], 6), round(spot["lng"], 6))).fetchone()
+        except (sqlite3.Error, KeyError):
+            return
+        if event:
+            spot["event_id"] = event["id"]
+            self.update_places([event], persist=False)
+
+    def update_places(self, changes, persist=True):
+        spot = self.state.last_spot
+        for change in reversed(changes):
+            if change["id"] != spot.get("event_id"):
+                continue
+            spot.update(place=change["location_name"], address=change["location_address"])
+            v = self.state.visit
+            if v and v.start == spot["start"]:
+                v.event_id, v.place, v.address = spot["event_id"], spot["place"], spot["address"]
+                if not v.explicit and v.reason == "other":
+                    v.reason = infer_place({"name": v.place, "direct_dist_km": 0})
+            if persist:
+                self.save(True)
+            break
 
     def save(self, force=False):
         if not force and self.last_saved and self.mono - self.last_saved < 15:
@@ -171,7 +207,7 @@ class ParkingStateManager:
         )
 
     def _event(self, kind, title, summary, v, day):
-        self.timeline.record_event(
+        return self.timeline.record_event(
             trip_day=day,
             event_type=kind,
             title=title,
@@ -187,6 +223,8 @@ class ParkingStateManager:
     def _remember(self, v):
         self.state.last_spot = dict(
             place=v.place,
+            address=v.address,
+            event_id=v.event_id,
             lat=v.point[0],
             lng=v.point[1],
             start=v.start,
@@ -231,13 +269,14 @@ class ParkingStateManager:
         if (self.phase != "brief" or v.explicit) and v.reason != "traffic" and not v.logged:
             self._remember(v)
             context = REASONS[v.reason] if v.explicit else "车辆停留"
-            self._event(
+            event = self._event(
                 "parking_start",
                 f"停车 · {v.place}",
                 f"{time.strftime('%H:%M', time.localtime(v.start))} 起，{context}",
                 v,
                 v.day,
             )
+            v.event_id = event["id"]
             self.stats(v.day)["visits"] += 1
             v.logged = True
         if v.reason == "scenic":
@@ -477,7 +516,9 @@ class ParkingStateManager:
             spot = self.state.last_spot
             if not spot:
                 return "还没有记下停车点。停稳后可以叫我记住停车位置。"
-            return f"上次记下的停车点在{spot['place']}，坐标在副驾日记里。"
+            address = spot.get("address")
+            detail = f"，地址是{address}" if address and address not in spot["place"] else ""
+            return f"上次记下的停车点在{spot['place']}{detail}。"
         if text in ("我回来了", "回来啦", "我回来啦", "取消休息", "取消休息提醒", "我醒了", "我上车了"):
             if not v:
                 return None

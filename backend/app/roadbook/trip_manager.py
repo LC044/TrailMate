@@ -1525,6 +1525,8 @@ class TripManager:
                 for ev in day_events:
                     hhmm = str(ev.get("event_time") or "")[-8:-3] or "--:--"
                     loc = ev.get("location_name") or "沿线"
+                    if ev.get("location_address") and ev["location_address"] not in loc:
+                        loc += f"（{ev['location_address']}）"
                     alt_ev = int(ev.get("altitude_m") or 0)
                     tl_lines.append(
                         f"- **`{hhmm}` [{ev.get('title')}]** @{loc} (`{alt_ev}m`)：{ev.get('summary') or ''}"
@@ -1849,6 +1851,8 @@ class TripManager:
                     "title": str(ev.get("title") or ""),
                     "summary": str(ev.get("summary") or ""),
                     "location_name": str(ev.get("location_name") or ""),
+                    "location_address": ev.get("location_address") or "",
+                    "location_source": ev.get("location_source") or "",
                     "lat": float(ev.get("lat") or 0.0),
                     "lng": float(ev.get("lng") or 0.0),
                     "altitude_m": int(ev.get("altitude_m") or 0),

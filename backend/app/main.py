@@ -59,7 +59,10 @@ from .sensors.phone_imu import PhoneImu
 from .brain.drive_events import DriveEvents, archive as archive_drive, day_summary
 from .brain.expression import STATES, STYLES, custom_command, expression_command
 from .brain.playback import Playback
+from .brain.gatekeeper import event_position
+from .brain.initiative import PROFILES
 from .brain.parking import ParkingStateManager
+from .roadbook.event_places import EventPlaces
 from .brain.cockpit_tools import AVATAR_CATALOG, PERSONALITY_CATALOG, direct_gesture
 from .config import ROOT_DIR, settings
 from .agent.api import agent_router
@@ -271,6 +274,17 @@ class RangeUpdateRequest(BaseModel):
 class TimelapseSynthesizeRequest(BaseModel):
     trip_day: int | None = None
     fps: int = 10
+
+
+# Only speech without a dedicated timeline writer needs an additional anchor.
+SPOKEN_EVENTS = {
+    **{kind: profile[0] for kind, profile in PROFILES.items()
+       if kind not in ("morning_departure_brief", "drive_note", "scout_periodic_discovery")},
+    "geofence_p0_safety": "险段预警", "altitude_p1_care": "高海拔关怀",
+    "fatigue_p1_rest": "疲劳提醒", "ahead_weather_alert": "前方天气预警",
+    "parking_alarm": "休息闹钟", "scout_slow_lead_vehicle": "跟车提醒",
+    "road_radio": "旅途电台",
+}
 
 
 class TrailMateOrchestrator:
@@ -711,8 +725,24 @@ class TrailMateOrchestrator:
         await self.slow_brain.start()
         await self.gatekeeper.start()
         self._telemetry_task = self.spawn(self._telemetry_broadcast_loop())
+        self.spawn(self._event_places_loop())
         if self is agent_service.host:
             agent_service.start()
+
+    async def _event_places_loop(self):
+        places = EventPlaces(self.roadbook)
+        while self._started:
+            trip, parking = self.active_trip_id, self.parking
+            try:
+                online = settings.event_places_online and self.blackboard.network_tier == "L1"
+                changes = await places.resolve(trip, online)
+                if changes and parking is self.parking and trip == self.active_trip_id:
+                    parking.update_places(changes)
+                    await self.broadcast({"type": "event_places", "trip_id": trip,
+                                          "changes": changes, "spot": parking.state.last_spot})
+            except Exception as exc:
+                logging.getLogger(__name__).warning("Event place update deferred (%s)", type(exc).__name__)
+            await asyncio.sleep(2)
 
     async def shutdown(self) -> None:
         self.discard_draft()
@@ -1378,6 +1408,13 @@ class TrailMateOrchestrator:
         if p:
             if not self._playback_allowed() or not p.acknowledge(turn_uid, sentence_index):
                 return
+            if len(p.heard) == 1 and p.timeline_anchor:
+                anchor = p.timeline_anchor
+                if anchor["trip_id"] == self.active_trip_id:
+                    timeline = TimelineService(self.timeline.db_path, anchor["trip_id"])
+                    self.spawn(asyncio.to_thread(
+                        timeline.record_event, **anchor["event"], summary=spoken_text[:160], turn_uids=[turn_uid]
+                    ))
             if p.priority == "P2" and p.first_audio:
                 now = time.monotonic()
                 self.gatekeeper.initiative.airtime.append((now, max(0, now - p.first_audio)))
@@ -1415,6 +1452,12 @@ class TrailMateOrchestrator:
         self._dispatching = True
         try:
             receipt = Playback(trigger_type, priority, time.monotonic() + 90)
+            if trigger_type in SPOKEN_EVENTS and not self.blackboard.gps_unavailable:
+                receipt.timeline_anchor = {
+                    "trip_id": self.active_trip_id,
+                    "event": dict(**event_position(self.blackboard), title=SPOKEN_EVENTS[trigger_type],
+                                  event_type="proactive_care", now_mono=time.monotonic()),
+                }
             await self.submit_dialogue(prompt, force_photo=auto_photo, is_proactive=True, proactive_kind=trigger_type)
             self._playback = receipt
             return receipt
@@ -2433,6 +2476,8 @@ class TrailMateOrchestrator:
                     turn_uids=[u for u in (user_turn_uid, turn_uid) if u],
                     starred=(not is_proactive),
                 )
+                if is_proactive and self._playback and self._playback.turn == turn_uid:
+                    self._playback.timeline_anchor = None
                 await self.broadcast({"type": "capsule_created", "capsule": created_cap, "merged": False})
 
             if intent.is_journal or media_items:

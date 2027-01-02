@@ -1473,6 +1473,17 @@ export function useTrailMateWs() {
         }
         break
       }
+      case 'event_places': {
+        if (msg.trip_id !== tripProfile.trip_id) break
+        for (const change of msg.changes) {
+          const event = timelineEvents.value.find(item => item.id === change.id)
+          if (event) Object.assign(event, change)
+          else if (change.trip_day === blackboard.trip_day) timelineEvents.value.push(change)
+        }
+        timelineEvents.value = timelineEvents.value.sort((a, b) => b.id - a.id).slice(0, 40)
+        window.dispatchEvent(new CustomEvent('trailmate:event-places', { detail: msg }))
+        break
+      }
       case 'drive_events': {
         const incoming = (msg.events as TimelineEventItem[]).filter(e =>
           e.trip_id === tripProfile.trip_id && e.trip_day === blackboard.trip_day)

@@ -95,7 +95,7 @@ const chronicles = ref<any[]>([])
 const parking = ref<{
   label: string; duration: number
   stats: { drive: number; stopped: number; rests: number; scenic: number; longest: number; visits: number }
-  spot?: { lat: number; lng: number; place: string; day: number; highlight: number; pictures: number }
+  spot?: { lat: number; lng: number; place: string; address?: string; day: number; highlight: number; pictures: number }
 } | null>(null)
 const finder = ref('')
 function minutes(seconds: number) {
@@ -435,7 +435,7 @@ const filteredEvents = computed(() => {
   return events.value.filter((ev) => {
     if (typeFilter.value !== 'all' && ev.event_type !== typeFilter.value) return false
     if (!kw) return true
-    const blob = `${ev.title} ${ev.summary} ${ev.location_name} ${ev.event_time}`.toLowerCase()
+    const blob = `${ev.title} ${ev.summary} ${ev.location_name} ${ev.location_address || ''} ${ev.event_time}`.toLowerCase()
     return blob.includes(kw)
   })
 })
@@ -460,13 +460,30 @@ function onKeyDown(e: KeyboardEvent) {
   }
 }
 
+function updatePlaces(event: Event) {
+  const data = (event as CustomEvent).detail
+  if (data.trip_id !== activeTripId.value) return
+  for (const change of data.changes) {
+    const item = events.value.find(ev => ev.id === change.id)
+    if (item) Object.assign(item, change)
+    if (inspectedEvent.value?.id === change.id) Object.assign(inspectedEvent.value, change)
+  }
+  if (parking.value && data.spot?.day) {
+    const spot = parking.value.spot
+    if (spot && spot.lat === data.spot.lat && spot.lng === data.spot.lng) Object.assign(spot, data.spot)
+    else parking.value.spot = data.spot
+  }
+}
+
 onMounted(() => {
+  window.addEventListener('trailmate:event-places', updatePlaces)
   window.addEventListener('keydown', onKeyDown)
   void loadTripsIndex()
   void fetchDashboard()
 })
 
 onUnmounted(() => {
+  window.removeEventListener('trailmate:event-places', updatePlaces)
   window.removeEventListener('keydown', onKeyDown)
 })
 </script>
@@ -890,7 +907,7 @@ onUnmounted(() => {
               </article>
               <article v-if="parking?.spot?.day" class="chron-box">
                 <strong>最近停车点 · 第 {{ parking.spot.day }} 天 · {{ parking.spot.place }}</strong>
-                <p>{{ parking.spot.lat.toFixed(6) }}, {{ parking.spot.lng.toFixed(6) }}</p>
+                <p v-if="parking.spot.address && !parking.spot.place.includes(parking.spot.address)">{{ parking.spot.address }}</p>
                 <button class="dash-action-btn" @click="locateCar">从本机位置找车</button>
                 <p v-if="finder">{{ finder }}</p>
                 <template v-if="parking.spot.highlight">
@@ -976,7 +993,8 @@ onUnmounted(() => {
               <button class="day-chip" @click="inspectedEvent = null">收起详情 ✕</button>
             </div>
             <div class="insp-loc tabular-nums">
-              📍 {{ inspectedEvent.location_name }} ｜ 海拔 {{ inspectedEvent.altitude_m }}m ｜ 车速 {{ Math.round(inspectedEvent.speed_kmh || 0) }}km/h ｜ ({{ Number(inspectedEvent.lat || 0).toFixed(4) }}N, {{ Number(inspectedEvent.lng || 0).toFixed(4) }}E)
+              📍 {{ inspectedEvent.location_name }} ｜ 海拔 {{ inspectedEvent.altitude_m }}m ｜ 车速 {{ Math.round(inspectedEvent.speed_kmh || 0) }}km/h
+              <div v-if="inspectedEvent.location_address && !inspectedEvent.location_name.includes(inspectedEvent.location_address)">{{ inspectedEvent.location_address }}</div>
             </div>
             <img
               v-if="inspectedPhotoUrl"

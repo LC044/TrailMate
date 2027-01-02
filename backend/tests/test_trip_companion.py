@@ -1,5 +1,6 @@
 """Deterministic mock drive with real SQLite and an explicit audio sink."""
 
+import asyncio
 import time
 from unittest.mock import AsyncMock, Mock
 
@@ -178,11 +179,14 @@ async def test_orchestrator_real_ack_and_interrupt(monkeypatch):
 
     monkeypatch.setattr(app.tts, "synthesize_sentence_stream", audio)
     called = Mock()
+    app.blackboard.lat = 30.055
+    app.blackboard.gps_source = "mock_g318"
     item = ProactiveCandidate("P2", "travel_story", "今天的风很轻。", on_heard=called)
     await app.gatekeeper._dispatch(item, time.monotonic())
     await app._speak_task
     receipt = app._playback
     assert receipt.generated and receipt.sent == {0}
+    abandoned = receipt.turn
     called.assert_not_called()
     assert await app.interrupt_speaking() is None
     app.on_sentence_ack(receipt.turn, 0, item.prompt)
@@ -190,8 +194,13 @@ async def test_orchestrator_real_ack_and_interrupt(monkeypatch):
     await app.gatekeeper._dispatch(item, time.monotonic())
     await app._speak_task
     receipt = app._playback
+    app.blackboard.lat = 30.065
     app.on_sentence_ack(receipt.turn, 0, item.prompt)
     app.on_sentence_ack(receipt.turn, 0, item.prompt)
+    await asyncio.gather(*list(app._background))
+    records = app.timeline.list_events(limit=100)
+    assert not any(e["turn_uids"] == abandoned for e in records)
+    assert [e["lat"] for e in records if e["turn_uids"] == receipt.turn] == [30.055]
     called.assert_called_once()
     assert app._playback is None
     assert not app.gatekeeper.awaiting_user_reply_since
