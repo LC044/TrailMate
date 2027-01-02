@@ -15,6 +15,10 @@ const props = defineProps<{
   noPhotoZone?: boolean
   daylightWindow?: DaylightWindowSummary | null
   cruiseMode?: boolean
+  temporary?: { name: string; direct_dist_km?: number } | null
+  daily?: { today: { drives: number; km: number; seconds: number }; visits: number; simulated: boolean } | null
+  address?: string
+  nearby?: { name: string; direct_dist_km: number }[]
 }>()
 
 const showDetail = ref(false)
@@ -88,7 +92,7 @@ const compactDaylight = computed(() => {
     <div class="rb-header">
       <div class="rb-title-group">
         <HudIcon name="navigation" :size="14" class="sec-icon" />
-        <span class="section-title">{{ sectionName || '当前导航走廊' }}</span>
+        <span class="section-title">{{ cruiseMode ? (temporary ? '临时目的地' : '自由巡航') : sectionName || '当前路段' }}</span>
         <span v-if="offRoute" class="offroute-badge" :title="offRouteHint || '偏离规划路线走廊'">
           <HudIcon name="compass" :size="12" />
           <span>偏航</span>
@@ -131,8 +135,12 @@ const compactDaylight = computed(() => {
         <HudIcon name="compass" :size="26" />
       </div>
       <div class="cb-text">
-        <strong>自由巡航中 · 无固定目的地</strong>
-        <span>跟着心情随便开，想停就停、想拐就拐；语音伴聊、看景观察哨、手账与轨迹记录照常在线，想定去处直接说一声即可规划路线</span>
+        <strong>{{ temporary?.name || sectionName || '等待定位' }}</strong>
+        <span v-if="temporary">{{ temporary.direct_dist_km == null ? '等待定位' : '直线约 ' + formatKm(temporary.direct_dist_km) + ' km' }} · 到达后恢复原行程</span>
+        <span v-else-if="daily" class="daily-summary tabular-nums">
+          {{ daily.simulated ? '仿真 · ' : '' }}今日 {{ daily.today.drives }} 段 · {{ daily.today.km.toFixed(1) }} km · {{ Math.floor(daily.today.seconds / 60) }} 分钟
+        </span>
+        <span v-else>{{ address && address !== sectionName ? address : '无固定目的地 · 自动记录沿途足迹' }}</span>
       </div>
     </div>
     <div v-else-if="primaryTarget" class="highway-sign">
@@ -205,6 +213,11 @@ const compactDaylight = computed(() => {
       <div v-if="daylightWindow?.hud_badge" class="ed-line amber">
         {{ stripEmoji(daylightWindow.hud_badge) }}
       </div>
+      <div v-if="daily && daily.visits > 1" class="ed-line">近 90 天在这附近停车 {{ daily.visits }} 次</div>
+      <div v-if="daily && address && address !== sectionName" class="ed-line">{{ address }}</div>
+      <div v-if="temporary" class="ed-line">当前位置 · {{ sectionName }}</div>
+      <div v-if="nearby?.length || nearestGas || nearestCharger || nearestHospital" class="ed-line">周边地点 · 直线距离</div>
+      <div v-for="place in nearby" :key="place.name" class="ed-line">{{ place.name }} · {{ formatKm(place.direct_dist_km) }} km</div>
       <div v-if="nearestGas || nearestCharger || nearestHospital" class="ed-supplies">
         <span v-if="nearestGas" class="sup-row">
           <HudIcon name="fuel" :size="13" />
@@ -394,6 +407,12 @@ const compactDaylight = computed(() => {
   min-width: 0;
 }
 
+.cb-text strong, .cb-text span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .cb-text strong {
   font-size: 22px;
   font-weight: 900;
@@ -406,6 +425,8 @@ const compactDaylight = computed(() => {
   line-height: 1.5;
   color: #94a3b8;
 }
+
+.cb-text .daily-summary { color: #99e7d9; font-weight: 650; }
 
 /* 高速绿牌/暗黑 HUD 核心区 */
 .highway-sign {

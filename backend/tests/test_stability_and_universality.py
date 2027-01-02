@@ -272,9 +272,14 @@ def test_universal_active_route_simulator_and_api() -> None:
         pf = client.post("/api/trips/prefetch_corridor")
         assert pf.status_code == 200
         assert pf.json()["ok"] is True
+        original = pf.json()["active_profile"]["trip_id"]
+        # Install an explicit route. A new daily profile intentionally has no active_route.
+        created = client.post("/api/trips/create", json={"trip_title":"仿真路线", "template_id":"preset_g318"})
+        assert created.json()["active_profile"]["route_mode"] == "preset_g318"
         sim_r = client.post("/api/sim/control", json={"scenario": "active_route", "speed_multiplier": 10.0})
         assert sim_r.status_code == 200
         assert sim_r.json()["scenario"] == "active_route"
+        assert client.post("/api/trips/switch", json={"trip_id":original}).json()["ok"]
 
 
 def test_colloquial_synonym_rag_tool_fallback_and_multispeaker_voiceprint(tmp_path: Path) -> None:

@@ -108,6 +108,11 @@ class WorldStateBlackboard:
     destination_name: str = "目的地未设置"
     dist_to_lhasa_km: float = 1825.0
     is_cruise_mode: bool = False
+    current_place: str = ""
+    current_address: str = ""
+    local_weather: str = ""
+    temporary_stop: dict | None = None
+    nearby: dict = field(default_factory=dict)
     nearest_milestone: dict[str, Any] | None = None
     ahead_milestones: list[dict[str, Any]] = field(default_factory=list)
     nearest_gas: dict[str, Any] | None = None
@@ -186,6 +191,11 @@ class WorldStateBlackboard:
         self.climb_30m_m = float(climb_30m)
         self.current_section = str(route_ctx.get("current_section") or self.current_section)
         self.is_cruise_mode = bool(route_ctx.get("cruise_mode"))
+        self.current_place = route_ctx.get("current_place", "")
+        self.current_address = route_ctx.get("current_address", "")
+        self.temporary_stop = route_ctx.get("temporary_stop")
+        self.local_weather = route_ctx.get("local_weather", "")
+        self.nearby = {key: item for key, item in route_ctx.items() if key.startswith("nearest_") and item}
         if self.is_cruise_mode:
             self.destination_name = str(route_ctx.get("destination_name") or "自由巡航")
             self.dist_to_lhasa_km = 0.0
@@ -276,19 +286,30 @@ class WorldStateBlackboard:
             if self.is_cruise_mode
             else f"距{self.destination_name}:{int(self.dist_to_lhasa_km)}km"
         )
-        gas_desc = f"{self.nearest_gas['name']}({self.nearest_gas['direct_dist_km']}km)" if self.nearest_gas else "前方城镇"
+        if self.temporary_stop:
+            route_line = f"临时目的地:{self.temporary_stop['name']}，直线约{self.temporary_stop.get('direct_dist_km', '未知')}公里"
+            ahead_desc = "原行程暂挂，到达或取消后恢复"
+        gas_desc = f"{self.nearest_gas['name']}({self.nearest_gas['direct_dist_km']}km)" if self.nearest_gas else "未知"
         hosp_desc = (
             f"{self.nearest_hospital['name']}({self.nearest_hospital['direct_dist_km']}km)"
             if self.nearest_hospital
-            else "前方县城医院"
+            else "未知"
         )
         oxy_desc = (
             f"{self.nearest_oxygen_hotel['name']}({self.nearest_oxygen_hotel['direct_dist_km']}km)"
             if self.nearest_oxygen_hotel
-            else "前方县城"
+            else "未知"
         )
         load_cn = {"low": "平直低负荷", "medium": "中负荷", "high": "高负荷(急弯/高速,须精炼)"}[self.cognitive_load]
         prefetch_line = f"\n[预囤前方天气路况] {self.prefetched_brief}" if self.prefetched_brief else ""
+        if self.local_weather:
+            prefetch_line += f"\n[所在地天气] {self.local_weather}"
+        if self.current_place and self.current_place != self.current_section:
+            prefetch_line += f"\n[当前位置] {self.current_place}"
+        if self.nearby:
+            prefetch_line += "\n[周边直线距离，方向和可达性未知] " + "、".join(
+                f"{p['name']} {p['direct_dist_km']}km" for p in self.nearby.values()
+                if p.get("name") and "direct_dist_km" in p)
         dl_line = ""
         if self.daylight_window:
             sol = self.daylight_window.get("solar") or {}
@@ -357,4 +378,6 @@ class WorldStateBlackboard:
             "persona_stance": self.persona_stance,
             "available_cameras": self.available_cameras,
             "prefetched_brief": self.prefetched_brief,
+            "local_weather": self.local_weather,
+            "current_place": self.current_place,
         }

@@ -72,6 +72,10 @@ def opportunities(bb: WorldStateBlackboard, limit: float, ahead: list[dict] | No
         and 60 <= (solar.get("remaining_to_dark_min") or 0) <= 120
     )
     slot = meal_window(bb)
+    if slot and bb.nearby.get("nearest_meal"):
+        offers.append(Offer("meal", slot, "附近有餐厅，这顿要不要找点你喜欢的清淡口味？",
+                            1200, slot, bb.nearby["nearest_meal"]["name"]))
+        slot = ""
     for m in bb.ahead_milestones if ahead is None else ahead:
         if m.get("visited_at") or not isinstance(m.get("name"), str) or not m["name"].strip():
             continue
@@ -378,6 +382,8 @@ class Cognition:
             return f"路书上标的是{offer.place}，能不能看到雪山还得看现场天气。"
         if offer.topic == "daylight":
             return f"路书上前面有{offer.place}，可以先考虑那里，住宿和到达时间还没确认。"
+        if offer.topic == "meal" and bb.nearby.get("nearest_meal", {}).get("name") == offer.place:
+            return f"附近有{offer.place}，营业情况还没确认。"
         return f"路书上前面的补给点是{offer.place}，具体餐馆还没确认。"
 
     def snapshot(self, now: float):

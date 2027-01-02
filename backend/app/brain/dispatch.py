@@ -181,6 +181,60 @@ async def direct_reply(host, text):
         s = re.sub(rf"^(?:{re.escape(name)}[，,]?){{1,2}}", "", s)
         if not s:
             return "嗯，我在。"
+    daily_question = re.fullmatch(
+        r"(?:我|我们|咱们)?(?:最近|平时|一般)?(常去哪儿?|常去哪些地方|最常去哪儿?|有哪些常去地点|"
+        r"几点出门|几点出发|有什么出行习惯|这里来过几次|来过这里吗|来过这儿吗|这附近停过几次|常在这里做什么|什么时候常来这里|"
+        r"今天开了几趟|这周开了几趟|近七天开了几趟|七天开了多久)", s)
+    if daily_question:
+        parking = host.parking
+        key = parking.memory_key()
+        daily = await asyncio.to_thread(parking.read_memory, key)
+        if host.parking is not parking or parking.memory_key() != key:
+            return "驾驶记录刚更新，稍后再查一下吧。"
+        question = daily_question[1]
+        prefix = "按仿真记录，" if key[0] else ""
+        if question.endswith(("几趟", "多久")):
+            days = daily.week
+            label = "近七天"
+            if question.startswith("今天"):
+                days, label = days[-1:], "今天"
+            elif question.startswith("这周"):
+                days, label = days[-1-date.today().weekday():], "本周"
+            return (f"{prefix}{label}记录了{sum(d['drives'] for d in days)}段行驶，"
+                    f"约{sum(d['km'] for d in days):.1f}公里，共{sum(d['seconds'] for d in days)//60}分钟。")
+        if not daily.enabled:
+            return "常去地点和习惯记忆已关闭。"
+        if "这" in question:
+            if not bb.gps_fix_fresh or bb.gps_unavailable:
+                return "等定位恢复后，才能核对这里的停车记录。"
+            place = daily.near((bb.lat, bb.lng))
+            if not place:
+                return prefix + "近九十天没查到这附近的停车记录。"
+            info = place.summary()
+            if question == "常在这里做什么":
+                if info["activity"]:
+                    return f"{prefix}你之前在这附近多次提到过{info['activity']}。"
+                return prefix + "没有足够的记录说明你常在这里做什么。"
+            if question == "什么时候常来这里":
+                if info["period"]:
+                    return f"{prefix}近九十天多在{info['period']}来这附近停车。"
+                return prefix + "还没看出固定的到访时段。"
+            return f"{prefix}近九十天在这附近停过{info['visits']}次，分布在{info['days']}天。"
+        if "几点" in question or "习惯" in question:
+            if daily.departure:
+                return f"{prefix}近九十天有行驶记录的日子里，多数是在{daily.departure}第一次出发。"
+            return prefix + "还没看出稳定的出发时段。"
+        frequent = daily.overview()["frequent"]
+        if not frequent:
+            return prefix + "近九十天还没有在三个不同日期停过车的已知地点。"
+        return prefix + "近九十天常停车的地方有" + "、".join(
+            f"{p['name']}，停过{p['days']}天" for p in frequent[:2]) + "。"
+    if re.fullmatch(r"(?:取消临时目的地|结束临时行程|取消临时停靠|恢复原行程|回到原路线)", s):
+        return await host.temporary_destination("")
+    stop = re.fullmatch(
+        r"(?:请|帮我)?(?:临时目的地(?:设为|改成|设置为)?|临时去|先去|带我去|导航到|临时前往)([^，,。！？?]{1,50})", s)
+    if stop and not re.search("然后|再去|提醒|还是|或者|改道|不去|取消|怎么|好吗|吗$|行程|途经", stop[1]):
+        return await host.temporary_destination(stop[1])
     if s in {"不需要", "不用了", "不用啦", "没事了", "不用了谢谢", "不用了，谢谢"}:
         return "好。"
     if re.fullmatch(r"(?:现在)?几点(?:钟)?(?:了|啊|啦|呢)?", s):
@@ -192,9 +246,15 @@ async def direct_reply(host, text):
         r"(?:啊|呀|呢|啦|吗)?", s
     ):
         if bb.gps_source == "mock_g318":
+            if bb.current_place:
+                return f"仿真位置显示为{bb.current_place}，不是车辆真实定位。"
             return "现在是模拟行程，没法确认真实位置。"
         if bb.gps_unavailable or not bb.gps_fix_fresh:
             return "还没有新的定位，暂时不知道到哪儿了。"
+        if bb.current_place:
+            if bb.current_place.startswith("刚经过"):
+                return f"按定位看，咱们{bb.current_place}。"
+            return f"按刚才的定位，咱们在{bb.current_place}。"
         place = await asyncio.to_thread(region_name, settings.db_path.parent / "terrain", bb.lat, bb.lng)
         if place and bb.gps_fix_fresh:
             return f"按刚才的定位，咱们在{place}附近。"
@@ -229,6 +289,8 @@ async def direct_reply(host, text):
     if re.fullmatch(
         r"(?:现在|到终点|离终点|到目的地)?还(?:有|剩)多少公里(?:了|呢)?", s
     ):
+        if bb.temporary_stop and not bb.gps_unavailable and "direct_dist_km" in bb.temporary_stop:
+            return f"到临时目的地{bb.temporary_stop['name']}直线约{bb.temporary_stop['direct_dist_km']}公里。"
         if bb.gps_unavailable or bb.is_cruise_mode or bb.off_route:
             return "暂时没有可靠的剩余里程。"
         return f"到{bb.destination_name}还有约{bb.dist_to_lhasa_km:.0f}公里。"

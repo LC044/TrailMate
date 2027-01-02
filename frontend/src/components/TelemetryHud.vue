@@ -15,6 +15,7 @@ const props = defineProps<{
   distToLhasaKm: number | null
   destinationName?: string
   cruiseMode?: boolean
+  temporary?: boolean
   headingDeg?: number
   rangeStatus?: RangeStatusSummary | null
   history: Array<{ time: string; altitude_m: number; speed_kmh: number }>
@@ -122,7 +123,7 @@ const formattedDriving = computed(() => {
       <!-- 3. 距终点 / 自由巡航航向 + 续航/疲劳提示 -->
       <div class="gauge-col dest-col">
         <div class="g-label-row">
-          <span class="g-label">{{ cruiseMode ? '自由巡航 · 航向' : `距${destinationName || '终点'}` }}</span>
+          <span class="g-label">{{ temporary ? '临时前往 · 航向' : cruiseMode ? '自由巡航 · 航向' : `距${destinationName || '终点'}` }}</span>
           <span
             v-if="formattedDriving"
             class="drive-tag"

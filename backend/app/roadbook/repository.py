@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import json
 import math
+import re
 import sqlite3
 import time
 from dataclasses import asdict, dataclass
@@ -18,7 +19,7 @@ import httpx
 from ..memory.trip_state import connect_memory_db
 from .weather import WeatherRouter
 from .china_geo_catalog import NATIONWIDE_CHINA_GEO_DICT, UNIVERSAL_SAFETY_KB, point_to_polyline_min_dist_km
-from .daylight_planner import evaluate_daylight_and_pass_window
+from .daylight_planner import compute_local_solar_window, evaluate_daylight_and_pass_window
 
 
 def haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
@@ -79,13 +80,41 @@ class RoadbookRepository:
         else:
             self.destination_name = destination_name or "终点"
 
-    def _build_cruise_route_context(
-        self, lat: float, lng: float, current_alt_m: float = 0.0
+    def nearby_altitude(self, lat, lng):
+        """Independent fallback for a missing GPS altitude. Never inject a route waypoint."""
+        with self._connect() as conn:
+            rows = conn.execute("""
+                SELECT lat,lng,altitude_m FROM milestones
+                UNION ALL SELECT lat,lng,altitude_m FROM custom_milestones WHERE trip_id=?
+            """, (self.active_trip_id,))
+            point = min(((haversine_km(lat, lng, *row[:2]), row[2]) for row in rows if row[2] > 0),
+                        default=None)
+        return float(point[1]) if point and point[0] <= 3 else None
+
+    def restricted(self, conn, lat, lng):
+        # Check all nearby marked areas, even if the nearest waypoint is unrelated.
+        rows = conn.execute("""
+            SELECT name,driving_tips,lat,lng,geofence_radius_km FROM milestones
+            UNION ALL SELECT name,driving_tips,lat,lng,geofence_radius_km FROM custom_milestones
+            WHERE trip_id=?
+        """, (self.active_trip_id,))
+        return any(
+            re.search("禁拍|严禁拍照|军事|公安检查站|入藏检查站|安检车道", f"{n['name']} {n['driving_tips']}")
+            and haversine_km(lat, lng, n["lat"], n["lng"]) <= max(3.2, n["geofence_radius_km"] or 0)
+            for n in rows
+        )
+
+    def cruise_context(
+        self, lat: float, lng: float, current_alt_m: float = 0.0, now_hhmm=None, date_obj=None
     ) -> dict[str, Any]:
         """自由巡航模式（无固定目的地）：不套用任何规划路线/里程碑走廊，仅返回实时定位与就近补给。"""
+        solar = compute_local_solar_window(lat, lng, date_obj=date_obj, now_hhmm=now_hhmm)
         with self._connect() as conn:
+            restricted = self.restricted(conn, lat, lng)
             try:
-                service_rows = [dict(r) for r in conn.execute("SELECT * FROM services").fetchall()]
+                service_rows = [dict(r) for r in conn.execute("SELECT * FROM services")]
+                service_rows.extend(dict(r) for r in conn.execute(
+                    "SELECT * FROM trip_corridor_pois WHERE trip_id=?", (self.active_trip_id,)))
             except Exception:
                 service_rows = []
         merged_services: list[dict[str, Any]] = []
@@ -114,8 +143,9 @@ class RoadbookRepository:
             "route_progress_pct": 0.0,
             "off_route": False,
             "off_route_hint": "",
-            "no_photo_zone": False,
-            "daylight_window": {},
+            "no_photo_zone": restricted,
+            "daylight_window": {"solar": solar, "status": solar["phase"], "should_voice_warn": False,
+                                "advice": f"当地日落约{solar['sunset_hhmm']}，未规划路线，无法推算到达时间。"},
         }
 
     def _connect(self) -> sqlite3.Connection:
@@ -134,8 +164,9 @@ class RoadbookRepository:
         全程纯本地 SQLite 计算，耗时 < 2ms，100% 离线可用。
         """
         if self.route_mode == "cruise":
-            return self._build_cruise_route_context(lat, lng, current_alt_m)
+            return self.cruise_context(lat, lng, current_alt_m, now_hhmm, date_obj)
         with self._connect() as conn:
+            is_no_photo_zone = self.restricted(conn, lat, lng)
             rows = []
             if self.route_mode == "custom":
                 try:
@@ -145,7 +176,7 @@ class RoadbookRepository:
                     ).fetchall()
                 except Exception:
                     rows = []
-            if not rows:
+            if not rows and self.route_mode != "custom":
                 try:
                     rows = conn.execute("SELECT * FROM milestones ORDER BY route_order ASC").fetchall()
                 except Exception:
@@ -175,6 +206,8 @@ class RoadbookRepository:
         if not rows:
             return {
                 "current_section": "未知路段",
+                "no_photo_zone": is_no_photo_zone,
+                "daylight_window": {"solar": compute_local_solar_window(lat, lng, date_obj, now_hhmm)},
                 "nearest": None,
                 "ahead": [],
                 "services_ahead": [],
@@ -289,14 +322,6 @@ class RoadbookRepository:
             ahead_all = []
             nearest_gas = nearest_charger = nearest_hospital = nearest_hotel = None
 
-        # 军事禁拍区 / 公安检查站围栏检测（自动通知黑匣子延时静默停拍）
-        near_tips = f"{nearest.name} {nearest.driving_tips}"
-        guard_radius = max(3.2, float(nearest.geofence_radius_km or 3.0))
-        is_no_photo_zone = bool(
-            nearest.direct_dist_km <= guard_radius
-            and any(k in near_tips for k in ("禁拍", "严禁拍照", "军事", "公安检查站", "入藏检查站", "安检车道"))
-        )
-
         # 当地真实天文日落与「禁摸黑翻 4000m 垭口 / 天黑前到镇」时间窗推演
         daylight_window = evaluate_daylight_and_pass_window(
             lat=lat,
@@ -341,17 +366,17 @@ class RoadbookRepository:
                 pass
 
     def search_ahead_places(
-        self, lat: float, lng: float, category: str = "all", max_km: float = 150.0
+        self, lat: float, lng: float, category: str = "all", max_km: float = 150.0, *, nearby_only: bool = False
     ) -> list[dict[str, Any]]:
         """供大模型 Function Calling 调用的前方地标/补给检索。"""
-        ctx = self.get_route_context(lat, lng)
+        ctx = self.cruise_context(lat, lng) if nearby_only else self.get_route_context(lat, lng)
         if ctx.get("off_route"):
             return []
         nearest_order = ctx["nearest"]["route_order"] if ctx["nearest"] else 0
         results: list[dict[str, Any]] = []
 
         with self._connect() as conn:
-            if self.route_mode != "cruise" and category in ("all", "pass", "town", "city", "viewpoint", "tunnel", "bridge"):
+            if not nearby_only and self.route_mode != "cruise" and category in ("all", "pass", "town", "city", "viewpoint", "tunnel", "bridge"):
                 rows = []
                 if self.route_mode == "custom":
                     try:
@@ -361,7 +386,7 @@ class RoadbookRepository:
                         ).fetchall()
                     except Exception:
                         rows = []
-                if not rows:
+                if self.route_mode == "preset_g318":
                     rows = conn.execute(
                         "SELECT * FROM milestones WHERE route_order >= ? ORDER BY route_order ASC",
                         (nearest_order,),

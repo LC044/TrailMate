@@ -107,8 +107,10 @@ function openSettingsDrawer(tab: 'trip' | 'vocab' | 'models' | 'preflight') {
   showPreflightDrawer.value = true
 }
 
-const isCruiseMode = computed(() => tripProfile.route_mode === 'cruise')
-const routeLabel = computed(() => isCruiseMode.value ? '自由巡航' :
+const isCruiseMode = computed(() => tripProfile.route_mode === 'cruise' || !!routeContext.temporary_stop)
+const dayTag = computed(() => tripProfile.route_mode === 'cruise'
+  ? (tripProfile.driving_date?.slice(5) || '今日') : `D${blackboard.trip_day}`)
+const routeLabel = computed(() => routeContext.temporary_stop ? `临时 → ${routeContext.temporary_stop.name}` : isCruiseMode.value ? '自由巡航' :
   tripProfile.overnight_stop ? `今日 → ${tripProfile.overnight_stop}` :
   `${tripProfile.origin_name} → ${tripProfile.destination_name}`)
 
@@ -281,12 +283,12 @@ async function toggleQuiet() {
         <div class="status-left">
           <button
             class="day-pill"
-            :aria-label="`旅程 D${blackboard.trip_day} · ${routeLabel}`"
-            :title="`D${blackboard.trip_day} · ${routeLabel}，点击管理旅程`"
+            :aria-label="`旅程 ${dayTag} · ${routeLabel}`"
+            :title="`${dayTag} · ${routeLabel}，点击管理旅程`"
             @click="openSettingsDrawer('trip')"
           >
             <HudIcon name="waypoint" :size="18" />
-            <strong>D{{ blackboard.trip_day }}</strong>
+            <strong>{{ dayTag }}</strong>
             <span>{{ routeLabel }}</span>
           </button>
           <span v-if="blackboard.cognitive_load === 'high'" class="hazard-pill">
@@ -333,6 +335,7 @@ async function toggleQuiet() {
             :trip-id="tripProfile.trip_id"
             :snapshot="latestSnapshot"
             :trip-day="blackboard.trip_day"
+            :daily="tripProfile.route_mode === 'cruise'"
             :capsules="capsules"
             :chronicles="chronicles"
             :companion-memories="companionMemories"
@@ -384,6 +387,7 @@ async function toggleQuiet() {
         :gps-mode="telemetry.gps_mode"
         :initial-tab="drawerInitialTab"
         @close="showPreflightDrawer = false"
+        :temporary-name="routeContext.temporary_stop?.name"
         @trip-updated="refreshMemoryOverview"
       />
 
@@ -401,6 +405,7 @@ async function toggleQuiet() {
           :dist-to-lhasa-km="routeContext.dist_to_lhasa_km"
           :destination-name="tripProfile.destination_name"
           :cruise-mode="isCruiseMode"
+          :temporary="!!routeContext.temporary_stop"
           :heading-deg="telemetry.heading_deg"
           :range-status="rangeStatus"
           :history="altitudeHistory"
@@ -413,7 +418,11 @@ async function toggleQuiet() {
           :nearest-gas="routeContext.nearest_gas"
           :nearest-charger="routeContext.nearest_charger"
           :nearest-hospital="routeContext.nearest_hospital"
-          :weather-brief="blackboard.prefetched_brief"
+          :weather-brief="[routeContext.local_weather, blackboard.prefetched_brief].filter(Boolean).join(' · ')"
+          :temporary="routeContext.temporary_stop"
+          :daily="parking.daily"
+          :address="routeContext.current_address"
+          :nearby="[routeContext.nearest_parking, routeContext.nearest_meal, routeContext.nearest_service, routeContext.nearest_scenic, routeContext.nearest_viewpoint].filter(Boolean)"
           :off-route="routeContext.off_route"
           :off-route-hint="routeContext.off_route_hint"
           :no-photo-zone="routeContext.no_photo_zone"

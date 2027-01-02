@@ -33,7 +33,7 @@ def ensure_trip(db_path: Path, trip_id: str = "202701_xian_lhasa_g318") -> int:
 def get_or_set_trip_day(db_path: Path, trip_id: str, new_day: int | None = None) -> int:
     with connect_memory_db(db_path) as conn:
         if new_day is not None:
-            day_val = max(1, min(30, int(new_day)))
+            day_val = max(1, int(new_day))
             conn.execute(
                 """
                 INSERT INTO trip_meta (trip_id, current_day, vehicle_nickname, updated_at)

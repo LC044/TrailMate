@@ -44,6 +44,7 @@ interface LlmConnectionItem {
 type SectionId = 'trip' | 'persona' | 'models' | 'engines' | 'vocab' | 'archive' | 'preflight'
 
 const props = defineProps<{
+  temporaryName?: string
   report: PreflightReport | null
   gpsMode: 'real' | 'simulation' | 'auto'
   initialTab?: 'trip' | 'vocab' | 'models' | 'engines' | 'preflight'
@@ -125,11 +126,11 @@ const resettingTrip = ref<boolean>(false)
 
 const newTripForm = reactive({
   trip_title: '',
-  origin_name: '西安',
-  destination_name: '敦煌',
+  origin_name: '',
+  destination_name: '',
   vehicle_name: '我的自驾座驾',
   template_id: '',
-  route_mode: 'route' as 'route' | 'cruise',
+  route_mode: 'cruise' as 'route' | 'cruise',
 })
 
 function setTripFormCruise(cruise: boolean) {
@@ -147,14 +148,14 @@ function setTripFormCruise(cruise: boolean) {
 
 const tripForm = reactive({
   trip_id: '',
-  trip_title: '西安自驾川藏南线 G318 至拉萨',
-  origin_name: '西安',
-  destination_name: '拉萨',
-  vehicle_name: '捷途旅行者 2.0T',
+  trip_title: '日常驾驶',
+  origin_name: '当前位置',
+  destination_name: '自由巡航',
+  vehicle_name: '我的自驾座驾',
   started_date: '',
   current_day: 1,
   auto_day_rollover: true,
-  route_mode: 'preset_g318',
+  route_mode: 'cruise',
   route_summary: '',
   proactivity_level: 'standard_buddy' as 'quiet_guard' | 'standard_buddy' | 'lively_bestie',
   enable_vision_scout: true,
@@ -422,8 +423,34 @@ async function switchActiveTrip(tid: string) {
   } catch {}
 }
 
+const temporaryInput = ref('')
+const settingStop = ref(false)
+async function setTemporary(name: string) {
+  if (settingStop.value) return
+  settingStop.value = true
+  const trip = activeTripId.value
+  try {
+    const response = await fetch('/api/trips/temporary', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ trip_id: trip, name }),
+    })
+    const data = await response.json()
+    if (activeTripId.value !== trip) return
+    tripBanner.value = { ok: data.ok, msg: data.message }
+    if (data.ok) temporaryInput.value = ''
+  } catch {
+    tripBanner.value = { ok: false, msg: '暂时无法更新临时目的地' }
+  } finally {
+    settingStop.value = false
+  }
+}
+
 async function submitCreateTrip() {
   const isCruise = newTripForm.route_mode === 'cruise'
+  if (!isCruise && (!newTripForm.origin_name || !newTripForm.destination_name)) {
+    tripBanner.value = { ok: false, msg: '请填写起点和终点，或选择自由巡航' }
+    return
+  }
   const payload = {
     trip_title:
       newTripForm.trip_title ||
@@ -444,7 +471,8 @@ async function submitCreateTrip() {
     if (data.ok) {
       showCreateTripForm.value = false
       newTripForm.trip_title = ''
-      newTripForm.route_mode = 'route'
+      newTripForm.route_mode = 'cruise'
+      newTripForm.origin_name = newTripForm.destination_name = ''
       applyTripProfilePayload(data)
       await fetchTripsData()
       tripBanner.value = {
@@ -1816,11 +1844,24 @@ onUnmounted(() => {
                     @click="switchActiveTrip(t.trip_id)"
                   >
                     <HudIcon name="waypoint" :size="13" />
-                    <span>{{ t.route_mode === 'cruise' ? '自由巡航 · 无固定目的地' : `${t.origin_name} → ${t.destination_name}` }}</span>
-                    <small class="chip-day">D{{ t.current_day }}</small>
+                    <span>{{ t.route_mode === 'cruise' ? t.trip_title : `${t.origin_name} → ${t.destination_name}` }}</span>
+                    <small class="chip-day">{{ t.route_mode === 'cruise' ? '巡航' : 'D' + t.current_day }}</small>
                   </button>
                 </div>
 
+                <div class="sub-panel">
+                  <label class="form-field full">
+                    <span>临时目的地{{ temporaryName ? ' · ' + temporaryName : '' }}</span>
+                    <input v-model.trim="temporaryInput" maxlength="60" placeholder="例如附近的加油站、停车场或具体地名" />
+                  </label>
+                  <div class="chip-list">
+                    <button class="btn-secondary" :disabled="!temporaryInput || settingStop" type="button" @click="setTemporary(temporaryInput)">
+                      {{ settingStop ? '正在确认地点' : '临时前往' }}
+                    </button>
+                    <button v-if="temporaryName" class="btn-secondary" type="button" :disabled="settingStop" @click="setTemporary('')">取消临时目的地</button>
+                  </div>
+                  <span class="sr-desc">仅显示直线距离，停稳到达或取消后恢复原行程。也可以说“先去附近的加油站”。</span>
+                </div>
                 <!-- 内联新建旅程表单 -->
                 <div v-if="showCreateTripForm" class="sub-panel">
                   <div class="setting-row">
@@ -1977,9 +2018,9 @@ onUnmounted(() => {
                     <span>出发日期</span>
                     <input v-model.trim="tripForm.started_date" type="date" />
                   </label>
-                  <label class="form-field">
+                  <label v-if="tripForm.route_mode !== 'cruise'" class="form-field">
                     <span>当前行程天数 (Day)</span>
-                    <input v-model.number="tripForm.current_day" type="number" min="1" max="60" />
+                    <input v-model.number="tripForm.current_day" type="number" min="1" />
                   </label>
                   <label v-if="tripForm.route_mode !== 'cruise'" class="form-field full">
                     <span>路线概览（注入副驾全局记忆背景）</span>

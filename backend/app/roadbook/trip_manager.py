@@ -27,6 +27,7 @@ from typing import Any
 import httpx
 from PIL import Image, ImageChops, ImageStat
 
+from ..database import migrate_database
 from ..memory.trip_state import connect_memory_db, ensure_trip
 from ..sensors.camera_service import build_gps_exif_bytes
 from .china_geo_catalog import (
@@ -36,6 +37,7 @@ from .china_geo_catalog import (
     score_text_bm25_hybrid,
 )
 from .repository import haversine_km
+from .daily_drives import list_legs
 
 
 def _out_of_china(lat: float, lng: float) -> bool:
@@ -482,8 +484,18 @@ class TripManager:
                     return tid
         except Exception:
             pass
-        ensure_trip(self.db_path, default_trip_id)
-        return default_trip_id
+        if not self.db_path.exists():
+            migrate_database(self.db_path)
+        with connect_memory_db(self.db_path) as conn:
+            # A missing pointer on an existing installation must not overwrite the driver's profile.
+            row = conn.execute("SELECT trip_id FROM trip_meta ORDER BY trip_id=? DESC, updated_at DESC LIMIT 1",
+                               (default_trip_id,)).fetchone()
+            if row:
+                return row["trip_id"]
+            conn.execute("""INSERT INTO trip_meta(trip_id,trip_title,origin_name,destination_name,route_mode,
+                            vehicle_nickname,route_summary) VALUES(?, '日常驾驶','当前位置','自由巡航',
+                            'cruise','我的自驾座驾','按日期记录日常出行')""", (default_trip_id,))
+        return self.set_active_trip_id(default_trip_id)
 
     def set_active_trip_id(self, trip_id: str) -> str:
         clean_id = re.sub(r"[^A-Za-z0-9_\-\u4e00-\u9fff]", "_", trip_id.strip()) or "202701_xian_lhasa_g318"
@@ -496,7 +508,8 @@ class TripManager:
         return clean_id
 
     def list_trips(self) -> list[dict[str, Any]]:
-        ensure_trip(self.db_path)
+        if not self.db_path.exists():
+            self.get_active_trip_id()
         with connect_memory_db(self.db_path) as conn:
             rows = conn.execute(
                 """
@@ -530,9 +543,9 @@ class TripManager:
 
     async def create_new_trip(
         self,
-        trip_title: str,
-        origin_name: str = "起点",
-        destination_name: str = "目的地",
+        trip_title: str = "",
+        origin_name: str = "",
+        destination_name: str = "",
         vehicle_name: str = "我的自驾座驾",
         template_id: str = "",
         started_date: str | None = None,
@@ -545,7 +558,7 @@ class TripManager:
         ensure_trip(self.db_path, new_tid)
         dep_date = (started_date or time.strftime("%Y-%m-%d")).strip()
         # 自由巡航模式：无固定目的地、不生成规划路线与里程碑，纯靠实时 GPS 自由驾驶
-        if route_mode == "cruise" or template_id == "cruise":
+        if route_mode == "cruise" or template_id == "cruise" or (not template_id and not destination_name.strip()):
             self.update_trip_profile(
                 new_tid,
                 {
@@ -718,7 +731,7 @@ class TripManager:
             cam_mode = "front"
 
         new_day = int(patch["current_day"]) if patch.get("current_day") is not None else int(cur["current_day"])
-        new_day = max(1, min(60, new_day))
+        new_day = max(1, new_day)
 
         with connect_memory_db(self.db_path) as conn:
             conn.execute(
@@ -1033,7 +1046,7 @@ class TripManager:
         if nodes is None:
             if prof["route_mode"] == "cruise":
                 return {"polyline": [], "total_road_km": 0.0, "total_duration_min": 0, "source": "cruise_no_route"}
-            if prof["route_mode"] == "custom" and prof["custom_milestones"]:
+            if prof["route_mode"] == "custom":
                 nodes = prof["custom_milestones"]
             else:
                 with connect_memory_db(self.db_path) as conn:
@@ -1212,6 +1225,7 @@ class TripManager:
         if prof["route_mode"] == "cruise":
             return {
                 "trip_id": trip_id,
+                "ok": True,
                 "route_mode": "cruise",
                 "total_pois": 0,
                 "amap_online_pois": 0,
@@ -1219,7 +1233,7 @@ class TripManager:
                 "note": "自由巡航模式无规划路线走廊，无需预缓存沿途补给包",
             }
         geom = await self.compute_and_cache_driving_route(trip_id)
-        if prof["route_mode"] == "custom" and prof["custom_milestones"]:
+        if prof["route_mode"] == "custom":
             nodes = prof["custom_milestones"]
         else:
             with connect_memory_db(self.db_path) as conn:
@@ -1318,6 +1332,8 @@ class TripManager:
         with connect_memory_db(self.db_path) as conn:
             from ..agent.ledger import Ledger
             Ledger.reset_in(conn, trip_id)
+            conn.execute("DELETE FROM temporary_stops WHERE trip_id=?", (trip_id,))
+            conn.execute("DELETE FROM drive_legs WHERE trip_id=?", (trip_id,))
             conn.execute("DELETE FROM trip_route_days WHERE trip_id=?", (trip_id,))
             conn.execute("DELETE FROM companion_notes WHERE trip_id = ?", (trip_id,))
             conn.execute("DELETE FROM dialogue_turns WHERE trip_id = ?", (trip_id,))
@@ -1387,7 +1403,7 @@ class TripManager:
             conn.commit()
 
         if expected_day > int(prof["current_day"]):
-            return min(60, expected_day)
+            return expected_day
         return None
 
     def build_gpx_track(self, trip_id: str, trip_title: str) -> str:
@@ -1497,10 +1513,14 @@ class TripManager:
             "",
         ]
 
+        legs_by_day = {}
+        for leg in reversed(list_legs(self.db_path, trip_id, limit=-1)):
+            legs_by_day.setdefault(leg["trip_day"], []).append(leg)
         chron_map = {int(c["trip_day"]): dict(c) for c in chronicles}
         days = sorted(
             {
                 *chron_map.keys(),
+                *legs_by_day.keys(),
                 *(int(c["trip_day"]) for c in capsules),
                 *(int(ev["trip_day"]) for ev in timeline_rows),
             }
@@ -1512,8 +1532,14 @@ class TripManager:
             for d in days:
                 ch = chron_map.get(d)
                 span = f" · {ch['route_span']}" if ch and ch.get("route_span") else ""
-                md_lines.append(f"## Day {d}{span}")
-                tl_lines.append(f"## Day {d}{span}")
+                heading = f"Day {d}"
+                if prof["is_cruise_mode"] and legs_by_day.get(d):
+                    heading = legs_by_day[d][0]["started_at"][:10]
+                md_lines.append(f"## {heading}{span}")
+                tl_lines.append(f"## {heading}{span}")
+                for leg in legs_by_day.get(d, []):
+                    md_lines.append(f"- {leg['started_at'][11:16]}–{leg['ended_at'][11:16]} "
+                                    f"{leg['origin']} → {leg['destination']} · {leg['distance_km']:.1f} 公里")
                 if ch:
                     md_lines.append(f"- **当日最高海拔**：`{ch['max_altitude_m']}m`")
                     md_lines.append(f"- **共同经历编年史**：{ch['summary_text']}")
@@ -1662,7 +1688,7 @@ class TripManager:
                     """,
                     (trip_id,),
                 ).fetchall()
-            if not route_rows and prof["route_mode"] != "cruise":
+            if not route_rows and prof["route_mode"] == "preset_g318":
                 try:
                     all_ms = conn.execute(
                         """
@@ -1688,36 +1714,23 @@ class TripManager:
                     route_rows = []
 
             # 2. 实际已行驶 GPS 足迹点 (优先真实 GPS，若真实点不足 3 个则展示仿真+真实全量点便于桌面预览)
-            real_cnt = conn.execute(
-                "SELECT COUNT(*) AS c FROM telemetry_logs WHERE trip_id = ? AND is_simulated = 0",
-                (trip_id,),
-            ).fetchone()["c"]
-            if int(real_cnt or 0) >= 3:
-                gps_rows = conn.execute(
-                    """
-                    SELECT id, recorded_at, lat, lng, altitude_m, speed_kmh, heading_deg, is_simulated
-                    FROM telemetry_logs
-                    WHERE trip_id = ? AND is_simulated = 0
-                    ORDER BY recorded_at ASC, id ASC
-                    """,
-                    (trip_id,),
-                ).fetchall()
-            else:
-                gps_rows = conn.execute(
-                    """
-                    SELECT id, recorded_at, lat, lng, altitude_m, speed_kmh, heading_deg, is_simulated
-                    FROM telemetry_logs
-                    WHERE trip_id = ?
-                    ORDER BY recorded_at ASC, id ASC
-                    """,
-                    (trip_id,),
-                ).fetchall()
-
-            # 3. 时间轴事件（按天筛选或全旅程）与全量类型分布统计
-            all_ev_rows = conn.execute(
-                "SELECT * FROM timeline_events WHERE trip_id = ? ORDER BY id DESC LIMIT 300",
-                (trip_id,),
-            ).fetchall()
+            args = (trip_id, trip_day, trip_day)
+            gps_rows = conn.execute("""
+                SELECT id, recorded_at, lat, lng, altitude_m, speed_kmh, heading_deg, is_simulated,trip_day
+                FROM telemetry_logs WHERE trip_id=? AND (? IS NULL OR trip_day=?)
+                AND (is_simulated=0 OR (SELECT count(*) FROM telemetry_logs
+                    WHERE trip_id=? AND (? IS NULL OR trip_day=?) AND is_simulated=0)<3)
+                ORDER BY recorded_at,id
+            """, args + args).fetchall()
+            days_set = {int(r[0]) for r in conn.execute("""
+                SELECT trip_day FROM timeline_events WHERE trip_id=?
+                UNION SELECT trip_day FROM drive_legs WHERE trip_id=?
+                UNION SELECT trip_day FROM telemetry_logs WHERE trip_id=? AND trip_day IS NOT NULL
+            """, (trip_id, trip_id, trip_id))}
+            all_ev_rows = conn.execute("""
+                SELECT * FROM timeline_events WHERE trip_id=? AND (? IS NULL OR trip_day=?)
+                ORDER BY id DESC LIMIT 300
+            """, args).fetchall()
 
             # 4. 延时摄影胶片带
             if trip_day is not None:
@@ -1769,7 +1782,12 @@ class TripManager:
         prev_lng: float | None = None
         prev_alt: float | None = None
 
+        last_scope = None
         for r in gps_rows:
+            scope = (r["trip_day"], r["is_simulated"])
+            if scope != last_scope:
+                prev_lat = prev_lng = prev_alt = None
+                last_scope = scope
             lat = float(r["lat"] or 0.0)
             lng = float(r["lng"] or 0.0)
             alt = float(r["altitude_m"] or 0.0)
@@ -1831,7 +1849,7 @@ class TripManager:
             "maneuver_highlight": 0,
             "proactive_care": 0,
         }
-        days_set: set[int] = {1, int(prof["current_day"])}
+        days_set.update((1, int(prof["current_day"])))
         events_out: list[dict[str, Any]] = []
         for ev_r in all_ev_rows:
             ev = dict(ev_r)
@@ -1907,6 +1925,7 @@ class TripManager:
         return {
             "trip_profile": prof,
             "available_days": sorted(days_set),
+            "drive_legs": list_legs(self.db_path, trip_id, trip_day),
             "route_geometry": route_geom,
             "kpis": {
                 "driven_km": round(driven_km, 1),
@@ -2033,11 +2052,11 @@ class BlackboxArchiver:
             conn.execute(
                 """
                 INSERT INTO telemetry_logs (
-                    trip_id, lat, lng, altitude_m, speed_kmh, heading_deg, satellites, network_tier, is_simulated
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    trip_id, lat, lng, altitude_m, speed_kmh, heading_deg, satellites, network_tier, is_simulated, trip_day
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (trip_id, lat, lng, None if telemetry.get("altitude_source") == "unknown" else alt,
-                 speed, heading, sats, network_tier, is_sim),
+                 speed, heading, sats, network_tier, is_sim, int(telemetry.get("trip_day") or 1)),
             )
             conn.commit()
 

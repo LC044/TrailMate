@@ -38,6 +38,7 @@ export interface TimelapseFrameItem {
 const props = defineProps<{
   mode: 'footprint' | 'events' | 'gallery'
   tripDay: number
+  daily?: boolean
   currentPos: {
     lat: number
     lng: number
@@ -521,7 +522,7 @@ async function removeExpenseItem(expId: number) {
             :class="ev.event_type"
           >
             <div class="ev-header" @click="toggleEventDetail(ev)">
-              <span class="ev-time tabular-nums">Day{{ ev.trip_day }} {{ (ev.event_time || '').slice(11, 16) }}</span>
+              <span class="ev-time tabular-nums">{{ daily ? ev.event_time.slice(5,10) : 'Day' + ev.trip_day }} {{ (ev.event_time || '').slice(11, 16) }}</span>
               <strong class="ev-title">{{ ev.title }}</strong>
               <span class="ev-loc">@{{ ev.location_name }} · {{ ev.altitude_m }}m</span>
               <button class="ev-recall-btn" @click.stop="askAiAboutEvent(ev)">🗣️ 让副驾回溯</button>

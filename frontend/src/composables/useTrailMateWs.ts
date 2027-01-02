@@ -109,6 +109,7 @@ export interface CustomTriggerItem {
 }
 
 export interface TripProfileSummary {
+  driving_date?: string
   trip_id: string
   overnight_stop?: string
   trip_title: string
@@ -368,7 +369,7 @@ export function useTrailMateWs() {
     last_woken_keyword: '',
   })
 
-  const parking = reactive({ phase: "driving", label: "", pose: "", duration: 0, alarm_left: 0, reason: "", degraded: false })
+  const parking = reactive({ daily: null as null | { today: { drives: number; km: number; seconds: number }; visits: number; simulated: boolean }, phase: "driving", label: "", pose: "", duration: 0, alarm_left: 0, reason: "", degraded: false })
   const blackboard = reactive({
     trip_id: '202701_xian_lhasa_g318',
     trip_day: 1,
@@ -393,8 +394,17 @@ export function useTrailMateWs() {
   const climb30m = ref(0)
   const routeContext = reactive({
     current_section: '等待定位',
-    destination_name: '拉萨',
-    cruise_mode: false,
+    destination_name: '自由巡航',
+    cruise_mode: true,
+    temporary_stop: null as { name: string; direct_dist_km?: number } | null,
+    local_weather: '',
+    current_address: '',
+    current_place: '',
+    nearest_meal: null as any,
+    nearest_parking: null as any,
+    nearest_viewpoint: null as any,
+    nearest_scenic: null as any,
+    nearest_service: null as any,
     dist_to_lhasa_km: null as number | null,
     nearest: null as MilestoneItem | null,
     ahead: [] as MilestoneItem[],
@@ -429,15 +439,15 @@ export function useTrailMateWs() {
   const customTriggers = ref<CustomTriggerItem[]>([])
   const tripProfile = reactive<TripProfileSummary>({
     trip_id: '202701_xian_lhasa_g318',
-    trip_title: '西安自驾川藏南线 G318 至拉萨',
-    origin_name: '西安',
-    destination_name: '拉萨',
-    vehicle_name: '捷途旅行者 2.0T',
+    trip_title: '日常驾驶',
+    origin_name: '当前位置',
+    destination_name: '自由巡航',
+    vehicle_name: '我的自驾座驾',
     started_date: '',
     current_day: 1,
     auto_day_rollover: true,
-    route_mode: 'preset_g318',
-    is_cruise_mode: false,
+    route_mode: 'cruise',
+    is_cruise_mode: true,
     route_summary: '',
     proactivity_level: 'standard_buddy',
     timelapse_interval_sec: 20,
@@ -1435,7 +1445,10 @@ export function useTrailMateWs() {
         if (typeof msg.auto_moss_hazard === 'boolean') autoMossHazard.value = msg.auto_moss_hazard
         climb30m.value = msg.climb_30m ?? 0
         Object.assign(telemetry, msg.telemetry || {})
-        Object.assign(routeContext, msg.route_context || {})
+        Object.assign(routeContext, {
+          temporary_stop: null, local_weather: '', current_address: '', current_place: '',
+          nearest_meal: null, nearest_parking: null, nearest_viewpoint: null, nearest_scenic: null, nearest_service: null,
+        }, msg.route_context || {})
         Object.assign(blackboard, msg.blackboard || {})
         if (msg.parking) Object.assign(parking, msg.parking)
         Object.assign(capabilities, msg.capabilities || {})

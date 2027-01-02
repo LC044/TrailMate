@@ -276,6 +276,10 @@ class GPSService:
             poly = [[float(n["lat"]), float(n["lng"])] for n in valid_nodes]
 
         if len(poly) < 2:
+            self._active_route_scenario = None
+            if self.state.scenario_name == "active_route":
+                self.state.scenario_name = "highway"
+                self._sim_progress = 0.
             return {"ready": False, "waypoint_count": 0}
 
         # 控制仿真采样点在 24~96 个之间，兼顾弯道还原度与桌面试跑节奏
@@ -321,7 +325,7 @@ class GPSService:
         return {"ready": True, "waypoint_count": len(wps), "title": self._active_route_scenario["title"]}
 
     def set_trip_day(self, day: int) -> int:
-        self.state.trip_day = max(1, min(30, int(day)))
+        self.state.trip_day = max(1, int(day))
         return self.state.trip_day
 
     def _resolve_scenario(self, name: str | None = None) -> dict[str, Any]:

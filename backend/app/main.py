@@ -62,7 +62,9 @@ from .brain.playback import Playback
 from .brain.gatekeeper import event_position
 from .brain.initiative import PROFILES
 from .brain.parking import ParkingStateManager
-from .roadbook.event_places import EventPlaces
+from .roadbook.surroundings import Surroundings
+from .roadbook.daily_drives import DailyDrives
+from .roadbook.temporary_stop import TemporaryStop
 from .brain.cockpit_tools import AVATAR_CATALOG, PERSONALITY_CATALOG, direct_gesture
 from .config import ROOT_DIR, settings
 from .agent.api import agent_router
@@ -203,9 +205,9 @@ class AmapTestRequest(BaseModel):
 
 
 class TripCreateRequest(BaseModel):
-    trip_title: str
-    origin_name: str = "起点"
-    destination_name: str = "目的地"
+    trip_title: str = ""
+    origin_name: str = ""
+    destination_name: str = ""
     vehicle_name: str = "我的自驾座驾"
     template_id: str = ""
     started_date: str | None = None
@@ -318,6 +320,9 @@ class TrailMateOrchestrator:
         self.drive_events = DriveEvents()
         self.phone_imu = PhoneImu()
         self.timeline = TimelineService(settings.db_path, self.active_trip_id)
+        self.surroundings = Surroundings(self.roadbook)
+        self.temporary = TemporaryStop(self.roadbook, self.active_trip_id)
+        self.drives = DailyDrives(self.timeline)
         self.ledger = ExpenseAndRangeService(settings.db_path)
         self.media_studio = TimelapseReelAndImportService(settings.db_path, settings.trips_dir)
 
@@ -726,11 +731,40 @@ class TrailMateOrchestrator:
         await self.gatekeeper.start()
         self._telemetry_task = self.spawn(self._telemetry_broadcast_loop())
         self.spawn(self._event_places_loop())
+        self.spawn(self._daily_memory_loop())
+        self.spawn(self._surroundings_loop())
         if self is agent_service.host:
             agent_service.start()
 
+    async def _daily_memory_loop(self):
+        refresh = 0
+        while self._started:
+            parking = self.parking
+            key = parking.memory_key()
+            if key != parking.daily_key or time.monotonic() >= refresh:
+                try:
+                    daily = await asyncio.to_thread(parking.read_memory, key)
+                    if parking is self.parking and parking.memory_key() == key:
+                        parking.daily, parking.daily_key = daily, key
+                        refresh = time.monotonic() + 30
+                except Exception as exc:
+                    logging.getLogger(__name__).debug("Daily overview deferred (%s)", type(exc).__name__)
+            await asyncio.sleep(2)
+
+    async def _surroundings_loop(self):
+        while self._started:
+            bb = self.blackboard
+            if bb.gps_fix_fresh and not bb.gps_unavailable:
+                try:
+                    await self.surroundings.refresh(
+                        (self.active_trip_id, bb.gps_source), (bb.lat, bb.lng), bb.speed_kmh,
+                        settings.event_places_online and bb.network_tier == "L1")
+                except Exception as exc:
+                    logging.getLogger(__name__).debug("Surroundings deferred (%s)", type(exc).__name__)
+            await asyncio.sleep(2)
+
     async def _event_places_loop(self):
-        places = EventPlaces(self.roadbook)
+        places = self.surroundings.places
         while self._started:
             trip, parking = self.active_trip_id, self.parking
             try:
@@ -754,6 +788,7 @@ class TrailMateOrchestrator:
             await agent_service.stop()
         try:
             self.parking.save(True)
+            self.drives.flush(True)
         except Exception as exc:
             errors.append(exc)
         tasks = list(self._background)
@@ -775,7 +810,7 @@ class TrailMateOrchestrator:
         prof = self._cached_trip_profile
         if prof["route_mode"] == "cruise":
             nodes: list[dict[str, Any]] = []
-        elif prof["route_mode"] == "custom" and prof.get("custom_milestones"):
+        elif prof["route_mode"] == "custom":
             nodes = prof["custom_milestones"]
         else:
             from .memory import connect_memory_db
@@ -835,6 +870,7 @@ class TrailMateOrchestrator:
 
     def switch_active_trip_context(self, new_trip_id: str) -> dict[str, Any]:
         self.parking.save(True)
+        self.drives.flush(True)
         clean_tid = self.trip_manager.set_active_trip_id(new_trip_id)
         self.active_trip_id = clean_tid
         self.reset_companion()
@@ -845,6 +881,8 @@ class TrailMateOrchestrator:
         self.capsules.trip_id = clean_tid
         self.recall.trip_id = clean_tid
         self.timeline.trip_id = clean_tid
+        self.drives = DailyDrives(self.timeline)
+        self.temporary = TemporaryStop(self.roadbook, clean_tid)
         prof = self._refresh_trip_profile_cache()
         self.blackboard.trip_day = int(prof["current_day"])
         self.gps.set_trip_day(int(prof["current_day"]))
@@ -856,6 +894,8 @@ class TrailMateOrchestrator:
         if expected_day is None:
             return None
         res = await self.advance_trip_day(target_day=expected_day)
+        if res.get("error") or self._cached_trip_profile["is_cruise_mode"]:
+            return res
         loc_nm = (
             self.blackboard.nearest_milestone["name"]
             if self.blackboard.nearest_milestone
@@ -880,8 +920,13 @@ class TrailMateOrchestrator:
         tel = self.gps.hud_telemetry()
         if tel["gps_fix_fresh"]:
             simulated_day = tel["gps_source"] == "mock_g318" and tel.get("scenario_name") == "highway"
-            route_ctx = self.roadbook.get_route_context(tel["lat"], tel["lng"], tel["altitude_m"],
-                                                        **({"now_hhmm": "10:30"} if simulated_day else {}))
+            point = (tel["lat"], tel["lng"])
+            query = self.roadbook.cruise_context if self.temporary.target else self.roadbook.get_route_context
+            route_ctx = query(*point, tel["altitude_m"], now_hhmm="10:30" if simulated_day else None)
+            route_ctx["temporary_stop"] = self.temporary.view(point)
+            self.surroundings.apply((self.active_trip_id, tel["gps_source"]), point, route_ctx, tel["speed_kmh"])
+            if route_ctx.get("current_section") == "自由巡航":
+                route_ctx["current_section"] = "沿途 · 地名待确认"
             climb_30m = self.roadbook.get_altitude_climb_30m(
                 tel["altitude_m"], trip_id=self.active_trip_id, is_simulated=tel["simulated"],
             )
@@ -890,8 +935,9 @@ class TrailMateOrchestrator:
                 "current_section": "等待真实定位" if tel["gps_source"] == "waiting" else "定位已过期",
                 "dist_to_lhasa_km": None, "nearest": None, "ahead": [], "nearest_gas": None,
                 "nearest_charger": None, "nearest_hospital": None, "nearest_oxygen_hotel": None,
-                "off_route": False, "off_route_hint": "", "no_photo_zone": False, "daylight_window": {},
+                "off_route": False, "off_route_hint": "", "no_photo_zone": self.blackboard.no_photo_zone, "daylight_window": {},
                 "cruise_mode": self.roadbook.route_mode == "cruise",
+                "temporary_stop": {"name": self.temporary.target["name"]} if self.temporary.target else None,
             }
             climb_30m = 0.0
         frames = self.camera_rig.recent_scout_frames()
@@ -1018,6 +1064,7 @@ class TrailMateOrchestrator:
             "auto_moss_hazard": self.auto_moss_hazard,
             "companion_identity": self.get_companion_identity(),
             "trip_profile": {
+                "driving_date": time.strftime("%Y-%m-%d"),
                 "overnight_stop": self.gatekeeper.cognition.planner.current(self.blackboard) if self.gatekeeper.cognition else "",
                 "trip_id": prof["trip_id"],
                 "trip_title": prof["trip_title"],
@@ -1114,6 +1161,14 @@ class TrailMateOrchestrator:
             except Exception:
                 parking.degraded = True
                 parking.fresh = False
+            try:
+                if self.temporary.arrived(self.blackboard, accuracy=self.gps.hud_telemetry().get("gps_accuracy_m")):
+                    self.finish_temporary("已到达")
+                    ctx = self._sync_blackboard()
+                self.drives.tick(self.blackboard, parking, time.time())
+            except Exception as exc:
+                parking.degraded = True
+                logging.getLogger(__name__).warning("Drive update deferred (%s)", type(exc).__name__)
             self.gps.state.continuous_driving_min = self.blackboard.continuous_driving_min = round(parking.state.drive / 60, 1)
             tel_dict = self.gps.state.to_dict()
             if self._playback and not self._playback_allowed():
@@ -1472,7 +1527,10 @@ class TrailMateOrchestrator:
         self.gatekeeper._pending_p1 = None
         self.companion.game = None
         self.companion.returns.clear()
-        chronicle = await self.slow_brain.compile_day_chronicle(old_day, allow_llm_polish=True)
+        session = self.companion
+        chronicle = await self.slow_brain.compile_day_chronicle(old_day, allow_llm_polish=not self.blackboard.is_cruise_mode)
+        if session is not self.companion:
+            return {"ok": False, "error": "trip_changed"}
 
         next_day = int(target_day) if target_day is not None else (old_day + 1)
         next_day = get_or_set_trip_day(settings.db_path, self.active_trip_id, new_day=next_day)
@@ -1783,6 +1841,50 @@ class TrailMateOrchestrator:
             "overnight_stop": self.gatekeeper.cognition.planner.current(self.blackboard) if self.gatekeeper.cognition else "",
         }
 
+    def finish_temporary(self, reason):
+        name = self.temporary.target["name"]
+        self.temporary.set(None)
+        self.timeline.record_event(**event_position(self.blackboard), event_type="temporary_stop",
+                                   title=f"{reason} · {name}", summary="已恢复原驾驶模式")
+
+    async def temporary_destination(self, name):
+        stop, bb = self.temporary, self.blackboard
+        if not name:
+            if not stop.target:
+                return "当前没有临时目的地。"
+            self.finish_temporary("取消临时目的地")
+            self._sync_blackboard()
+            return "已取消临时目的地，恢复原来的行程。"
+        if not bb.gps_fix_fresh or bb.gps_unavailable:
+            return "定位还没准备好，暂时无法设置临时目的地。"
+        version, source = stop.revision, bb.gps_source
+        target = await stop.resolve(name, (bb.lat, bb.lng), settings.event_places_online and bb.network_tier == "L1")
+        if (self.temporary is not stop or stop.revision != version or source != bb.gps_source
+                or not bb.gps_fix_fresh or not target):
+            return "暂时没能确认这个地点，原行程保持不变。"
+        stop.set(target)
+        if getattr(self.gatekeeper._pending_p1, "trigger_type", "") in (
+                "winter_night_pass_p1_guard", "ahead_weather_alert"):
+            self.gatekeeper._pending_p1 = None
+        self._sync_blackboard()
+        self.timeline.record_event(**event_position(bb), event_type="temporary_stop",
+                                   title=f"临时前往 · {target['name']}", summary="保留原行程")
+        distance = stop.view((bb.lat, bb.lng))["direct_dist_km"]
+        return f"临时目的地设为{target['name']}，直线约{distance:g}公里。到达后恢复原行程。"
+
+    async def add_reminder(self, **args):
+        stop = self.temporary
+        if args["trigger_kind"] == "near_place" and args.get("target_place"):
+            bb = self.blackboard
+            if bb.gps_fix_fresh and not bb.gps_unavailable:
+                match = await stop.resolve(args["target_place"], (bb.lat, bb.lng),
+                                           settings.event_places_online and bb.network_tier == "L1")
+                if stop is not self.temporary:
+                    return None
+                if match:
+                    args.update(target_lat=match["lat"], target_lng=match["lng"])
+        return self.gatekeeper.create_custom_trigger(trip_id=self.active_trip_id, **args)
+
     async def handle_cockpit_tool(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         """执行 AI 自主调用的座舱控制工具，并立即通过 WebSocket 推送前端无触屏更新。"""
         if name == "switch_avatar_model":
@@ -1945,6 +2047,8 @@ class TrailMateOrchestrator:
             }
 
         if name == "update_trip_itinerary":
+            if self.temporary.target:
+                return {"ok": False, "error": "temporary_stop_active", "note": "临时停靠期间保留原路书，修改前请先取消临时目的地。"}
             waypoints = args.get("waypoints") or []
             if not isinstance(waypoints, list) or not waypoints:
                 return {"ok": False, "error": "empty_waypoints"}
@@ -1987,8 +2091,7 @@ class TrailMateOrchestrator:
             }
 
         if name == "create_custom_trigger":
-            created_tr = self.gatekeeper.create_custom_trigger(
-                trip_id=self.active_trip_id,
+            created_tr = await self.add_reminder(
                 trigger_kind=str(args.get("trigger_kind") or "delay_minutes"),
                 remind_message=str(args.get("remind_message") or "车主预设提醒"),
                 delay_minutes=float(args.get("delay_minutes") or 15.0),
@@ -1998,6 +2101,8 @@ class TrailMateOrchestrator:
                 altitude_threshold_m=float(args.get("altitude_threshold_m") or 0.0),
                 altitude_direction=str(args.get("altitude_direction") or "above"),
             )
+            if not created_tr:
+                return {"ok": False, "error": "trip_changed"}
             await self.broadcast({"type": "memory_sync", "overview": self.build_memory_overview()})
             return {
                 "ok": True,
@@ -2015,7 +2120,8 @@ class TrailMateOrchestrator:
             if self.blackboard.gps_unavailable:
                 return {"ok": False, "note": "等待真实定位，无法计算当地天光与落脚点"}
             ref_hhmm = str(args.get("reference_hhmm") or "").strip() or None
-            r_ctx = self.roadbook.get_route_context(
+            context = self.roadbook.cruise_context if self.temporary.target else self.roadbook.get_route_context
+            r_ctx = context(
                 self.blackboard.lat,
                 self.blackboard.lng,
                 self.blackboard.altitude_m,
@@ -2270,6 +2376,8 @@ class TrailMateOrchestrator:
                 return
 
             local_reply = expression_reply or prepared_reply
+            if self.blackboard.no_photo_zone and not is_proactive and (intent.need_photo or force_photo or requested_slots):
+                local_reply = "这里是禁拍区域，已暂停拍摄。"
             gesture = None if is_proactive or force_photo or requested_slots or local_reply else direct_gesture(user_text)
             if gesture:
                 kind, reply = gesture
@@ -2333,7 +2441,7 @@ class TrailMateOrchestrator:
 
             # 2. 多视角抓拍 (支持 t=0ms 开口锁帧 + 先播自然垫词再并发跑 VLM!)
             media_items: list[dict[str, Any]] = []
-            need_photo = force_photo or bool(requested_slots) or (not is_proactive and intent.need_photo)
+            need_photo = not self.blackboard.no_photo_zone and (force_photo or bool(requested_slots) or (not is_proactive and intent.need_photo))
             if need_photo:
                 slots = requested_slots or intent.camera_slots or ["front"]
                 nearest_name = (
@@ -2704,8 +2812,9 @@ class TrailMateOrchestrator:
                 """
                 INSERT INTO telemetry_logs (
                     recorded_at, trip_id, lat, lng, altitude_m, speed_kmh,
-                    heading_deg, satellites, network_tier, is_simulated
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+                    heading_deg, satellites, network_tier, is_simulated, trip_day
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0,
+                    max(1,1+CAST(julianday(date(?))-julianday(?) AS INTEGER)))
                 """,
                 (
                     rec_at,
@@ -2716,7 +2825,7 @@ class TrailMateOrchestrator:
                     round(float(speed_kmh), 1) if speed_kmh is not None else None,
                     round(float(heading_deg), 1) if heading_deg is not None else None,
                     int(satellites) if satellites is not None else None,
-                    tier,
+                    tier, rec_at, self._cached_trip_profile["started_date"],
                 ),
             )
             conn.commit()
@@ -3181,11 +3290,7 @@ async def push_phone_gps(request: Request):
     if alt is None:
         terrain_alt = await asyncio.to_thread(read_elevation, settings.db_path.parent / "terrain", lat, lng)
     if alt is None and terrain_alt is None:
-        rctx = orchestrator.roadbook.get_route_context(lat, lng, 0.0)
-        nearest = rctx.get("nearest")
-        if nearest and nearest["direct_dist_km"] <= 3.0:
-            fallback_alt = float(nearest["altitude_m"])
-        alt = None
+        fallback_alt = await asyncio.to_thread(orchestrator.roadbook.nearby_altitude, lat, lng)
 
     # 弱网断点续传：浏览器 IndexedDB 队列补传的带时间戳历史点位（超过 15s 视为离线回放）
     ts_raw = merged.get("ts") if "ts" in merged else merged.get("timestamp")
@@ -3303,6 +3408,8 @@ async def post_camera_select(req: CameraSelectRequest) -> dict[str, Any]:
 @app.post("/api/camera/snap")
 async def post_camera_snap(req: CameraSnapRequest | None = None) -> dict[str, Any]:
     orchestrator._sync_blackboard()
+    if orchestrator.blackboard.no_photo_zone:
+        return {"ok": False, "error": "no_photo_zone", "message": "禁拍区域已暂停拍摄"}
     nearest_name = (
         orchestrator.blackboard.nearest_milestone["name"]
         if orchestrator.blackboard.nearest_milestone
@@ -3366,6 +3473,7 @@ async def simulate_parking(seconds: int = 180):
     parking.tick(orchestrator.blackboard, "mock_g318")
     if seconds:
         parking.simulate_stop(orchestrator.blackboard, seconds)
+    orchestrator.drives.tick(orchestrator.blackboard, parking, time.time())
     await orchestrator.broadcast(orchestrator.build_hud_state())
     return {"ok": True, "parking": parking.hud()}
 
@@ -3389,7 +3497,8 @@ async def post_sim_control(req: SimControlRequest) -> dict[str, Any]:
     if orchestrator.gps.mode == "real":
         return {"ok": False, "note": "请先在发车自检中开启仿真定位"}
     if req.scenario == "active_route":
-        orchestrator._sync_gps_active_route(activate=False)
+        if not orchestrator._sync_gps_active_route(activate=False)["ready"]:
+            return {"ok": False, "note": "暂无规划路线，可以选择公路等仿真场景。"}
     orchestrator.gps.mock_parked = False
     info = orchestrator.gps.set_simulation(
         req.scenario,
@@ -3516,10 +3625,27 @@ async def post_create_trip(req: TripCreateRequest) -> dict[str, Any]:
     }
 
 
+@app.post("/api/trips/temporary")
+async def temporary_destination(request: Request):
+    data = await request.json()
+    if not isinstance(data, dict) or data.get("trip_id") != orchestrator.active_trip_id:
+        return {"ok": False, "message": "旅程已切换，请刷新后再试。"}
+    name = data.get("name")
+    if not isinstance(name, str) or len(name) > 60:
+        return {"ok": False, "message": "请输入临时目的地名称。"}
+    stop = orchestrator.temporary
+    revision = stop.revision
+    message = await orchestrator.temporary_destination(name.strip())
+    await orchestrator.broadcast(orchestrator.build_hud_state())
+    return {"ok": stop.revision != revision, "message": message}
+
+
 @app.post("/api/trips/switch")
 async def post_switch_trip(req: TripSwitchRequest) -> dict[str, Any]:
     await orchestrator.interrupt_speaking()
     prof = orchestrator.switch_active_trip_context(req.trip_id)
+    await orchestrator.maybe_auto_rollover_calendar_day()
+    prof = orchestrator._cached_trip_profile
     await orchestrator.broadcast(orchestrator.build_hud_state())
     await orchestrator.broadcast({"type": "memory_sync", "overview": orchestrator.build_memory_overview()})
     return {
@@ -3602,6 +3728,8 @@ async def post_reset_current_trip(req: TripResetRequest | None = None) -> dict[s
         clear_companion_facts=clear_facts,
     )
     orchestrator.reset_companion()
+    orchestrator.drives = DailyDrives(orchestrator.timeline)
+    orchestrator.temporary = TemporaryStop(orchestrator.roadbook, orchestrator.active_trip_id)
     orchestrator.working_memory.restore_recent_from_db()
     orchestrator.blackboard.recent_capsule_id = None
     orchestrator.blackboard.trip_day = 1
@@ -3672,8 +3800,7 @@ async def get_custom_triggers() -> dict[str, Any]:
 
 @app.post("/api/triggers")
 async def post_create_custom_trigger(req: CustomTriggerCreateRequest) -> dict[str, Any]:
-    item = orchestrator.gatekeeper.create_custom_trigger(
-        trip_id=orchestrator.active_trip_id,
+    item = await orchestrator.add_reminder(
         trigger_kind=req.trigger_kind,
         remind_message=req.remind_message,
         delay_minutes=req.delay_minutes,
@@ -3684,7 +3811,7 @@ async def post_create_custom_trigger(req: CustomTriggerCreateRequest) -> dict[st
         altitude_direction=req.altitude_direction,
     )
     await orchestrator.broadcast({"type": "memory_sync", "overview": orchestrator.build_memory_overview()})
-    return {"ok": True, "item": item}
+    return {"ok": bool(item), "item": item}
 
 
 @app.delete("/api/triggers/{trigger_id}")
@@ -3707,17 +3834,23 @@ async def get_dashboard_overview(trip_day: int | None = None) -> dict[str, Any]:
     """全景数据与足迹看板聚合接口：返回轨迹足迹、高德真实路网几何、KPI 极值、事件分布、延时底片/大片与账本续航。"""
     orchestrator._sync_blackboard()
     prof = orchestrator._refresh_trip_profile_cache()
-    await orchestrator.trip_manager.compute_and_cache_driving_route(orchestrator.active_trip_id)
+    parking = orchestrator.parking
+    await orchestrator.trip_manager.compute_and_cache_driving_route(parking.trip)
+    key = parking.memory_key()
+    daily = await asyncio.to_thread(parking.read_memory, key)
+    if parking is not orchestrator.parking or parking.memory_key()[:2] != key[:2]:
+        return {"ok": False, "error": "context_changed"}
     analytics = orchestrator.trip_manager.build_dashboard_analytics(
         trip_id=orchestrator.active_trip_id,
         trip_day=trip_day,
         max_track_points=720,
     )
-    driven_km = float((analytics.get("kpis") or {}).get("driven_km") or 0.0)
+    driven_km = None if trip_day is not None else float((analytics.get("kpis") or {}).get("driven_km") or 0.0)
     return {
         "ok": True,
         "trip_id": orchestrator.active_trip_id,
         "current_day": orchestrator.blackboard.trip_day,
+        "daily": {**daily.overview(), "simulated": key[0]},
         "parking": orchestrator.parking.overview(trip_day or orchestrator.blackboard.trip_day),
         "companion": orchestrator.companion.overview(trip_day or orchestrator.blackboard.trip_day),
         "current_pos": {
@@ -3727,6 +3860,7 @@ async def get_dashboard_overview(trip_day: int | None = None) -> dict[str, Any]:
             "speed_kmh": orchestrator.blackboard.speed_kmh,
             "heading_deg": orchestrator.blackboard.heading_deg,
             "section_name": orchestrator.blackboard.current_section,
+            "temporary_stop": orchestrator.blackboard.temporary_stop,
             "dist_to_dest_km": orchestrator.blackboard.dist_to_lhasa_km,
             "destination_name": prof["destination_name"],
             "cruise_mode": prof["route_mode"] == "cruise",

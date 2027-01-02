@@ -47,6 +47,7 @@ const currentPos = reactive({
   dist_to_dest_km: 0,
   destination_name: '终点',
   cruise_mode: false,
+  temporary_stop: null as { name: string; direct_dist_km?: number } | null,
 })
 
 const archiveStats = reactive({
@@ -90,6 +91,31 @@ const routeNodes = ref<RouteNodeItem[]>([])
 const routeGeometry = ref<RouteGeometryData | null>(null)
 const trackPoints = ref<TrackPointItem[]>([])
 const events = ref<any[]>([])
+const daily = ref<{
+  enabled: boolean; simulated: boolean; departure: string; revisited: number
+  week: { day: string; drives: number; km: number; seconds: number }[]
+  frequent: { name: string; visits: number; days: number; period: string; activity: string; last_day: string }[]
+} | null>(null)
+const weekStats = computed(() => {
+  const days = daily.value?.week || []
+  return {
+    km: days.reduce((n, d) => n + d.km, 0),
+    drives: days.reduce((n, d) => n + d.drives, 0),
+    seconds: days.reduce((n, d) => n + d.seconds, 0),
+    max: Math.max(0.1, ...days.map(d => d.km)),
+  }
+})
+const drives = ref<Array<{
+  id: number; origin: string; destination: string; started_at: string; ended_at: string;
+  distance_km: number; seconds: number; finished: number; source: string
+}>>([])
+function dayLabel(day: number) {
+  if (tripMeta.route_mode !== 'cruise') return 'Day ' + day
+  const date = new Date(tripMeta.started_date + 'T00:00:00Z')
+  if (isNaN(date.getTime())) return '第 ' + day + ' 天'
+  date.setUTCDate(date.getUTCDate() + day - 1)
+  return date.toISOString().slice(0, 10)
+}
 const capsules = ref<any[]>([])
 const chronicles = ref<any[]>([])
 const parking = ref<{
@@ -202,6 +228,7 @@ async function fetchDashboard() {
     const r = await fetch(`/api/dashboard/overview${q}`)
     if (r.ok) {
       const data = await r.json()
+      if (data.ok === false) return
       activeTripId.value = data.trip_id || activeTripId.value
       if (data.trip_profile) Object.assign(tripMeta, data.trip_profile)
       if (data.current_pos) Object.assign(currentPos, data.current_pos)
@@ -213,6 +240,8 @@ async function fetchDashboard() {
       routeGeometry.value = data.route_geometry || null
       trackPoints.value = data.track_points || []
       events.value = data.events || []
+      daily.value = data.daily || null
+      drives.value = data.drive_legs || []
       capsules.value = data.capsules || []
       chronicles.value = data.chronicles || []
       parking.value = data.parking || null
@@ -530,7 +559,7 @@ onUnmounted(() => {
             :class="{ active: selectedDay === d }"
             @click="selectDayFilter(d)"
           >
-            Day {{ d }}
+            {{ dayLabel(d) }}
           </button>
         </div>
 
@@ -565,7 +594,7 @@ onUnmounted(() => {
         <span class="kpi-label"><HudIcon name="waypoint" :size="13" /> 累计实测足迹</span>
         <div class="kpi-value">{{ kpis.driven_km }} <small>km</small></div>
         <span class="kpi-sub">
-          {{ currentPos.cruise_mode ? '自由巡航中 · 无固定目的地' : `距${currentPos.destination_name}剩余 ${Math.round(currentPos.dist_to_dest_km)} km` }}
+          {{ currentPos.temporary_stop ? '临时前往 ' + currentPos.temporary_stop.name : currentPos.cruise_mode ? currentPos.section_name : `距${currentPos.destination_name}剩余 ${Math.round(currentPos.dist_to_dest_km)} km` }}
         </span>
       </div>
 
@@ -578,7 +607,7 @@ onUnmounted(() => {
       <div class="kpi-card">
         <span class="kpi-label"><HudIcon name="zap" :size="13" /> 行驶均速 / 峰值</span>
         <div class="kpi-value">{{ kpis.avg_moving_speed_kmh }} <small>km/h</small></div>
-        <span class="kpi-sub">峰值车速 {{ kpis.max_speed_kmh }} km/h ｜ 已过节点 {{ kpis.visited_milestones }}/{{ kpis.total_route_nodes }}</span>
+        <span class="kpi-sub">峰值车速 {{ kpis.max_speed_kmh }} km/h<template v-if="!currentPos.cruise_mode"> ｜ 已过节点 {{ kpis.visited_milestones }}/{{ kpis.total_route_nodes }}</template></span>
       </div>
 
       <div class="kpi-card">
@@ -616,9 +645,41 @@ onUnmounted(() => {
           :events="events"
           :current-pos="currentPos"
           :tall="true"
-          default-scope="route"
+          :key="activeTripId"
+          :default-scope="tripMeta.route_mode === 'cruise' ? 'track' : 'route'"
           @select-event="handleMapPinSelected"
         />
+
+        <section v-if="daily && tripMeta.route_mode === 'cruise' && selectedDay === null" class="dash-panel daily-panel">
+          <header><strong>最近七天 · {{ daily.simulated ? '仿真' : '实车' }}</strong>
+            <span>{{ weekStats.drives }} 段 · {{ weekStats.km.toFixed(1) }} km · {{ minutes(weekStats.seconds) }}</span>
+          </header>
+          <div class="week-bars tabular-nums">
+            <div v-for="day in daily.week" :key="day.day" :title="day.drives + ' 段 · ' + minutes(day.seconds)">
+              <b>{{ day.km.toFixed(1) }}</b>
+              <i :style="{ height: (day.km ? Math.max(3, day.km / weekStats.max * 46) : 2) + 'px' }"></i>
+              <span>{{ day.day.slice(5) }}</span>
+            </div>
+          </div>
+          <template v-if="daily.enabled">
+            <header><strong>常去地点 · 近 90 天</strong><span>回访 {{ daily.revisited }} 处{{ daily.departure ? ' · 多在' + daily.departure + '出发' : '' }}</span></header>
+            <p v-if="!daily.frequent.length">在三个不同日期停过车的地点会显示在这里。</p>
+            <div v-for="(p, index) in daily.frequent" :key="index" class="daily-place">
+              <strong>{{ p.name }}</strong>
+              <span>{{ p.days }} 天 · {{ p.visits }} 次</span>
+              <small>最近 {{ p.last_day }}{{ p.period ? ' · 常在' + p.period + '到访' : '' }}{{ p.activity ? ' · ' + p.activity : '' }}</small>
+            </div>
+          </template>
+        </section>
+
+        <section v-if="drives.length" class="dash-panel drive-log">
+          <h3>行驶记录 <small>最近 {{ drives.length }} 段</small></h3>
+          <article v-for="drive in drives" :key="drive.id">
+            <time>{{ drive.started_at.slice(0, 16) }} – {{ drive.ended_at.slice(11, 16) }}{{ drive.source === 'mock_g318' ? ' · 仿真' : '' }}</time>
+            <strong>{{ drive.origin }} → {{ drive.destination }}</strong>
+            <span>{{ drive.distance_km.toFixed(1) }} km · {{ minutes(drive.seconds) }}{{ drive.finished ? '' : ' · 进行中' }}</span>
+          </article>
+        </section>
 
         <!-- 影像、延时 MP4 大片工坊、旅途账本续航与编年史探索货架 -->
         <div class="dash-panel">
@@ -906,7 +967,7 @@ onUnmounted(() => {
                 <p>最长连续驾驶 {{ minutes(parking.stats.longest) }} · 行驶占比 {{ Math.round(parking.stats.drive * 100 / Math.max(1, parking.stats.drive + parking.stats.stopped)) }}%</p>
               </article>
               <article v-if="parking?.spot?.day" class="chron-box">
-                <strong>最近停车点 · 第 {{ parking.spot.day }} 天 · {{ parking.spot.place }}</strong>
+                <strong>最近停车点 · {{ dayLabel(parking.spot.day) }} · {{ parking.spot.place }}</strong>
                 <p v-if="parking.spot.address && !parking.spot.place.includes(parking.spot.address)">{{ parking.spot.address }}</p>
                 <button class="dash-action-btn" @click="locateCar">从本机位置找车</button>
                 <p v-if="finder">{{ finder }}</p>
@@ -942,7 +1003,7 @@ onUnmounted(() => {
           <div v-else class="chron-list">
             <div v-if="chronicles.length === 0" class="empty-hint">首日行程进行中，次日自动结算《Day N 编年史》</div>
             <div v-for="ch in chronicles" :key="ch.trip_day" class="chron-box">
-              <strong>Day {{ ch.trip_day }} ({{ ch.trip_date }}) · {{ ch.route_span }} · 最高 {{ ch.max_altitude_m }}m</strong>
+              <strong>{{ dayLabel(ch.trip_day) }} · {{ ch.route_span }} · 最高 {{ ch.max_altitude_m }}m</strong>
               <p>{{ ch.summary_text }}</p>
             </div>
           </div>
@@ -987,7 +1048,7 @@ onUnmounted(() => {
           <div v-if="inspectedEvent" class="inspector-card">
             <div class="insp-top">
               <div>
-                <span class="insp-badge">Day{{ inspectedEvent.trip_day }} · {{ (inspectedEvent.event_time || '').slice(11, 19) }}</span>
+                <span class="insp-badge">{{ dayLabel(inspectedEvent.trip_day) }} · {{ (inspectedEvent.event_time || '').slice(11, 19) }}</span>
                 <strong class="insp-title">{{ inspectedEvent.title }}</strong>
               </div>
               <button class="day-chip" @click="inspectedEvent = null">收起详情 ✕</button>
@@ -1031,7 +1092,7 @@ onUnmounted(() => {
               />
               <div class="de-main">
                 <div class="de-top">
-                  <span class="de-time tabular-nums">D{{ ev.trip_day }} {{ (ev.event_time || '').slice(11, 16) }}</span>
+                  <span class="de-time tabular-nums">{{ dayLabel(ev.trip_day) }} {{ (ev.event_time || '').slice(11, 16) }}</span>
                   <strong class="de-title">{{ ev.title }}</strong>
                   <span class="de-place">@{{ ev.location_name }} · {{ ev.altitude_m }}m</span>
                 </div>
@@ -1057,6 +1118,25 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.daily-panel { padding: 16px; flex-shrink: 0; }
+.daily-panel header, .daily-place { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 5px 12px; }
+.daily-panel header { color: #e5edf7; font-size: 16px; }
+.daily-panel header span, .daily-place span { color: #83dccd; font-size: 14px; }
+.daily-panel p, .daily-place small { color: #a8b3c6; font-size: 13px; }
+.daily-place { border-top: 1px solid #29303c; margin-top: 10px; padding-top: 10px; }
+.daily-place small { width: 100%; }
+.week-bars { display: grid; grid-template-columns: repeat(7, 1fr); align-items: end; gap: 3px; margin: 14px 0; }
+.week-bars div { display: grid; justify-items: center; gap: 5px; font-size: 12px; color: #a8b3c6; }
+.week-bars b { color: #d3e8ed; }
+.week-bars i { width: 58%; background: #368f84; border-radius: 4px 4px 1px 1px; }
+.week-bars div:last-child i { background: #5eead4; }
+.drive-log { max-height: 280px; overflow-y: auto; padding: 16px; flex-shrink: 0; }
+.drive-log h3 { margin: 0 0 10px; font-size: 16px; }
+.drive-log article { display: grid; grid-template-columns: 1fr auto; gap: 5px 12px; padding: 12px 0; border-top: 1px solid #29303c; }
+.drive-log time, .drive-log small { color: #a8b3c6; font-size: 13px; grid-column: 1 / -1; }
+.drive-log strong { font-size: 15px; color: #ebf3ff; overflow-wrap: anywhere; }
+.drive-log article span { color: #5eead4; font-size: 14px; }
+
 .dashboard-screen {
   width: 100%;
   height: 100vh;

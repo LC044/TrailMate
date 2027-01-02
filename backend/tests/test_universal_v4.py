@@ -539,7 +539,10 @@ async def test_pillar6_dashboard_analytics_footprint_and_timelapse_star() -> Non
         assert dash["ok"] is True
         assert dash["kpis"]["raw_gps_points"] >= 2
         assert dash["kpis"]["max_altitude_m"] >= 2890
-        assert len(dash["route_nodes"]) >= 1
+        if dash["trip_profile"]["route_mode"] == "cruise":
+            assert dash["route_nodes"] == [] and not dash["route_geometry"]["polyline"]
+        else:
+            assert len(dash["route_nodes"]) >= 1
         assert len(dash["track_points"]) >= 2
         assert len(dash["timelapse_frames"]) >= 1
 

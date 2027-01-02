@@ -126,6 +126,7 @@ class TimelineService:
         starred: bool = False,
         now_mono: float | None = None,
         event_time_override: str | None = None,
+        visit: tuple[str, str, str] | None = None,
     ) -> dict[str, Any]:
         mono = now_mono if now_mono is not None else time.monotonic()
         ev_time = event_time_override or time.strftime("%Y-%m-%d %H:%M:%S")
@@ -165,6 +166,9 @@ class TimelineService:
                 ),
             )
             ev_id = int(cur.lastrowid or 0)
+            if visit and event_type == "parking_start":
+                conn.execute("INSERT INTO daily_visits(event_id,source,arrived_at,activity) VALUES(?,?,?,?)",
+                             (ev_id, *visit))
             conn.commit()
             row = conn.execute("SELECT * FROM timeline_events WHERE id = ?", (ev_id,)).fetchone()
         return dict(row) if row else {"id": ev_id}

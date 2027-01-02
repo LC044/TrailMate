@@ -155,7 +155,7 @@ async def test_gatekeeper_night_pass_p1_true_golden_hour_and_town_meal(tmp_path:
 
 
 @pytest.mark.asyncio
-async def test_nujiang_bridge_and_checkpoint_timelapse_auto_shield_and_tool(tmp_path: Path) -> None:
+async def test_nujiang_bridge_and_checkpoint_timelapse_auto_shield_and_tool(tmp_path: Path, monkeypatch) -> None:
     """验收 5：怒江大桥军事禁拍区 & 竹巴龙入藏检查站自动挂起黑匣子延时抓拍 + 语音查询天光工具精准返回。"""
     repo = RoadbookRepository(settings.db_path)
 
@@ -203,6 +203,14 @@ async def test_nujiang_bridge_and_checkpoint_timelapse_auto_shield_and_tool(tmp_
     assert should_mount_cockpit_tools("小豆，今天几点天黑？现在赶去巴塘来得及吗？") is True
     assert should_mount_cockpit_tools("前面翻东达山会不会摸黑走夜路？") is True
 
+    monkeypatch.setattr(orchestrator.blackboard, "gps_source", "waiting")
+    monkeypatch.setattr(orchestrator.blackboard, "gps_fix_fresh", False)
+    unavailable = await orchestrator.handle_cockpit_tool("query_daylight_and_lodging_plan", {})
+    assert unavailable["ok"] is False
+    monkeypatch.setattr(orchestrator.blackboard, "gps_source", "mock_g318")
+    monkeypatch.setattr(orchestrator.blackboard, "gps_fix_fresh", True)
+    monkeypatch.setattr(orchestrator.blackboard, "lat", 30.0532)
+    monkeypatch.setattr(orchestrator.blackboard, "lng", 96.9185)
     tool_res = await orchestrator.handle_cockpit_tool("query_daylight_and_lodging_plan", {"reference_hhmm": "17:15"})
     assert tool_res["ok"] is True
     assert "solar" in tool_res

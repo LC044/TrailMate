@@ -387,10 +387,11 @@ class FastBrain:
             k in user_text
             for k in ("油", "加油", "没油", "充电", "快充", "没电", "补能", "续航", "医院", "吸氧", "供氧", "酒店", "住", "修车", "垭口", "镇")
         ):
-            places = self.roadbook.search_ahead_places(blackboard.lat, blackboard.lng, category="all", max_km=160.0)
+            places = self.roadbook.search_ahead_places(blackboard.lat, blackboard.lng, category="all", max_km=160.0,
+                                                       nearby_only=bool(blackboard.temporary_stop))
             if places:
                 p_str = "；".join(f"{p['name']}({p['dist_km']}km,海拔{p.get('altitude_m',0)}m)" for p in places[:5])
-                facts.append(f"- 前方160km内节点与补给：{p_str}")
+                facts.append(f"- 160km内节点与补给（直线距离，方向未知）：{p_str}")
         if any(
             k in user_text
             for k in ("日落", "天黑", "日出", "日照金山", "夜路", "摸黑", "来得及", "赶到", "赶去", "住哪", "过夜", "落脚")
@@ -513,6 +514,10 @@ class FastBrain:
                     **(profile or {}), "trip_title": "等待定位", "origin_name": "未知",
                     "destination_name": "计划目的地", "route_summary": "当前位置未知",
                 }
+            elif getattr(blackboard, "temporary_stop", None):
+                profile = {**(profile or {}), "route_mode": "custom", "trip_title": "临时停靠",
+                           "destination_name": blackboard.temporary_stop["name"],
+                           "route_summary": "原行程暂挂，抵达或取消后恢复，仅显示直线距离。"}
             elif live and getattr(blackboard, "off_route", False):
                 profile = {
                     **(profile or {}), "trip_title": "路线外行驶", "origin_name": "未知",
@@ -1046,11 +1051,12 @@ class FastBrain:
                 blackboard.lng,
                 category=cat,
                 max_km=max_km,
+                nearby_only=bool(blackboard.temporary_stop),
             )
             kw_map = {"gas_92": "加油站", "hospital": "医院", "oxygen_hotel": "酒店"}
             kw = str(args.get("keyword") or kw_map.get(cat, "")).strip()
             amap_pois: list[dict[str, Any]] = []
-            if kw and self.network_tier in ("L1", "L2") and self.cfg.amap_web_key:
+            if kw and self.network_tier == "L1" and self.cfg.event_places_online and self.cfg.amap_web_key:
                 try:
                     amap_res = await self.roadbook.query_amap_weather_or_poi(
                         "poi", kw, blackboard.lat, blackboard.lng, radius_m=int(min(50, max_km) * 1000)
@@ -1058,6 +1064,9 @@ class FastBrain:
                     amap_pois = amap_res.get("pois") or []
                 except Exception:
                     amap_pois = []
+            if blackboard.is_cruise_mode or blackboard.temporary_stop:
+                return {"amap_nearby_pois": amap_pois, "local_nearby": offline_items[:5],
+                        "note": "仅为附近地点与直线距离，方向、车程和可达性未知。"}
             return {"amap_nearby_pois": amap_pois, "g318_roadbook_ahead": offline_items[:5]}
 
         if name == "query_live_weather_and_location":
@@ -1065,6 +1074,9 @@ class FastBrain:
             action = "weather" if (target_city and target_city not in ("当前", "这里", "本地", "附近")) else "regeo"
             if action == "regeo" and blackboard.gps_unavailable:
                 return {"source": "stale_gps", "current_street_address": "", "note": "定位过期，无法确认当前位置"}
+            if action == "regeo" and (blackboard.network_tier != "L1" or not self.cfg.event_places_online):
+                return {"current_street_address": blackboard.current_address or blackboard.current_place,
+                        "live_weather": blackboard.local_weather, "source": "local_or_cached"}
             try:
                 res = await self.roadbook.query_amap_weather_or_poi(
                     action, target_city, blackboard.lat, blackboard.lng, online=blackboard.network_tier != "L3"

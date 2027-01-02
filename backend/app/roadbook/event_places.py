@@ -54,6 +54,7 @@ class EventPlaces:
         self.roadbook = roadbook
         self.db = roadbook.db_path
         self.next_request = 0.0
+        self.live_fix = None
 
     async def lookup(self, lat, lng):
         y, x = wgs84_to_gcj02(lat, lng)
@@ -70,6 +71,10 @@ class EventPlaces:
         if (not isinstance(lat, (int, float)) or not isinstance(lng, (int, float))
                 or not (-90 <= lat <= 90 and -180 <= lng <= 180) or (lat == 0 and lng == 0)):
             return Place(row["location_name"] or "位置未知", "", "invalid")
+        live = self.live_fix
+        if (live and live[0] == trip and time.monotonic() - live[1] < 300
+                and haversine_km(lat, lng, *live[2]) <= .02):
+            return Place(live[3].name, live[3].address, "cache")
         # Only reuse original lookups, never a chain of neighbouring cache hits.
         hits = conn.execute("""
             SELECT lat,lng,location_name,location_address FROM timeline_events
@@ -84,6 +89,7 @@ class EventPlaces:
         nodes = conn.execute("""
             SELECT name,lat,lng FROM custom_milestones WHERE trip_id=?
             UNION ALL SELECT name,lat,lng FROM trip_corridor_pois WHERE trip_id=?
+            UNION ALL SELECT name,lat,lng FROM services
             UNION ALL SELECT name,lat,lng FROM milestones
         """, (trip, trip))
         distance, name = min(

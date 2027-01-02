@@ -71,6 +71,7 @@ class Settings(BaseSettings):
     # 4. 高德开放平台 Web API
     amap_web_key: str = ""
     event_places_online: bool = True
+    daily_memory_enabled: bool = True
 
     # 5. 车载零刻 SER6 Pro / 本机 Ollama 离线统一多模态大脑 + sherpa-onnx + Silero-VAD
     ollama_base_url: str = "http://127.0.0.1:11434/v1"

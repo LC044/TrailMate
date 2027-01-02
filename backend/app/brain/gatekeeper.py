@@ -366,7 +366,7 @@ class AttentionGatekeeper:
         place_clean = target_place.strip()
         if kind == "near_place" and place_clean and (lat_val == 0.0 or lng_val == 0.0):
             for k, (d_lat, d_lng, _) in OFFLINE_CHINA_GEO_DICT.items():
-                if k in place_clean or place_clean in k:
+                if k == place_clean:
                     lat_val, lng_val = d_lat, d_lng
                     break
 
@@ -452,7 +452,8 @@ class AttentionGatekeeper:
                     if haversine_km(self.blackboard.lat, self.blackboard.lng, t_lat, t_lng) <= rad:
                         matched = True
                 elif place and (
-                    place in self.blackboard.current_section
+                    place in self.blackboard.current_section or place in self.blackboard.current_place
+                    or place in self.blackboard.current_address
                     or (self.blackboard.nearest_milestone and place in str(self.blackboard.nearest_milestone.get("name", "")) and float(self.blackboard.nearest_milestone.get("direct_dist_km", 99)) <= rad)
                 ):
                     matched = True
@@ -524,7 +525,7 @@ class AttentionGatekeeper:
             if float(nearest["direct_dist_km"]) <= radius and nearest["category"] in ("pass", "viewpoint", "bridge", "tunnel"):
                 is_p0_danger = nearest.get("winter_ice_risk") in ("high", "extreme")
                 tips = nearest.get("driving_tips", "")
-                no_photo = ("禁拍" in tips) or ("严禁拍照" in tips)
+                no_photo = self.blackboard.no_photo_zone or ("禁拍" in tips) or ("严禁拍照" in tips)
 
                 if is_p0_danger:
                     # P0 安全保命：穿透静默与急弯高负荷！若正在劈弯高负荷，强制 25 字极简领航口令且不分神拍照
@@ -804,8 +805,14 @@ class AttentionGatekeeper:
         loc_nm = nearest["name"] if nearest else self.blackboard.current_section
 
         wx = self.blackboard.prefetched_brief or ""
-        if wx and any(w in wx for w in ("雪", "暴雪", "冰雹", "大雾", "暴雨", "大雨", "8级", "9级")):
-            wx_sig = f"{self.blackboard.trip_id}:{wx[:32]}"
+        local = self.blackboard.local_weather
+        hazards = r"雪|冰雹|大雾|暴雨|大雨|冻雨|雷暴|(?:[89]|1[0-7])级"
+        local_risk = re.search(hazards, local)
+        if local_risk:
+            wx = local
+        if wx and re.search(hazards, wx):
+            wx_sig = (f"{day_key}:local:{local_risk[0]}" if local_risk
+                      else f"{self.blackboard.trip_id}:{wx[:32]}")
             if wx_sig not in self._alerted_weather_keys:
                 wx_tail = (
                     "请以 MOSS 第三人称发布简明气象风险通告，指令驾驶员提前做好控速、灯光与防滑准备！"
@@ -816,7 +823,7 @@ class AttentionGatekeeper:
                     priority="P1",
                     trigger_type="ahead_weather_alert",
                     on_heard=lambda: self._alerted_weather_keys.add(wx_sig),
-                    prompt=f"【P1前方天气预警】慢脑预取到前方气象变化：『{wx}』。{wx_tail}",
+                    prompt=f"【P1天气提醒】{'所在地实况' if wx == local else '前方天气'}：『{wx}』。{wx_tail}",
                     auto_photo=False,
                     created_mono=mono,
                 )
@@ -877,6 +884,8 @@ class AttentionGatekeeper:
                     line = "驾驶员，MOSS 已就位。"
                 elif self.blackboard.off_route:
                     line = "咱们出发了，我陪你慢慢走。"
+                elif is_cruise and not self.blackboard.temporary_stop and self.parking:
+                    line = self.parking.departure_line() or line
                 elif not is_cruise and self.blackboard.destination_name and self.blackboard.dist_to_lhasa_km > 0:
                     line = f"出发啦，按路书到{self.blackboard.destination_name}还有约{round(self.blackboard.dist_to_lhasa_km)}公里。"
                 cand = ProactiveCandidate(
@@ -944,15 +953,22 @@ class AttentionGatekeeper:
                 ),
                 None,
             )
-            if town_node:
+            nearby_meal = self.blackboard.nearby.get("nearest_meal")
+            if town_node or nearby_meal:
                 meal_cn = "午饭" if "lunch" in meal_slot else "晚饭"
-                meal_prompt = (
-                    f"【能量补给窗口】当前时刻{hhmm}，前方{town_node['direct_dist_km']}km抵达补给节点『{town_node['name']}』。"
-                    f"请以 MOSS 第三人称冷静询问驾驶员是否在该节点停靠补充碳基热量与车辆物资。"
-                    if self._is_moss_fn()
-                    else f"【饭点补给贴心询问】现在是{hhmm}到了{meal_cn}点，前方{town_node['direct_dist_km']}km就是『{town_node['name']}』。"
-                    f"请自然问一句车主要不要在前面{town_node['name']}歇脚吃口热乎{meal_cn}顺便补给！"
-                )
+                if nearby_meal and not town_node:
+                    meal_prompt = (
+                        f"【饭点提醒】附近直线约{nearby_meal['direct_dist_km']}公里有餐饮地点。"
+                        f"问一句要不要找地方吃{meal_cn}，方向、营业情况与车程未知，不指路。"
+                    )
+                else:
+                    meal_prompt = (
+                        f"【能量补给窗口】当前时刻{hhmm}，前方{town_node['direct_dist_km']}km抵达补给节点『{town_node['name']}』。"
+                        f"请以 MOSS 第三人称冷静询问驾驶员是否在该节点停靠补充碳基热量与车辆物资。"
+                        if self._is_moss_fn()
+                        else f"【饭点补给贴心询问】现在是{hhmm}到了{meal_cn}点，前方{town_node['direct_dist_km']}km就是『{town_node['name']}』。"
+                        f"请自然问一句车主要不要在前面{town_node['name']}歇脚吃口热乎{meal_cn}顺便补给！"
+                    )
                 cand = ProactiveCandidate(
                     priority="P2",
                     trigger_type="mealtime_town_prompt",

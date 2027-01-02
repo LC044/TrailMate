@@ -8,6 +8,7 @@ from dataclasses import asdict, dataclass, field
 
 from ..memory.trip_state import connect_memory_db
 from ..roadbook import haversine_km
+from ..roadbook.daily_memory import DailyMemory, period
 from .gatekeeper import ProactiveCandidate
 
 LABELS = {
@@ -101,6 +102,8 @@ class Record:
     quiet_until: float = 0
     welcome: str = ""
     welcome_until: float = 0
+    revisit_day: str = ""
+    revisit_line: bool = False
     source: str = ""
 
 
@@ -109,6 +112,9 @@ class ParkingStateManager:
         self.cfg, self.notes, self.timeline, self.gate = cfg, companion, timeline, gate
         self.trip = companion.trip
         self.state = Record()
+        self.daily = DailyMemory()
+        self.daily_key = None
+        self.daily_revision = 0
         raw = companion.get(0, "parking", "state")
         if raw:
             try:
@@ -150,6 +156,34 @@ class ParkingStateManager:
         if rec.quiet_until > self.now:
             gate.quiet_until_mono = self.mono + min(86400, rec.quiet_until - self.now)
 
+    def memory_key(self):
+        return (self.gate.blackboard.gps_source == "mock_g318", time.strftime("%Y-%m-%d"),
+                self.daily_revision, self.cfg.daily_memory_enabled)
+
+    def current_memory(self):
+        return self.daily if self.daily_key == self.memory_key() else None
+
+    def read_memory(self, key):
+        return DailyMemory.read(self.timeline.db_path, self.trip, key[0], key[1], key[3])
+
+    def daily_hud(self):
+        bb = self.gate.blackboard
+        daily = self.current_memory()
+        if not daily or not bb.is_cruise_mode or bb.temporary_stop:
+            return None
+        visit = self.state.visit
+        here = daily.near(visit.point[:2]) if visit and visit.logged and self.fresh else None
+        return dict(today=daily.week[-1], simulated=self.daily_key[0],
+                    visits=len(here.times) if here and visit.event_id in here.ids else 0)
+
+    def departure_line(self):
+        daily = self.current_memory()
+        if not daily or not daily.departure:
+            return ""
+        if daily.departure == period(time.localtime(self.now).tm_hour):
+            return f"咱们平时也常在{daily.departure}出门。今天的第一段路，我陪你走。"
+        return ""
+
     def _restore_place(self):
         # The resolver may have committed just before shutdown or switching journeys.
         spot = self.state.last_spot
@@ -167,6 +201,7 @@ class ParkingStateManager:
             self.update_places([event], persist=False)
 
     def update_places(self, changes, persist=True):
+        self.daily_revision += 1
         spot = self.state.last_spot
         for change in reversed(changes):
             if change["id"] != spot.get("event_id"):
@@ -218,6 +253,11 @@ class ParkingStateManager:
             altitude_m=v.point[2],
             speed_kmh=0,
             now_mono=self.mono,
+            visit=(
+                self.state.source,
+                time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(v.start)),
+                REASONS[v.reason] if v.explicit else "",
+            ) if kind == "parking_start" and not v.uncertain and self.cfg.daily_memory_enabled else None,
         )
 
     def _remember(self, v):
@@ -276,6 +316,7 @@ class ParkingStateManager:
                 v,
                 v.day,
             )
+            self.daily_revision += 1
             v.event_id = event["id"]
             self.stats(v.day)["visits"] += 1
             v.logged = True
@@ -335,6 +376,17 @@ class ParkingStateManager:
                     line = f"刚才停留时，我留了{v.pictures}张照片，挑了一张放在副驾日记里。"
                 if v.uncertain:
                     line = f"定位恢复了，上次记下的停车点在{v.place}。"
+                self.state.revisit_line = False
+                bb = self.gate.blackboard
+                memory = self.current_memory()
+                if (memory and bb.is_cruise_mode and not bb.temporary_stop and not bb.no_photo_zone
+                        and not v.uncertain and not v.explicit and not v.pictures and v.reason == "other"
+                        and v.day == self.day
+                        and self.state.revisit_day != self.daily_key[1]):
+                    revisit = memory.welcome(v)
+                    if revisit:
+                        line = revisit
+                        self.state.revisit_line = True
                 self.state.welcome, self.state.welcome_until = line, self.now + 180
             self.resume_until = self.mono + 12
             self.phase = "resume"
@@ -362,6 +414,10 @@ class ParkingStateManager:
             if rec.visit:
                 rec.visit.uncertain = True
             return
+        if rec.source != source:
+            rec.welcome = ""
+            rec.revisit_line = False
+            rec.revisit_day = ""
         if dt > 10 or prev == "unknown" or rec.source != source:
             dt = 0
             self.stop_ticks = self.moving_ticks = 0
@@ -474,7 +530,15 @@ class ParkingStateManager:
             and self.last_speed >= 12
         ):
 
+            bb = self.gate.blackboard
+            if self.state.revisit_line and (not bb.is_cruise_mode or bb.temporary_stop or bb.no_photo_zone
+                    or not self.cfg.daily_memory_enabled or not self.fresh):
+                return None
+
             def heard():
+                if self.state.revisit_line:
+                    self.state.revisit_day = time.strftime("%Y-%m-%d")
+                    self.state.revisit_line = False
                 self.state.welcome = ""
                 self.save(True)
 
@@ -562,6 +626,13 @@ class ParkingStateManager:
             self.save(True)
             return "这次停留不再拍照了。"
         v.reason = "scenic" if sunset else reason
+        if v.logged and v.event_id and self.cfg.daily_memory_enabled:
+            with connect_memory_db(self.timeline.db_path) as conn:
+                if v.reason == "traffic":
+                    conn.execute("DELETE FROM daily_visits WHERE event_id=?", (v.event_id,))
+                else:
+                    conn.execute("UPDATE daily_visits SET activity=? WHERE event_id=?", (REASONS[v.reason],v.event_id))
+            self.daily_revision += 1
         v.explicit = True
         v.returned = False
         v.sunset = sunset
@@ -626,6 +697,7 @@ class ParkingStateManager:
         if self.mono < self.welcome_pose_until and not self.sleeping:
             pose = "welcome"
         return dict(
+            daily=self.daily_hud(),
             phase=self.phase,
             label=LABELS[self.phase],
             duration=int(self.elapsed),

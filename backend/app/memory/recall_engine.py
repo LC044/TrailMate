@@ -68,6 +68,14 @@ class MemoryRecallEngine:
             ).fetchone()
         return dict(row) if row else {}
 
+    def recorded_days(self):
+        with connect_memory_db(self.db_path) as conn:
+            return [r[0] for r in conn.execute("""
+                SELECT trip_day FROM timeline_events WHERE trip_id=?
+                UNION SELECT trip_day FROM memory_capsules WHERE trip_id=?
+                UNION SELECT trip_day FROM dialogue_turns WHERE trip_id=? ORDER BY trip_day
+            """, (self.trip_id,) * 3)]
+
     def list_chronicles(self) -> list[dict[str, Any]]:
         with connect_memory_db(self.db_path) as conn:
             rows = conn.execute(
@@ -153,6 +161,7 @@ class MemoryRecallEngine:
         )
         return self.upsert_daily_chronicle(
             trip_day=trip_day,
+            trip_date=tl_events[0]["event_time"][:10] if tl_events else None,
             summary_text=summary,
             route_span=route_span,
             max_altitude_m=max_alt,

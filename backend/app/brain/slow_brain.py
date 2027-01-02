@@ -461,8 +461,8 @@ class SlowBrain:
         """检查所有 < current_day 的历史天数，自动补齐缺失的编年史。"""
         existing_days = {int(c["trip_day"]) for c in self.recall_engine.list_chronicles()}
         compiled: list[dict[str, Any]] = []
-        for d in range(1, self.blackboard.trip_day):
-            if d not in existing_days:
+        for d in self.recall_engine.recorded_days():
+            if d < self.blackboard.trip_day and d not in existing_days:
                 res = await self.compile_day_chronicle(d, allow_llm_polish=True)
                 if res:
                     compiled.append(res)
